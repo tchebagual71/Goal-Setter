@@ -66,6 +66,7 @@ export function QuestLogPanel() {
       }
       testId="questlog-panel"
       className="ql-panel"
+      shortcuts="none"
       headerExtra={
         <Button small onClick={() => setQuickAdd(true)} aria-label="Add a task" className="ql-addbtn">
           <Icon name="plus" size={16} /> Add

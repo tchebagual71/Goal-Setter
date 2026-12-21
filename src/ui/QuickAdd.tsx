@@ -222,7 +222,7 @@ export function QuickAddSheet() {
   const setQuickAdd = useUI((s) => s.setQuickAdd);
   if (!open) return null;
   return (
-    <Panel title="New quest" onClose={() => setQuickAdd(false)} className="qa-panel" testId="quickadd-sheet">
+    <Panel title="New quest" onClose={() => setQuickAdd(false)} className="qa-panel" testId="quickadd-sheet" shortcuts="none">
       <QuickAddForm />
     </Panel>
   );

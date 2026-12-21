@@ -165,6 +165,11 @@ select {
   transition: transform 0.12s ease;
   padding: 0;
 }
+.ti-shortcut {
+  background: var(--c-panel-2);
+  box-shadow: none;
+  color: var(--c-mint-deep);
+}
 .ti-icon-btn:active {
   transform: scale(0.92);
 }

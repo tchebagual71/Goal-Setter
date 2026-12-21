@@ -62,6 +62,7 @@ export function MenuSheet() {
       onClose={onClose}
       testId="menu-sheet"
       className="mn-panel"
+      shortcuts="add"
     >
       <nav aria-label="Island menu">
         <ul className="mn-grid">

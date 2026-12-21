@@ -36,9 +36,9 @@ export function UIRoot() {
           </div>
         </>
       )}
+      <MenuSheet />
       <PanelHost />
       <QuickAddSheet />
-      <MenuSheet />
       <Onboarding />
     </div>
   );

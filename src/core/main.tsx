@@ -17,6 +17,7 @@ import { initUI } from '../ui';
 import { App } from './App';
 import { registerServiceWorker } from './pwa';
 import { installTestHooks } from './test-hooks';
+import { initIntegration } from './integration';
 
 async function boot() {
   // Init order matters: listeners must be attached before the save loads and events fire.
@@ -27,6 +28,7 @@ async function boot() {
   initWorld();
   initJuice();
   initUI();
+  initIntegration();
   attachKeyboard();
   installTestHooks();
   await loadGame();

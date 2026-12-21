@@ -64,21 +64,32 @@ export interface PanelProps {
   className?: string;
   /** Test id for e2e. */
   testId?: string;
+  /**
+   * Header shortcuts that keep the two-tap rule from inside any panel:
+   * 'all' = Add task + Quest log, 'add' = Add task only, 'none' = no shortcuts.
+   */
+  shortcuts?: 'all' | 'add' | 'none';
 }
 
+/** Stack of open panels so only the topmost one reacts to Escape/Tab. */
+const panelStack: symbol[] = [];
+
 /** Modal bottom sheet (centered dialog on wide screens) with focus trap and Escape-to-close. */
-export function Panel({ title, children, footer, onClose, headerExtra, className = '', testId }: PanelProps) {
+export function Panel({ title, children, footer, onClose, headerExtra, className = '', testId, shortcuts = 'all' }: PanelProps) {
   const closePanel = useUI((s) => s.closePanel);
   const close = onClose ?? closePanel;
   const ref = useRef<HTMLDivElement>(null);
   const titleId = useId();
 
   useEffect(() => {
+    const token = Symbol('panel');
+    panelStack.push(token);
     const prev = document.activeElement as HTMLElement | null;
     const el = ref.current;
     const focusable = el?.querySelector<HTMLElement>('[data-autofocus]') ?? el?.querySelector<HTMLElement>('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])');
     focusable?.focus({ preventScroll: true });
     const onKey = (e: KeyboardEvent) => {
+      if (panelStack[panelStack.length - 1] !== token) return;
       if (e.key === 'Escape') {
         e.stopPropagation();
         close();
@@ -99,6 +110,8 @@ export function Panel({ title, children, footer, onClose, headerExtra, className
     window.addEventListener('keydown', onKey);
     return () => {
       window.removeEventListener('keydown', onKey);
+      const i = panelStack.indexOf(token);
+      if (i >= 0) panelStack.splice(i, 1);
       prev?.focus?.({ preventScroll: true });
     };
   }, [close]);
@@ -116,6 +129,23 @@ export function Panel({ title, children, footer, onClose, headerExtra, className
             {title}
           </h2>
           {headerExtra}
+          {shortcuts !== 'none' && (
+            <IconButton label="Add a task" className="ti-shortcut" sfx="pop" data-testid="panel-add-task" onClick={() => useUI.getState().setQuickAdd(true)}>
+              <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
+                <path d="M9 3v12M3 9h12" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" />
+              </svg>
+            </IconButton>
+          )}
+          {shortcuts === 'all' && (
+            <IconButton label="Quest log" className="ti-shortcut" data-testid="panel-questlog" onClick={() => useUI.getState().openPanel('questLog')}>
+              <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
+                <path d="M7 4.5h8M7 9h8M7 13.5h8" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
+                <circle cx="3.4" cy="4.5" r="1.4" fill="currentColor" />
+                <circle cx="3.4" cy="9" r="1.4" fill="currentColor" />
+                <circle cx="3.4" cy="13.5" r="1.4" fill="currentColor" />
+              </svg>
+            </IconButton>
+          )}
           <IconButton label="Close" sfx="close" onClick={close}>
             <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
               <path d="M4 4l10 10M14 4L4 14" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" />

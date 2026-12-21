@@ -2,9 +2,16 @@
  * Exposes a small automation API on window.__tidy when the URL contains `?e2e` (used by Playwright),
  * plus time controls. OWNER: lead (src/core). Never relied on by gameplay.
  */
+import { useAvatar } from '../avatar';
+import { useProgress } from '../progression';
+import { useQuests } from '../quests';
+import { useVillagers } from '../villagers';
+import { useWorld } from '../world';
 import { bus } from './events';
 import { exportSaveJson, importSaveJson, saveNow } from './save';
+import { useSettings } from './settings';
 import { now, setFrozenTime, setTimeOffset } from './time';
+import { useUI } from './ui-store';
 
 declare global {
   interface Window {
@@ -21,6 +28,13 @@ export function installTestHooks(): void {
     setTimeOffset,
     exportSaveJson,
     importSaveJson,
-    saveNow
+    saveNow,
+    quests: useQuests,
+    progress: useProgress,
+    villagers: useVillagers,
+    world: useWorld,
+    avatar: useAvatar,
+    ui: useUI,
+    settings: useSettings
   };
 }
