@@ -6,6 +6,7 @@ import { useAvatar } from '../avatar';
 import { useProgress } from '../progression';
 import { useQuests } from '../quests';
 import { useVillagers } from '../villagers';
+import { villagerPositions } from '../villagers';
 import { enterHome, exitHome, getIslandLayout, homeDoorFront, playerRuntime, useWorld, walkTo } from '../world';
 import { bus } from './events';
 import { exportSaveJson, importSaveJson, saveNow } from './save';
@@ -32,6 +33,7 @@ export function installTestHooks(): void {
     quests: useQuests,
     progress: useProgress,
     villagers: useVillagers,
+    villagerPositions,
     world: useWorld,
     avatar: useAvatar,
     ui: useUI,

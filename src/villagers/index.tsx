@@ -25,6 +25,12 @@ export { labelInk, contrastRatio } from './contrast';
 export { initVillagers, villagerSays } from './init';
 export { MAX_ACTIVE_QUESTS } from './logic/quests';
 export type { VillagerAnim } from './reactions';
+import { villagerRuntime } from './reactions';
+
+/** Where each villager on the current island is standing right now (for tests and tooling). */
+export function villagerPositions(): { id: VillagerId; x: number; z: number }[] {
+  return [...villagerRuntime.entries()].filter(([, r]) => r.present).map(([id, r]) => ({ id, x: r.x, z: r.z }));
+}
 
 export function startTalk(id: VillagerId): void {
   useVillagers.getState().startTalk(id);

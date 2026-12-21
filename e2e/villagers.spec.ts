@@ -31,7 +31,10 @@ async function walkUpAndTalk(page: Page): Promise<string> {
     .map((id, i) => ({ id, spot: spots[i % spots.length] }))
     .filter((r) => claimed.includes(`villager:${r.id}`))
     .map((r) => r.spot);
-  for (const spot of [...order, ...spots]) {
+  // Villagers wander: aim at where the claimed ones are standing right now, then fall back to home spots.
+  const live = await page.evaluate(() => (window.__tidy as { villagerPositions: () => { id: string; x: number; z: number }[] }).villagerPositions());
+  const liveSpots = live.filter((v) => claimed.includes(`villager:${v.id}`)).map((v) => ({ x: v.x, z: v.z }));
+  for (const spot of [...liveSpots, ...order, ...spots]) {
     await page.evaluate(([x, z]) => (window.__tidy as { walkTo: (x: number, z: number) => void }).walkTo(x, z), [spot.x, spot.z] as const);
     const near = await page
       .waitForFunction(
