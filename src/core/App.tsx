@@ -9,7 +9,7 @@ import { CelebrationOverlay, WorldEffects } from '../juice';
 import { Landmarks, PlacedDecor } from '../progression';
 import { UIRoot } from '../ui';
 import { DialogueBox, Villagers } from '../villagers';
-import { WorldScene } from '../world';
+import { TravelOverlay, WorldScene } from '../world';
 import { useSettings } from './settings';
 
 export function App() {
@@ -41,6 +41,7 @@ export function App() {
           </Suspense>
         </Canvas>
       </div>
+      <TravelOverlay />
       <UIRoot />
       <DialogueBox />
       <CelebrationOverlay />

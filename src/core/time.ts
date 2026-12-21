@@ -79,6 +79,23 @@ export function clockAt(ms: number, hemisphere: 'north' | 'south' = 'north'): Ga
   return { hour, dayKey: dayKeyOf(ms), season: seasonOf(ms, hemisphere), daylight, phase };
 }
 
+let dayWatcher: ReturnType<typeof setInterval> | null = null;
+/** Emits `day:changed` via the provided callback when the local day rolls over (checked every 30 s and on focus). */
+export function startDayWatcher(onChange: (dayKey: DayKey) => void): void {
+  if (dayWatcher || typeof window === 'undefined') return;
+  let last = todayKey();
+  const check = () => {
+    const k = todayKey();
+    if (k !== last) {
+      last = k;
+      onChange(k);
+    }
+  };
+  dayWatcher = setInterval(check, 30_000);
+  window.addEventListener('focus', check);
+  document.addEventListener('visibilitychange', check);
+}
+
 export function timeOfDayContext(hour: number): 'morning' | 'afternoon' | 'evening' | 'night' {
   if (hour >= 5 && hour < 12) return 'morning';
   if (hour >= 12 && hour < 17) return 'afternoon';

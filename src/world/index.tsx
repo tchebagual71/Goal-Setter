@@ -52,7 +52,10 @@ export function isWalkable(_id: IslandId, _x: number, _z: number): boolean {
 }
 export function registerObstacle(_id: string, _i: IslandId, _x: number, _z: number, _r: number): void {}
 export function unregisterObstacle(_id: string): void {}
-export function walkTo(_x: number, _z: number): void {}
+export function walkTo(_x: number, _z: number, _onArrive?: () => void): void {}
+export function TravelOverlay() {
+  return null;
+}
 export function getClock(): GameClock {
   return clockAt(now());
 }

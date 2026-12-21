@@ -56,7 +56,7 @@ and report the requested change in your summary.
 
 `init*()` attaches bus listeners (idempotent: guard against double init). Stores register their save slice
 at import time. `loadGame()` hydrates every slice (or calls `reset()` on a fresh game) and then emits
-`save:loaded { fresh }`. **On a fresh game** progression grants starter items, avatar equips starter
+`save:loaded { fresh }`. Core emits `day:changed` when the local day rolls over. **On a fresh game** progression grants starter items, avatar equips starter
 outfit, villagers seed day-one state, UI shows onboarding (`settings.onboarded === false`).
 
 ## 3. Scene composition (`App.tsx`)
@@ -70,6 +70,7 @@ outfit, villagers seed day-one state, UI shows onboarding (`settings.onboarded =
     <WorldEffects />                       {/* juice: sparkles, 3D confetti at player */}
   </WorldScene>
 </Canvas>
+<TravelOverlay />       {/* world: fade/boat transition */}
 <UIRoot />              {/* ui: HUD, FAB, panels (PanelHost), toasts, joystick, onboarding, decorate toolbar */}
 <DialogueBox />         {/* villagers */}
 <CelebrationOverlay />  {/* juice */}
@@ -147,7 +148,8 @@ export function heightAt(id: IslandId, x: number, z: number): number;
 export function isWalkable(id: IslandId, x: number, z: number): boolean; // land, not water, not blocked
 export function registerObstacle(id: string, islandId: IslandId, x: number, z: number, radius: number): void;
 export function unregisterObstacle(id: string): void;
-export function walkTo(x: number, z: number): void;  // tap-to-walk target
+export function walkTo(x: number, z: number, onArrive?: () => void): void;  // tap-to-walk target; onArrive fires when within 0.6 m
+export function TravelOverlay(): JSX.Element;       // DOM overlay for the island travel transition (mounted by App)
 export function useGameClock(): GameClock;          // re-renders at most every 30 s
 export function getClock(): GameClock;
 export function WorldScene(props: { children?: ReactNode; player?: ReactNode }): JSX.Element;
@@ -253,6 +255,9 @@ export function DecorateToolbar(): JSX.Element;                 // DOM: rotate /
 export function ItemIcon(props: { itemId: ItemId; size?: number }): JSX.Element; // DOM icon (SVG from model colors or outfit swatch)
 export function initProgression(): void;
 ```
+Villagers and nodes with cost 0 are unlocked automatically on a fresh save (auto-claimed, no ceremony).
+Collectibles from tool spots: items with `category: 'collectible'` and `spot === kind`.
+
 Listens: `task:completed` (grant `record.reward`, roll gift, level ups), `task:uncompleted` (revert),
 `goal:completed` (grant reward + build landmark), `reward:grant`, `world:spotUsed`.
 Emits: `wallet:changed`, `level:up`, `unlock:available` (when stars cross a threshold), `item:acquired`,

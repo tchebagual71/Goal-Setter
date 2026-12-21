@@ -3,6 +3,8 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './ui/theme.css';
 import { attachKeyboard } from './input';
+import { bus } from './events';
+import { startDayWatcher } from './time';
 import { loadGame } from './save';
 import './settings';
 import { initQuests } from '../quests';
@@ -28,6 +30,7 @@ async function boot() {
   attachKeyboard();
   installTestHooks();
   await loadGame();
+  startDayWatcher((dayKey) => bus.emit('day:changed', { dayKey }));
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
       <App />

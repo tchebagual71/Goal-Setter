@@ -364,6 +364,8 @@ export interface ItemDef {
   };
   /** Tools unlock world interactions. */
   tool?: { kind: ToolKind };
+  /** Collectibles: which daily tool spot yields this item. */
+  spot?: SpotKind;
   /** Small emoji-free glyph color used for UI icons when no model render exists. */
   iconColor: string;
 }
