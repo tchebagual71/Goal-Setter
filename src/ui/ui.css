@@ -2042,6 +2042,10 @@
 body:has(.ti-backdrop) .ui-toasts {
   top: calc(var(--safe-top) + 6px);
 }
+/* The strip only fits one toast: with a sheet open show just the newest, so a stack never covers the header. */
+body:has(.ti-backdrop) .ui-toast:not(:last-child) {
+  display: none;
+}
 @media (max-height: 480px) and (orientation: landscape) {
   /* Short landscape: the top is busy (HUD + next-up), so toasts sit bottom-center between joystick and dock. */
   .ui-toasts {

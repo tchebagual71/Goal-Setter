@@ -51,7 +51,7 @@ npm run preview      # serves dist/ at http://localhost:4173
 ```bash
 npm test             # unit tests (Vitest)
 npm run typecheck    # TypeScript only
-npm run e2e          # Playwright end-to-end playtests (builds must exist: run `npm run build` first)
+npm run build && npm run e2e   # Playwright end-to-end playtests against a fresh `vite preview` of dist/
 ```
 
 The end-to-end suite runs a new player through the full loop on a phone viewport and on desktop. The player
@@ -59,7 +59,7 @@ adds a task, completes it, sees the celebration, undoes and redoes it, spends co
 Star Tree unlocks and sails to every island. It then reloads to verify persistence and exports and re-imports
 the save.
 
-If your environment ships its own Chromium, set `PW_CHROMIUM_PATH` to that binary.
+If your environment ships its own Chromium, set `PW_CHROMIUM_PATH` to that binary. While iterating, `npx playwright test -c e2e/local.config.ts` serves a private build on port 4199.
 
 ## Deploying
 
