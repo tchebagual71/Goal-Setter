@@ -4,6 +4,7 @@ import { inputState } from '../core/input';
 import { getSettings } from '../core/settings';
 import { useUI } from '../core/ui-store';
 import { useQuests } from '../quests';
+import { useWorld } from '../world';
 import { useUILocal } from './store';
 
 const UNDO_TOAST_MS = 6000;
@@ -82,6 +83,10 @@ function onKeyDown(e: KeyboardEvent): void {
   } else if (e.key === 'm' || e.key === 'M') {
     e.preventDefault();
     local.setMenu(true);
+  } else if ((e.key === 'z' || e.key === 'Z') && !e.repeat) {
+    e.preventDefault();
+    bus.emit('ui:sfx', { name: 'tap' });
+    useWorld.getState().cycleZoom();
   }
 }
 

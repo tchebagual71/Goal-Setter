@@ -64,7 +64,9 @@ body,
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
   overscroll-behavior: none;
-  touch-action: manipulation;
+  /* Scrolling only: a native pinch / double-tap page zoom magnifies the fixed game UI and strands the
+     joystick off-screen. The world handles pinch itself (camera zoom levels). */
+  touch-action: pan-x pan-y;
 }
 
 button,
@@ -363,4 +365,55 @@ textarea.ti-input {
   animation-duration: 0.01ms !important;
   animation-iteration-count: 1 !important;
   transition-duration: 0.01ms !important;
+}
+
+/* ---- recovery screens (core/ErrorBoundary) ---- */
+.ti-world-off {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: linear-gradient(#cfeef0, #fdf6e9 70%);
+  text-align: center;
+}
+.ti-world-off p {
+  max-width: 320px;
+  font-weight: 700;
+  color: var(--c-ink-soft);
+  margin: 0;
+}
+.ti-crash {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--c-bg);
+}
+.ti-crash__card {
+  max-width: 420px;
+  background: var(--c-panel);
+  border: 3px solid #fff;
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 22px;
+  text-align: center;
+}
+.ti-crash__card h1 {
+  font-size: 22px;
+  margin: 0 0 8px;
+}
+.ti-crash__card p {
+  margin: 0 0 16px;
+  color: var(--c-ink-soft);
+  font-weight: 700;
+  line-height: 1.45;
+}
+.ti-crash__actions {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  flex-wrap: wrap;
 }

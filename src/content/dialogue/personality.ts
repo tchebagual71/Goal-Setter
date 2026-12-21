@@ -15,6 +15,7 @@ export const PERSONALITY_LINES: Record<Personality, LineTable> = {
     encourage: ['You can totally do it! And if not today, then tomorrow! Either way, I am cheering!'],
     questOffer: ['Ooh ooh! I have a quest! It is super fun, I promise! Wanna?'],
     questComplete: ['QUEST COMPLETE! You are a superstar, {player}! Here, here, take this!'],
+    home: ['EEE! A {stage}! Your home is really happening, {player}! {catchphrase}!'],
     farewell: ['Bye bye! Come back soon, okay? Okay! {catchphrase}!']
   },
   sleepy: {
@@ -29,6 +30,7 @@ export const PERSONALITY_LINES: Record<Personality, LineTable> = {
     encourage: ['Slow is still moving... turtles get places, you know. {catchphrase}.'],
     questOffer: ['I have a little quest... if you feel like it... no rush... ever.'],
     questComplete: ['You did the quest... *yawn* ...amazing. Here is a comfy reward.'],
+    home: ['Mm... a {stage}... it already looks like a lovely place for a nap.'],
     farewell: ['Bye... rest well... I am going to rest too... {catchphrase}.']
   },
   sporty: {
@@ -43,6 +45,7 @@ export const PERSONALITY_LINES: Record<Personality, LineTable> = {
     encourage: ['Every champion starts with one step. Take yours. I will be cheering!'],
     questOffer: ['Got a challenge for you! Think you can handle it? I KNOW you can!'],
     questComplete: ['Challenge complete! High five! Up top! Here is your prize!'],
+    home: ['A {stage}! That is what showing up every day gets you, {player}! Keep it rolling!'],
     farewell: ['Go get it, {player}! Hydrate! Stretch! See ya!']
   },
   bookish: {
@@ -57,6 +60,7 @@ export const PERSONALITY_LINES: Record<Personality, LineTable> = {
     encourage: ['Large problems are just small problems in a trench coat. Unbutton one.'],
     questOffer: ['I have devised a small quest. Purely optional, highly rewarding.'],
     questComplete: ['Quest concluded successfully. As predicted. Your reward, {player}.'],
+    home: ['A {stage}! Chapter by chapter, task by task. That is how homes get written.'],
     farewell: ['Until next time. May your margins be wide and your lists short.']
   },
   grumpy: {
@@ -71,6 +75,7 @@ export const PERSONALITY_LINES: Record<Personality, LineTable> = {
     encourage: ['Look. Just do one thing. The smallest one. Then we will talk.'],
     questOffer: ['I need something done. Well, you need it done. It is your own stuff. Take it?'],
     questComplete: ['You actually did it. Hmph. Here. Take your reward before I get sentimental.'],
+    home: ['Hmph. That {stage} is... actually pretty nice. Do not tell anyone I said so.'],
     farewell: ['Yeah, yeah, see you. ...Come back soon. I mean it.']
   },
   dreamy: {
@@ -85,6 +90,7 @@ export const PERSONALITY_LINES: Record<Personality, LineTable> = {
     encourage: ['Even the moon takes a whole month to become full. Go gently.'],
     questOffer: ['I had a dream about a little quest... would you like to make it real?'],
     questComplete: ['The dream came true... thanks to you. Here, a little piece of magic.'],
+    home: ['Your {stage} glows a little at sunset. I think homes can tell when they are loved.'],
     farewell: ['Drift safely, {player}... until our paths swirl together again.']
   },
   fancy: {
@@ -99,6 +105,7 @@ export const PERSONALITY_LINES: Record<Personality, LineTable> = {
     encourage: ['Chin up, dear. Even the finest gowns are sewn one stitch at a time.'],
     questOffer: ['I have a rather charming little quest for you. Shall we?'],
     questComplete: ['Marvelous! Quest complete! Do accept this small token of admiration.'],
+    home: ['A {stage}, darling! With the right curtains it will be the talk of the cove.'],
     farewell: ['Ta-ta for now, darling! Stay fabulous!']
   },
   shy: {
@@ -113,6 +120,7 @@ export const PERSONALITY_LINES: Record<Personality, LineTable> = {
     encourage: ['It is okay to go slow... I go slow too. We can be slow together.'],
     questOffer: ['Um... if it is not too much trouble... would you like a little quest?'],
     questComplete: ['You did it... thank you so much. I, um, wrapped this for you.'],
+    home: ['Um... your {stage} looks really nice, {player}. I hope it is okay that I looked.'],
     farewell: ['Bye, {player}... um, come back soon? Only if you want!']
   }
 };

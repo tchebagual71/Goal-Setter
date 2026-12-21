@@ -4,13 +4,18 @@ import { memo, useEffect, useMemo } from 'react';
 import * as THREE from 'three';
 import { PrimitiveModel } from '../core/three/PrimitiveModel';
 import { toonMaterial } from '../core/three/toon';
-import type { IslandId, IslandLayout, PlacedItem } from '../core/types';
+import type { IslandLayout, PlaceId, PlacedItem } from '../core/types';
 import { useUI } from '../core/ui-store';
-import { getIslandLayout, heightAt, useWorld } from '../world';
+import { heightAt, useWorld } from '../world';
 import { itemById } from './content-source';
 import { useDecor } from './decor-store';
 import { footprintCells, footprintCenter, type Rot } from './placement';
-import { useProgress } from './store';
+import { decorAreaOf, useProgress } from './store';
+
+/** Ground height under a placement: island terrain, or the home's flat floor. */
+function groundY(place: PlaceId, x: number, z: number): number {
+  return place === 'home' ? 0 : heightAt(place, x, z);
+}
 
 let cellGeo: THREE.PlaneGeometry | null = null;
 function cellGeometry(): THREE.PlaneGeometry {
@@ -26,7 +31,7 @@ const PlacedModel = memo(function PlacedModel({ p, interactive }: { p: PlacedIte
   const pos = useMemo(() => {
     const fp = item?.model?.footprint ?? [1, 1];
     const c = footprintCenter(fp, p.x, p.z, p.rot);
-    return [c.x, heightAt(p.islandId, c.x, c.z), c.z] as [number, number, number];
+    return [c.x, groundY(p.islandId, c.x, c.z), c.z] as [number, number, number];
   }, [item, p.x, p.z, p.rot, p.islandId]);
   if (!item?.model) return null;
   const onClick = interactive
@@ -43,7 +48,7 @@ const PlacedModel = memo(function PlacedModel({ p, interactive }: { p: PlacedIte
 });
 
 /** One merged mesh of thin flat strips along the decor-area cell edges, following the terrain. */
-function buildGridGeometry(islandId: IslandId, area: IslandLayout['decorArea']): THREE.BufferGeometry {
+function buildGridGeometry(islandId: PlaceId, area: IslandLayout['decorArea']): THREE.BufferGeometry {
   const positions: number[] = [];
   const indices: number[] = [];
   const half = 0.025;
@@ -53,8 +58,8 @@ function buildGridGeometry(islandId: IslandId, area: IslandLayout['decorArea']):
     const len = Math.hypot(dx, dz) || 1;
     const nx = (-dz / len) * half, nz = (dx / len) * half;
     const base = positions.length / 3;
-    const ya = heightAt(islandId, ax, az) + lift;
-    const yb = heightAt(islandId, bx, bz) + lift;
+    const ya = groundY(islandId, ax, az) + lift;
+    const yb = groundY(islandId, bx, bz) + lift;
     positions.push(ax + nx, ya, az + nz, ax - nx, ya, az - nz, bx - nx, yb, bz - nz, bx + nx, yb, bz + nz);
     indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
   };
@@ -68,9 +73,10 @@ function buildGridGeometry(islandId: IslandId, area: IslandLayout['decorArea']):
   return g;
 }
 
-function DecorGrid({ islandId }: { islandId: IslandId }) {
-  const area = getIslandLayout(islandId).decorArea;
-  const geo = useMemo(() => buildGridGeometry(islandId, area), [islandId, area]);
+function DecorGrid({ islandId }: { islandId: PlaceId }) {
+  // Re-read when unlocks change: a room upgrade grows the home's grid.
+  const claimed = useProgress((s) => s.claimedUnlocks);
+  const geo = useMemo(() => buildGridGeometry(islandId, decorAreaOf(islandId)), [islandId, claimed]);
   useEffect(() => () => geo.dispose(), [geo]);
   return <mesh geometry={geo} material={toonMaterial('#ffffff', { opacity: 0.45, side: THREE.DoubleSide })} renderOrder={2} />;
 }
@@ -92,9 +98,9 @@ function Ghost() {
   return (
     <group>
       {cells.map((cell) => (
-        <mesh key={`${cell.x},${cell.z}`} geometry={cellGeometry()} material={mat} position={[cell.x, heightAt(islandId, cell.x, cell.z) + 0.06, cell.z]} renderOrder={3} />
+        <mesh key={`${cell.x},${cell.z}`} geometry={cellGeometry()} material={mat} position={[cell.x, groundY(islandId, cell.x, cell.z) + 0.06, cell.z]} renderOrder={3} />
       ))}
-      <group position={[c.x, heightAt(islandId, c.x, c.z) + 0.05, c.z]} rotation={[0, (rot * Math.PI) / 2, 0]}>
+      <group position={[c.x, groundY(islandId, c.x, c.z) + 0.05, c.z]} rotation={[0, (rot * Math.PI) / 2, 0]}>
         <PrimitiveModel spec={item.model} ghost />
       </group>
     </group>
@@ -102,7 +108,7 @@ function Ghost() {
 }
 
 export function PlacedDecor() {
-  const island = useWorld((s) => s.currentIsland);
+  const island = useWorld((s): PlaceId => (s.location === 'home' ? 'home' : s.currentIsland));
   const placed = useProgress((s) => s.placed);
   const decorating = useUI((s) => s.decorating);
   const movingUid = useDecor((s) => (s.mode === 'moving' ? s.uid : null));

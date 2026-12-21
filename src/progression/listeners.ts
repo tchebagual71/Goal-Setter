@@ -8,6 +8,7 @@ import {
   grant,
   handleSpotUsed,
   handleTaskCompleted,
+  packIndoorDecor,
   registerAllObstacles,
   revertCompletion,
   setupFreshSave,
@@ -15,6 +16,20 @@ import {
 } from './store';
 
 let offs: (() => void)[] | null = null;
+
+const STAGE_TOAST = [
+  '',
+  'Your home has a foundation! Keep finishing tasks to raise the frame.',
+  'The timber frame is up! A few more tasks and your home is done.',
+  'Your home is finished! Step inside and make it yours.'
+] as const;
+
+/** Older saves had indoor furniture out on the islands: pack it for the new home, with one gentle note. */
+function packForHome(): void {
+  if (packIndoorDecor() > 0) {
+    useUI.getState().toast({ text: 'Your furniture is packed and waiting for your new home.', tone: 'info', ttlMs: 6000 });
+  }
+}
 
 export function initProgression(): void {
   if (offs) return;
@@ -42,9 +57,18 @@ export function initProgression(): void {
       useDecor.getState().cancel();
       registerAllObstacles();
     }),
+    bus.on('world:locationChanged', () => {
+      // Decorating is per place: stepping through the door ends the session.
+      if (useUI.getState().decorating) useDecor.getState().finish();
+      else useDecor.getState().cancel();
+    }),
+    bus.on('home:stageChanged', ({ stage }) => {
+      useUI.getState().toast({ text: STAGE_TOAST[stage], tone: 'success', ttlMs: 6000 });
+    }),
     bus.on('save:loaded', ({ fresh }) => {
       if (fresh) setupFreshSave();
       else autoClaimFreeNodes();
+      packForHome();
       registerAllObstacles();
     }),
     bus.on('save:reset', () => {
@@ -55,6 +79,7 @@ export function initProgression(): void {
     bus.on('save:imported', () => {
       useDecor.getState().cancel();
       autoClaimFreeNodes();
+      packForHome();
       registerAllObstacles();
     })
   ];

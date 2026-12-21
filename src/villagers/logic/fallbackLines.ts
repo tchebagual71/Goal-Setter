@@ -33,5 +33,6 @@ export const FALLBACK_LINES: Record<DialogueContext, readonly string[]> = {
   birthday: ['Guess what? It\'s my birthday today!', 'It\'s my birthday! Thanks for stopping by, {player}.'],
   outfitCompliment: ['Ooh, I love your outfit today!', 'You look so stylish, {player}!'],
   landmark: ['That new landmark is incredible! You built that!', 'Have you seen the landmark? It\'s amazing!'],
+  home: ['Your home is coming along beautifully, {player}!', 'A {stage}! Every finished task builds a little more.'],
   farewell: ['See you around, {player}!', 'Bye for now! {catchphrase}']
 };

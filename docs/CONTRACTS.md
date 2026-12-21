@@ -406,3 +406,28 @@ Recorded from module hand-backs; these are part of the contract.
 **UI** — toasts at z 55 (above panels). Onboarding hides while a celebration is showing. Kit `Panel` takes `shortcuts: 'all' | 'add' | 'none'` (header Add-task / Quest-log buttons, test ids `panel-add-task`, `panel-questlog`) so the two-tap rule holds inside every panel; only the topmost panel handles Escape/Tab.
 
 **Core** — `src/core/integration.ts`: opening a panel or quick-add ends a conversation; starting a conversation closes panels.
+
+### Home (player home)
+
+- **Types** (`core/types.ts`): `PlaceId = IslandId | 'home'`, `WorldLocation = 'island' | 'home'`, `HomeStage = 0|1|2|3`.
+  `PlacedItem.islandId` is a `PlaceId` (field name kept for save compatibility). `IslandLayout.home?: Vec2` (Sprout Cove
+  only; it takes the spare 7th landmark slot, so no other layout moved). `DialogueContext` adds `'home'` (token `{stage}`).
+- **Events**: `home:stageChanged { stage, previous }`, `world:locationChanged { location }`; `item:placed.islandId` is a
+  `PlaceId`; `CelebrationKind` adds `'home'`.
+- **Progression** owns the home state: slice field `home: { tasksBest, wall, floor }` (absent in old saves → empty plot).
+  Stage = `homeStageFor(tasksBest)` with thresholds 0/2/5/10 lifetime tasks; `tasksBest` only ever rises, so undo never
+  un-builds. `noteLifetimeTasks(count, { silent })` is called by `core/integration.ts` (on `task:completed`, and silently
+  on load/import). Exports: `homeStage`, `isHomeBuilt`, `homeRoomLevel`, `homeRoomArea`, `homeProgress(Text)`,
+  `homeHintText`, `placeKindOf`/`canPlaceIn`, `HOME_WALLS`, `HOME_FLOORS`, `HOME_ROOM_NODES`. Star Tree `feature` nodes
+  `home:room-2` (40★, 8×8) and `home:room-3` (100★, 10×10, second window); the room starts 6×6.
+- **Placement**: `placeItem(itemId, place: PlaceId, …)`. furniture / decor / lighting / collectible are indoor-only
+  (and need the finished home); outdoor is garden-only; plant and wall go in both. `PlacementProblem` adds `'wrongPlace'`
+  and `'doorway'` (the two cells inside the door stay free). Room cells: x `−size/2 … size/2−1`, z `−(size−1) … 0`, door
+  wall at z = +0.5. On load, indoor pieces found on islands are returned to the inventory once (toast).
+- **World**: `useWorld().location` (saved in the world slice), `enterHome()`, `exitHome()`, `homeDoorFront(home)`,
+  `HOME_ISLAND`. `NearbyTarget` adds `{ kind: 'home', action: 'enter' | 'exit' | 'progress' }`. Indoors the world renders
+  `HomeInterior` instead of the island, daily spots, water sparkles and season particles; villagers and landmarks render
+  nothing; collision runs against the room walls and `'home'` obstacles. Opening the Travel panel indoors steps outside.
+- **Test ids**: `home-hint` (HUD, `data-remaining`), `home-style-btn`, `home-style-panel`, `home-wall-<id>`,
+  `home-floor-<id>`, `inventory-home-note`; inventory tiles carry `data-place="indoor|garden|both"`; the action button
+  reads "Home plot" / "Go home" / "Go outside". `window.__tidy` adds `enterHome`, `exitHome`, `homeDoorFront`.

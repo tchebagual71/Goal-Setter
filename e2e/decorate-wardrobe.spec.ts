@@ -1,55 +1,78 @@
 import { expect, test } from './fixtures';
 import { getItem } from '../src/content';
-import { dismissCelebrations, freshGame, openMenuPanel, readStore, storeCompleteTasks } from './helpers';
+import { dismissCelebrations, findPlaceableCell, freshGame, goHome, HOME_ROOM_0, openMenuPanel, readStore, storeCompleteTasks } from './helpers';
 
 const SLOT_TAB: Record<string, string> = { hat: 'Hats', top: 'Tops', bottom: 'Bottoms', shoes: 'Shoes', accessory: 'Accessories' };
 
-test('decorate: place a starter item inside the decor area', async ({ page }) => {
+test('decorate: starter furniture waits for the home, then goes inside it', async ({ page }) => {
   await freshGame(page, { fast: true });
 
+  // Before the home is built: the bag explains it, and indoor pieces answer with a friendly nudge.
   await openMenuPanel(page, 'decorate');
   await expect(page.getByTestId('inventory-panel')).toBeVisible();
-  const pick = page.locator('[data-testid^="inventory-item-"]').first();
-  const itemId = ((await pick.getAttribute('data-testid')) ?? '').replace('inventory-item-', '');
-  const countBefore = await readStore<number>(page, 'progress', `s.inventory[${JSON.stringify(itemId)}] ?? 0`);
-  await pick.click();
-  await expect(page.getByTestId('decorate-toolbar')).toBeVisible();
+  await expect(page.getByTestId('inventory-home-note')).toBeVisible();
+  const indoor = page.locator('[data-testid^="inventory-item-"][data-place="indoor"]').first();
+  const itemId = ((await indoor.getAttribute('data-testid')) ?? '').replace('inventory-item-', '');
+  expect(getItem(itemId)?.category).toBe('furniture');
+  await indoor.click();
+  await expect(page.getByTestId('decorate-toolbar')).toHaveCount(0);
+  await expect(page.locator('.ui-toast, [data-testid="toast"]').filter({ hasText: 'belongs indoors' }).first()).toBeVisible();
+  await page.keyboard.press('Escape');
 
-  // Find a valid cell: tap the ground (world:groundTap, as the 3D ground does) across the decor area.
-  const place = page.getByTestId('decorate-place');
-  if (await place.isDisabled()) {
-    const area = await page.evaluate(() => {
-      const t = window.__tidy as { islandLayout: (id: string) => { decorArea: { minX: number; maxX: number; minZ: number; maxZ: number } }; world: { getState: () => { currentIsland: string } } };
-      return t.islandLayout(t.world.getState().currentIsland).decorArea;
-    });
-    const cx = Math.round((area.minX + area.maxX) / 2);
-    const cz = Math.round((area.minZ + area.maxZ) / 2);
-    const cells: [number, number][] = [];
-    for (let x = area.minX; x <= area.maxX; x++) for (let z = area.minZ; z <= area.maxZ; z++) cells.push([x, z]);
-    cells.sort((a, b) => Math.hypot(a[0] - cx, a[1] - cz) - Math.hypot(b[0] - cx, b[1] - cz));
-    for (const [x, z] of cells) {
-      await page.evaluate(([gx, gz]) => (window.__tidy as { bus: { emit: (e: string, p: unknown) => void } }).bus.emit('world:groundTap', { x: gx, z: gz }), [x, z] as const);
-      if (await place.isEnabled()) break;
-    }
-  }
-  await expect(place).toBeEnabled();
+  // Ten real tasks finish the cottage.
+  await storeCompleteTasks(page, ['S', 'S', 'S', 'S', 'S', 'S', 'S', 'S', 'S', 'S'], 'Chore');
+  expect(await dismissCelebrations(page, 300)).toContain('home');
+  await goHome(page);
+
+  await openMenuPanel(page, 'decorate');
+  await expect(page.getByTestId('inventory-home-note')).toHaveCount(0);
+  const countBefore = await readStore<number>(page, 'progress', `s.inventory[${JSON.stringify(itemId)}] ?? 0`);
+  await page.getByTestId(`inventory-item-${itemId}`).click();
+  await expect(page.getByTestId('decorate-toolbar')).toBeVisible();
+  await findPlaceableCell(page, HOME_ROOM_0);
   await page.getByTestId('decorate-rotate').click();
-  await place.click();
+  await page.getByTestId('decorate-place').click();
 
   await expect.poll(() => readStore<number>(page, 'progress', `s.placed.filter((p) => p.itemId === ${JSON.stringify(itemId)}).length`)).toBe(1);
   const placed = await readStore<{ islandId: string; x: number; z: number; rot: number }>(page, 'progress', 's.placed[0]');
-  expect(placed.islandId).toBe('sprout-cove');
+  expect(placed.islandId).toBe('home');
   expect(placed.rot).not.toBe(0);
-  const area = await page.evaluate(() => (window.__tidy as { islandLayout: (id: string) => { decorArea: { minX: number; maxX: number; minZ: number; maxZ: number } } }).islandLayout('sprout-cove').decorArea);
-  expect(placed.x).toBeGreaterThanOrEqual(area.minX);
-  expect(placed.x).toBeLessThanOrEqual(area.maxX);
-  expect(placed.z).toBeGreaterThanOrEqual(area.minZ);
-  expect(placed.z).toBeLessThanOrEqual(area.maxZ);
+  expect(placed.x).toBeGreaterThanOrEqual(HOME_ROOM_0.minX);
+  expect(placed.x).toBeLessThanOrEqual(HOME_ROOM_0.maxX);
+  expect(placed.z).toBeGreaterThanOrEqual(HOME_ROOM_0.minZ);
+  expect(placed.z).toBeLessThanOrEqual(HOME_ROOM_0.maxZ);
   expect(await readStore<number>(page, 'progress', `s.inventory[${JSON.stringify(itemId)}] ?? 0`)).toBe(countBefore - 1);
 
   await page.getByTestId('decorate-done').click();
   await expect(page.getByTestId('decorate-toolbar')).toHaveCount(0);
   await expect(page.getByTestId('hud-coins')).toBeVisible();
+});
+
+test('decorate: a garden piece is placed out on the island', async ({ page }) => {
+  await freshGame(page, { fast: true });
+
+  await openMenuPanel(page, 'decorate');
+  const pick = page.locator('[data-testid^="inventory-item-"]:not([data-place="indoor"])').first();
+  const itemId = ((await pick.getAttribute('data-testid')) ?? '').replace('inventory-item-', '');
+  expect(['plant', 'outdoor', 'wall']).toContain(getItem(itemId)?.category);
+  await pick.click();
+  await expect(page.getByTestId('decorate-toolbar')).toBeVisible();
+  await expect(page.getByTestId('home-style-btn')).toHaveCount(0);
+
+  const area = await page.evaluate(() => (window.__tidy as { islandLayout: (id: string) => { decorArea: { minX: number; maxX: number; minZ: number; maxZ: number } } }).islandLayout('sprout-cove').decorArea);
+  await findPlaceableCell(page, area);
+  await page.getByTestId('decorate-place').click();
+
+  await expect.poll(() => readStore<number>(page, 'progress', 's.placed.length')).toBe(1);
+  const placed = await readStore<{ itemId: string; islandId: string; x: number; z: number }>(page, 'progress', 's.placed[0]');
+  expect(placed.itemId).toBe(itemId);
+  expect(placed.islandId).toBe('sprout-cove');
+  expect(placed.x).toBeGreaterThanOrEqual(area.minX);
+  expect(placed.x).toBeLessThanOrEqual(area.maxX);
+  expect(placed.z).toBeGreaterThanOrEqual(area.minZ);
+  expect(placed.z).toBeLessThanOrEqual(area.maxZ);
+  await page.getByTestId('decorate-done').click();
+  await expect(page.getByTestId('decorate-toolbar')).toHaveCount(0);
 });
 
 test('wardrobe: buy an outfit piece and wear it', async ({ page }) => {

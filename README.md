@@ -78,9 +78,18 @@ on the next visit.
 
 ## Saves
 
-Progress autosaves to IndexedDB, with a localStorage fallback. To back up or move your progress, go to
-**Settings → Export save**, which downloads a `.json` file. To restore it, use **Settings → Import save**.
-Importing or resetting keeps a one-step backup, which **Restore backup** brings back.
+Progress autosaves to IndexedDB within a fraction of a second of every change, and anything still pending
+when the page closes is journaled to localStorage and recovered on the next launch. To back up or move your
+progress, go to **Settings → Export save**, which downloads a `.json` file. To restore it, use
+**Settings → Import save**; a damaged file is rejected whole and changes nothing.
+
+The game also keeps its own backups: one per day you play (the last three), and one before every import, reset
+or restore (the last five). **Settings → Restore backup** shows the date of the newest one and asks before
+switching; the island you were on is kept as a backup too, so a restore can be undone.
+
+If the save cannot be read at launch, the game shows a retry screen and writes nothing, so a temporary storage
+error never replaces your island with a fresh one. With the game open in two tabs, the tab that is behind
+catches up to the other instead of overwriting it.
 
 ## Project layout
 

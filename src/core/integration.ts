@@ -2,6 +2,8 @@
  * Cross-module glue that no single module owns. OWNER: lead (src/core).
  * Keeps overlays mutually exclusive: opening a panel ends a conversation; starting a conversation closes panels.
  */
+import { noteLifetimeTasks } from '../progression';
+import { selectStats, useQuests } from '../quests';
 import { useVillagers } from '../villagers';
 import { bus } from './events';
 import { useUI } from './ui-store';
@@ -23,6 +25,12 @@ export function initIntegration(): void {
   };
   bus.on('save:reset', leaveDecorate);
   bus.on('save:imported', leaveDecorate);
+  // The home is built by real tasks: feed progression the lifetime completed-task count. It keeps the highest
+  // count ever seen, so an undo never un-builds anything. Loading a save syncs silently (no ceremony).
+  const lifetimeTasks = () => selectStats(useQuests.getState()).allTime;
+  bus.on('task:completed', () => noteLifetimeTasks(lifetimeTasks()));
+  bus.on('save:loaded', () => noteLifetimeTasks(lifetimeTasks(), { silent: true }));
+  bus.on('save:imported', () => noteLifetimeTasks(lifetimeTasks(), { silent: true }));
   bus.on('villager:talkStart', () => {
     const ui = useUI.getState();
     if (ui.panel || ui.quickAddOpen) ui.closeAll();

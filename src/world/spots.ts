@@ -32,6 +32,7 @@ function landOk(data: IslandData, x: number, z: number, taken: readonly Vec2[]):
   const L = data.layout;
   for (const p of [L.plaza, L.shop, L.dock, L.playerSpawn]) if (Math.hypot(p.x - x, p.z - z) < 3.2) return false;
   for (const s of L.landmarkSlots) if (Math.hypot(s.x - x, s.z - z) < 3.2) return false;
+  if (L.home && Math.hypot(L.home.x - x, L.home.z - z) < 4.2) return false;
   for (const t of taken) if (Math.hypot(t.x - x, t.z - z) < 3) return false;
   return true;
 }

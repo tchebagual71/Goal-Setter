@@ -198,7 +198,7 @@ const PRICE_BANDS: Record<Rarity, [number, number]> = {
 const SHAPE_ARITY: Record<PrimitiveShape, number> = {
   box: 3, roundedBox: 3, sphere: 1, icosahedron: 1, dodecahedron: 1, cylinder: 3, cone: 2, torus: 2, capsule: 2
 };
-const TOKEN_WHITELIST = new Set(['player', 'villager', 'task', 'streak', 'count', 'island', 'catchphrase', 'item']);
+const TOKEN_WHITELIST = new Set(['player', 'villager', 'task', 'streak', 'count', 'island', 'catchphrase', 'item', 'stage']);
 const QUEST_KINDS: VillagerQuestKind[] = [
   'completeCount', 'completeCategory', 'completeSize', 'clearOverdue', 'completeBeforeHour', 'completeWithSubtasks', 'goalStep', 'comboReach'
 ];

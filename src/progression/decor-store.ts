@@ -1,11 +1,13 @@
 /** Decorate-mode session state: the ghost being placed or moved (not persisted). */
 import { create } from 'zustand';
 import { bus } from '../core/events';
-import type { IslandId, ItemId } from '../core/types';
+import type { ItemId, PlaceId } from '../core/types';
 import { useUI } from '../core/ui-store';
-import { getIslandLayout, playerRuntime, useWorld } from '../world';
+import { playerRuntime, useWorld } from '../world';
 import { cellKey, clampToArea, footprintCells, snap, type PlacementProblem, type Rot } from './placement';
-import { footprintOf, placementProblemFor, useProgress } from './store';
+import { itemById } from './content-source';
+import { canPlaceIn, homeProgress, placeKindOf } from './home';
+import { decorAreaOf, footprintOf, placementProblemFor, useProgress } from './store';
 
 export type DecorMode = 'placing' | 'moving' | null;
 
@@ -13,13 +15,15 @@ export interface DecorState {
   mode: DecorMode;
   itemId: ItemId | null;
   uid: string | null;
-  islandId: IslandId | null;
+  /** Where this session is decorating: an island's garden, or 'home'. */
+  islandId: PlaceId | null;
   x: number;
   z: number;
   rot: Rot;
   valid: boolean;
   problem: PlacementProblem;
-  startPlacing: (itemId: ItemId) => void;
+  /** Returns false (with a friendly toast) when the item doesn't belong where the player is standing. */
+  startPlacing: (itemId: ItemId) => boolean;
   startMoving: (uid: string) => void;
   setCursor: (x: number, z: number) => void;
   rotate: () => void;
@@ -37,21 +41,44 @@ function evaluate(s: Pick<DecorState, 'mode' | 'itemId' | 'uid' | 'islandId' | '
   return { valid: problem === null, problem };
 }
 
+/** The place the player is standing in: the current island's garden, or the inside of their home. */
+export function currentPlace(): PlaceId {
+  const w = useWorld.getState();
+  return w.location === 'home' ? 'home' : w.currentIsland;
+}
+
+/** Why an item can't be placed where the player is right now (a kind sentence), or null when it can. */
+export function wrongPlaceHint(itemId: ItemId, place: PlaceId = currentPlace()): string | null {
+  const item = itemById(itemId);
+  if (canPlaceIn(item, place)) return null;
+  if (placeKindOf(item) === 'garden') return 'That one belongs outdoors — step outside to place it in the garden.';
+  const p = homeProgress(useProgress.getState().home.tasksBest);
+  if (p.finished) return 'That one belongs indoors — head home to place it.';
+  return `That one belongs indoors — your home needs ${p.toFinish} more ${p.toFinish === 1 ? 'task' : 'tasks'} before you can move in.`;
+}
+
 export const useDecor = create<DecorState>((set, get) => ({
   ...IDLE,
   startPlacing: (itemId) => {
-    const islandId = useWorld.getState().currentIsland;
-    const area = getIslandLayout(islandId).decorArea;
+    const islandId = currentPlace();
+    const hint = wrongPlaceHint(itemId, islandId);
+    if (hint) {
+      useUI.getState().toast({ text: hint, tone: 'info', ttlMs: 4500 });
+      bus.emit('ui:sfx', { name: 'tap' });
+      return false;
+    }
+    const area = decorAreaOf(islandId);
     const ahead = 1.6;
     const start = clampToArea(playerRuntime.x + Math.sin(playerRuntime.facing) * ahead, playerRuntime.z + Math.cos(playerRuntime.facing) * ahead, area);
     const next = { mode: 'placing' as const, itemId, uid: null, islandId, x: start.x, z: start.z, rot: 0 as Rot };
     set({ ...next, ...evaluate(next) });
     useUI.getState().setDecorating(true);
     bus.emit('ui:sfx', { name: 'pickup' });
+    return true;
   },
   startMoving: (uid) => {
     const p = useProgress.getState().placed.find((q) => q.uid === uid);
-    if (!p || p.islandId !== useWorld.getState().currentIsland) return;
+    if (!p || p.islandId !== currentPlace()) return;
     const next = { mode: 'moving' as const, itemId: p.itemId, uid, islandId: p.islandId, x: p.x, z: p.z, rot: p.rot };
     set({ ...next, ...evaluate(next) });
     bus.emit('ui:sfx', { name: 'pickup' });
@@ -104,7 +131,7 @@ export const useDecor = create<DecorState>((set, get) => ({
 }));
 
 /** Placed item (on the current island) whose footprint covers cell (x, z). */
-export function placedAtCell(islandId: IslandId, x: number, z: number): string | null {
+export function placedAtCell(islandId: PlaceId, x: number, z: number): string | null {
   const cx = snap(x);
   const cz = snap(z);
   const key = cellKey(cx, cz);
@@ -123,6 +150,6 @@ export function handleDecorGroundTap(x: number, z: number): void {
     d.setCursor(x, z);
     return;
   }
-  const hit = placedAtCell(useWorld.getState().currentIsland, x, z);
+  const hit = placedAtCell(currentPlace(), x, z);
   if (hit) d.startMoving(hit);
 }

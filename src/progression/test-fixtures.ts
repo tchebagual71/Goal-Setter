@@ -44,6 +44,7 @@ export const FIXTURE_ITEMS: ItemDef[] = [
   item({ id: 'decor_vase', category: 'decor', price: 60, sources: ['shop'], model: box('#88aadd') }),
   item({ id: 'decor_rug', category: 'decor', price: 65, sources: ['shop'], model: box('#dd88aa', [2, 2]) }),
   item({ id: 'outdoor_mailbox', category: 'outdoor', price: 75, sources: ['shop'], model: box('#e76f6f') }),
+  item({ id: 'outdoor_bench', category: 'outdoor', rarity: 'rare', sources: [], model: box('#b98a5a', [3, 1]) }),
   item({ id: 'wall_clock', category: 'wall', price: 55, sources: ['shop'], model: box('#f4a259') }),
   item({
     id: 'outfit_hat_sun',
@@ -136,7 +137,7 @@ const layouts = new Map<IslandId, IslandLayout>();
 
 export const worldMock = {
   playerRuntime: { x: 0, y: 0, z: 0, facing: 0, moving: false, running: false },
-  useWorld: create<{ currentIsland: IslandId }>(() => ({ currentIsland: 'sprout-cove' })),
+  useWorld: create<{ currentIsland: IslandId; location: 'island' | 'home' }>(() => ({ currentIsland: 'sprout-cove', location: 'island' })),
   getIslandLayout: (id: IslandId): IslandLayout => {
     let l = layouts.get(id);
     if (!l) {

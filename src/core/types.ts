@@ -24,6 +24,12 @@ export const ISLAND_IDS = [
   'starfall-atoll'
 ] as const;
 export type IslandId = (typeof ISLAND_IDS)[number];
+/** Somewhere decor can be placed: an island's garden area, or the inside of the player's home. */
+export type PlaceId = IslandId | 'home';
+/** Where the player is: out on the current island, or inside their home (on Sprout Cove). */
+export type WorldLocation = 'island' | 'home';
+/** Home construction stage, built by finishing real tasks: 0 staked plot, 1 foundation, 2 timber frame, 3 finished cottage. */
+export type HomeStage = 0 | 1 | 2 | 3;
 
 export type VillagerId = string;
 export type ItemId = string;
@@ -308,6 +314,7 @@ export type DialogueContext =
   | 'birthday'
   | 'outfitCompliment'
   | 'landmark'
+  | 'home'
   | 'farewell';
 
 export interface DialogueLine {
@@ -455,7 +462,8 @@ export interface UnlockNode {
 export interface PlacedItem {
   uid: string;
   itemId: ItemId;
-  islandId: IslandId;
+  /** The island whose garden area holds the item, or 'home' for the inside of the player's home. */
+  islandId: PlaceId;
   /** Grid cell center in world meters (integers). */
   x: number;
   z: number;
@@ -510,6 +518,8 @@ export interface IslandLayout {
   villagerSpots: Vec2[];
   /** Spots reserved for goal landmarks (at least 6). */
   landmarkSlots: Vec2[];
+  /** Center of the player's home plot (Sprout Cove only). The door faces +Z, toward the camera. */
+  home?: Vec2;
   /** Rectangular area (cell coords, inclusive) where the player may place decor. */
   decorArea: { minX: number; maxX: number; minZ: number; maxZ: number };
 }

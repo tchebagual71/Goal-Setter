@@ -2,7 +2,7 @@
 import './ui.css';
 import { useUI } from '../core/ui-store';
 import { DecorateToolbar } from '../progression';
-import { ActionButton, FabAdd, Joystick, QuestLogButton, Toasts } from './Controls';
+import { ActionButton, FabAdd, Joystick, QuestLogButton, Toasts, ZoomButton } from './Controls';
 import { Hud } from './Hud';
 import { MenuSheet, PanelHost } from './Menu';
 import { Onboarding } from './Onboarding';
@@ -27,6 +27,7 @@ export function UIRoot() {
       ) : (
         <>
           {!panelOpen && <Joystick />}
+          <ZoomButton />
           <div className="ctl-dock">
             <ActionButton />
             <div className="ctl-dock__row">

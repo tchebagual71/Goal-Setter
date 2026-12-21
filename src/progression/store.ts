@@ -15,9 +15,11 @@ import type {
   CompletionRecord,
   DayKey,
   Goal,
+  HomeStage,
   IslandId,
   ItemDef,
   ItemId,
+  PlaceId,
   PlacedItem,
   Rarity,
   RewardBundle,
@@ -32,6 +34,19 @@ import { useUI } from '../core/ui-store';
 import { sayLine } from '../villagers';
 import { getIslandLayout, isWalkable, registerObstacle, unregisterObstacle } from '../world';
 import { allItems, isPlaceable, isTool, itemById, landmarkById, progressionContent, toolKindOfItem, villagerById } from './content-source';
+import {
+  canPlaceIn,
+  clampStyleIndex,
+  HOME_FINISHED,
+  HOME_FLOORS,
+  HOME_WALLS,
+  homeRoomArea,
+  homeRoomLevelFor,
+  homeStageFor,
+  isHomeDoorCell,
+  packIndoorPlacements,
+  type HomeRoomLevel
+} from './home';
 import { LEVEL_ITEM_EVERY, LEVEL_UP_COINS, levelForXp } from './levels';
 import { cellKey, footprintCells, occupiedCells, placementProblem, type PlacementProblem, type Rot } from './placement';
 import { computeShopStock, inSeason, isShopItem } from './shop-logic';
@@ -91,14 +106,27 @@ export interface PersistedProgress {
   /** Highest level whose level-up reward was paid (level rewards are paid once, never farmed via undo). */
   levelRewardedUpTo: number;
   ledger: LedgerEntry[];
+  home: HomeState;
+}
+
+/** The player's home (see ./home.ts for the rules). */
+export interface HomeState {
+  /** Highest lifetime completed-task count ever reached. Never goes down (undo never un-builds). */
+  tasksBest: number;
+  /** Index into HOME_WALLS / HOME_FLOORS. */
+  wall: number;
+  floor: number;
 }
 
 export interface ProgressState extends PersistedProgress {
   buy: (itemId: ItemId) => boolean;
   claimUnlock: (nodeId: string) => boolean;
-  placeItem: (itemId: ItemId, islandId: IslandId, x: number, z: number, rot: 0 | 1 | 2 | 3) => PlacedItem | null;
+  /** `place` is an island id (its garden area) or 'home' (inside the finished home). */
+  placeItem: (itemId: ItemId, place: PlaceId, x: number, z: number, rot: 0 | 1 | 2 | 3) => PlacedItem | null;
   moveItem: (uid: string, x: number, z: number, rot: 0 | 1 | 2 | 3) => boolean;
   storeItem: (uid: string) => void;
+  /** Free wallpaper / floor choice for the home. */
+  setHomeStyle: (patch: { wall?: number; floor?: number }) => void;
 }
 
 export const LEDGER_CAP = 200;
@@ -120,7 +148,8 @@ export function defaultProgress(): PersistedProgress {
     completionsSinceGift: 0,
     catalogMilestonesClaimed: [],
     levelRewardedUpTo: 1,
-    ledger: []
+    ledger: [],
+    home: { tasksBest: 0, wall: 0, floor: 0 }
   };
 }
 
@@ -143,7 +172,13 @@ export const useProgress = create<ProgressState>(() => ({
   claimUnlock: (nodeId) => claimUnlockNode(nodeId, false),
   placeItem: (itemId, islandId, x, z, rot) => placeItemAt(itemId, islandId, x, z, rot),
   moveItem: (id, x, z, rot) => movePlaced(id, x, z, rot),
-  storeItem: (id) => storePlaced(id)
+  storeItem: (id) => storePlaced(id),
+  setHomeStyle: (patch) => {
+    const h = get().home;
+    const wall = patch.wall === undefined ? h.wall : clampStyleIndex(patch.wall, HOME_WALLS.length);
+    const floor = patch.floor === undefined ? h.floor : clampStyleIndex(patch.floor, HOME_FLOORS.length);
+    if (wall !== h.wall || floor !== h.floor) set({ home: { ...h, wall, floor } });
+  }
 }));
 
 const get = () => useProgress.getState();
@@ -570,21 +605,70 @@ export function footprintOf(itemId: ItemId): readonly number[] | null {
   return itemById(itemId)?.model?.footprint ?? null;
 }
 
-export function placementProblemFor(itemId: ItemId, islandId: IslandId, x: number, z: number, rot: Rot, ignoreUid?: string): PlacementProblem {
+/* ------------------------------------------------------------------ */
+/* Home                                                                */
+/* ------------------------------------------------------------------ */
+
+export function homeStage(): HomeStage {
+  return homeStageFor(get().home.tasksBest);
+}
+export function isHomeBuilt(): boolean {
+  return homeStage() === HOME_FINISHED;
+}
+export function homeRoomLevel(): HomeRoomLevel {
+  return homeRoomLevelFor(get().claimedUnlocks);
+}
+
+/**
+ * Tell progression the player's lifetime completed-task count (core glue calls this after every
+ * completion, undo and load). The home keeps the highest count ever seen, so undo never un-builds it.
+ * Emits `home:stageChanged` when a new stage is reached, unless `silent` (loading a save).
+ */
+export function noteLifetimeTasks(count: number, opts: { silent?: boolean } = {}): HomeStage {
+  const h = get().home;
+  const n = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
+  const previous = homeStageFor(h.tasksBest);
+  if (n <= h.tasksBest) return previous;
+  set({ home: { ...h, tasksBest: n } });
+  const stage = homeStageFor(n);
+  if (stage > previous && !opts.silent) bus.emit('home:stageChanged', { stage, previous });
+  return stage;
+}
+
+/** Saves from before the home existed: indoor pieces placed on islands go back to the bag. Returns how many. */
+export function packIndoorDecor(): number {
+  const s = get();
+  const r = packIndoorPlacements(s.placed, s.inventory, itemById);
+  if (r.packed.length === 0) return 0;
+  for (const p of r.packed) unregisterPlaced(p);
+  set({ placed: r.placed, inventory: r.inventory });
+  return r.packed.length;
+}
+
+/** Decor area of a place: an island's garden rectangle, or the home's room. */
+export function decorAreaOf(place: PlaceId): ReturnType<typeof homeRoomArea> {
+  return place === 'home' ? homeRoomArea(homeRoomLevel()) : getIslandLayout(place).decorArea;
+}
+
+export function placementProblemFor(itemId: ItemId, place: PlaceId, x: number, z: number, rot: Rot, ignoreUid?: string): PlacementProblem {
   const fp = footprintOf(itemId) ?? [1, 1];
   const s = get();
+  if (!canPlaceIn(itemById(itemId), place)) return 'wrongPlace';
+  if (place === 'home' && !isHomeBuilt()) return 'wrongPlace';
   const self = ignoreUid ? s.placed.find((p) => p.uid === ignoreUid) : undefined;
   const selfCells = self ? new Set(footprintCells(footprintOf(self.itemId) ?? [1, 1], self.x, self.z, self.rot).map((c) => cellKey(c.x, c.z))) : undefined;
-  return placementProblem({
+  const base = placementProblem({
     footprint: fp,
     x,
     z,
     rot,
-    decorArea: getIslandLayout(islandId).decorArea,
-    occupied: occupiedCells(s.placed, islandId, footprintOf, ignoreUid),
-    walkable: (cx, cz) => isWalkable(islandId, cx, cz),
+    decorArea: decorAreaOf(place),
+    occupied: occupiedCells(s.placed, place, footprintOf, ignoreUid),
+    walkable: place === 'home' ? () => true : (cx, cz) => isWalkable(place, cx, cz),
     selfCells
   });
+  if (base !== null || place !== 'home') return base;
+  return footprintCells(fp, x, z, rot).some((c) => isHomeDoorCell(c.x, c.z)) ? 'doorway' : null;
 }
 
 /* obstacles registered with the world, so we can clear them on reload */
@@ -644,10 +728,10 @@ export function registerAllObstacles(): void {
   for (const lm of s.landmarks) registerLandmark(lm);
 }
 
-function placeItemAt(itemId: ItemId, islandId: IslandId, x: number, z: number, rot: Rot): PlacedItem | null {
+function placeItemAt(itemId: ItemId, islandId: PlaceId, x: number, z: number, rot: Rot): PlacedItem | null {
   const s = get();
   const item = itemById(itemId);
-  if (!isPlaceable(item) || (s.inventory[itemId] ?? 0) <= 0 || !ISLAND_IDS.includes(islandId)) return null;
+  if (!isPlaceable(item) || (s.inventory[itemId] ?? 0) <= 0 || !isPlace(islandId)) return null;
   if (placementProblemFor(itemId, islandId, x, z, rot) !== null) return null;
   const p: PlacedItem = { uid: uid('pl'), itemId, islandId, x: Math.round(x), z: Math.round(z), rot };
   const inventory = { ...s.inventory };
@@ -731,12 +815,13 @@ const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite
 const strArr = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
 const numArr = (v: unknown): number[] => (Array.isArray(v) ? v.filter((x): x is number => typeof x === 'number' && Number.isFinite(x)) : []);
 const isIsland = (v: unknown): v is IslandId => typeof v === 'string' && (ISLAND_IDS as readonly string[]).includes(v);
+const isPlace = (v: unknown): v is PlaceId => v === 'home' || isIsland(v);
 
 function sanitizePlaced(v: unknown): PlacedItem[] {
   if (!Array.isArray(v)) return [];
   const out: PlacedItem[] = [];
   for (const p of v) {
-    if (!isObj(p) || typeof p.uid !== 'string' || typeof p.itemId !== 'string' || !isIsland(p.islandId)) continue;
+    if (!isObj(p) || typeof p.uid !== 'string' || typeof p.itemId !== 'string' || !isPlace(p.islandId)) continue;
     const rot = num(p.rot, 0);
     out.push({ uid: p.uid, itemId: p.itemId, islandId: p.islandId, x: Math.round(num(p.x, 0)), z: Math.round(num(p.z, 0)), rot: ([0, 1, 2, 3].includes(rot) ? rot : 0) as Rot });
   }
@@ -801,7 +886,17 @@ export function hydrateProgress(data: unknown): PersistedProgress {
     completionsSinceGift: Math.max(0, Math.round(num(data.completionsSinceGift, 0))),
     catalogMilestonesClaimed: [...new Set(numArr(data.catalogMilestonesClaimed))],
     levelRewardedUpTo: Math.max(level, Math.round(num(data.levelRewardedUpTo, level))),
-    ledger: sanitizeLedger(data.ledger)
+    ledger: sanitizeLedger(data.ledger),
+    home: sanitizeHome(data.home)
+  };
+}
+
+function sanitizeHome(v: unknown): HomeState {
+  if (!isObj(v)) return { tasksBest: 0, wall: 0, floor: 0 };
+  return {
+    tasksBest: Math.max(0, Math.floor(num(v.tasksBest, 0))),
+    wall: clampStyleIndex(v.wall, HOME_WALLS.length),
+    floor: clampStyleIndex(v.floor, HOME_FLOORS.length)
   };
 }
 
@@ -820,7 +915,8 @@ export function serializeProgress(): PersistedProgress {
     completionsSinceGift: s.completionsSinceGift,
     catalogMilestonesClaimed: s.catalogMilestonesClaimed,
     levelRewardedUpTo: s.levelRewardedUpTo,
-    ledger: s.ledger
+    ledger: s.ledger,
+    home: s.home
   };
 }
 

@@ -7,7 +7,7 @@ import { dampFactor, facingFor, inputToWorld, RUN_SPEED, turnToward, WALK_SPEED 
 import { moveOnIsland } from '../collision';
 import { getIslandData } from '../gen/island';
 import { terrainHeight } from '../gen/shape';
-import { ARRIVE_DISTANCE, cancelWalk, isTalking, playerRuntime, triggerInteract, updateNearby, useWorld, worldRuntime } from '../store';
+import { ARRIVE_DISTANCE, cancelWalk, isTalking, moveInHome, playerRuntime, triggerInteract, updateNearby, useWorld, worldRuntime } from '../store';
 
 export function PlayerController({ children }: { children?: ReactNode }) {
   const group = useRef<THREE.Group>(null);
@@ -19,6 +19,7 @@ export function PlayerController({ children }: { children?: ReactNode }) {
     const st = useWorld.getState();
     const id = st.currentIsland;
     const data = getIslandData(id);
+    const indoors = st.location === 'home';
     const blocked = inputState.blocked || st.traveling;
 
     if (inputState.interact && !isTalking()) {
@@ -73,7 +74,9 @@ export function PlayerController({ children }: { children?: ReactNode }) {
     const ox = playerRuntime.x;
     const oz = playerRuntime.z;
     if (Math.abs(worldRuntime.velX) + Math.abs(worldRuntime.velZ) > 0.01) {
-      const r = moveOnIsland(id, ox, oz, worldRuntime.velX * dt, worldRuntime.velZ * dt);
+      const stepX = worldRuntime.velX * dt;
+      const stepZ = worldRuntime.velZ * dt;
+      const r = indoors ? moveInHome(ox, oz, stepX, stepZ) : moveOnIsland(id, ox, oz, stepX, stepZ);
       playerRuntime.x = r.x;
       playerRuntime.z = r.z;
     }
@@ -83,7 +86,7 @@ export function PlayerController({ children }: { children?: ReactNode }) {
 
     if (speed > 0) playerRuntime.facing = turnToward(playerRuntime.facing, facingFor(dirX, dirZ), 13 * dt);
 
-    const ground = terrainHeight(data, playerRuntime.x, playerRuntime.z);
+    const ground = indoors ? 0 : terrainHeight(data, playerRuntime.x, playerRuntime.z);
     if (seq.current !== worldRuntime.teleportSeq) {
       seq.current = worldRuntime.teleportSeq;
       playerRuntime.y = ground;

@@ -2,7 +2,7 @@
  * Circle obstacles (static props/structures + dynamically registered decor, landmarks…) and movement resolution.
  * Pure helpers + a small per-island spatial index.
  */
-import type { IslandId } from '../core/types';
+import type { IslandId, PlaceId } from '../core/types';
 import { getIslandData } from './gen/island';
 import { groundWalkable, PLAYER_RADIUS, type IslandShape } from './gen/shape';
 
@@ -88,12 +88,13 @@ export class ObstacleIndex {
 /* ---------------- registry ---------------- */
 
 interface Registered extends Obstacle {
-  islandId: IslandId;
+  islandId: PlaceId;
 }
 const dynamic = new Map<string, Registered>();
-const indexCache = new Map<IslandId, ObstacleIndex>();
+const indexCache = new Map<PlaceId, ObstacleIndex>();
 
-export function registerObstacle(id: string, islandId: IslandId, x: number, z: number, radius: number): void {
+/** `islandId` may also be 'home': obstacles inside the player's home (its own coordinate space). */
+export function registerObstacle(id: string, islandId: PlaceId, x: number, z: number, radius: number): void {
   const prev = dynamic.get(id);
   dynamic.set(id, { islandId, x, z, r: Math.max(0, radius) });
   indexCache.delete(islandId);
@@ -107,11 +108,11 @@ export function unregisterObstacle(id: string): void {
   indexCache.delete(prev.islandId);
 }
 
-export function obstacleIndex(islandId: IslandId): ObstacleIndex {
+export function obstacleIndex(islandId: PlaceId): ObstacleIndex {
   let idx = indexCache.get(islandId);
   if (!idx) {
     idx = new ObstacleIndex(4);
-    for (const o of getIslandData(islandId).obstacles) idx.add(o);
+    if (islandId !== 'home') for (const o of getIslandData(islandId).obstacles) idx.add(o);
     for (const o of dynamic.values()) if (o.islandId === islandId && o.r > 0) idx.add(o);
     indexCache.set(islandId, idx);
   }
@@ -121,7 +122,7 @@ export function obstacleIndex(islandId: IslandId): ObstacleIndex {
 const scratch: Obstacle[] = [];
 
 /** True if (x,z) lies inside any obstacle (optionally inflated by `pad`). */
-export function insideObstacle(islandId: IslandId, x: number, z: number, pad = 0): boolean {
+export function insideObstacle(islandId: PlaceId, x: number, z: number, pad = 0): boolean {
   const list = obstacleIndex(islandId).query(x, z, pad + 0.1, scratch);
   for (const o of list) if (Math.hypot(x - o.x, z - o.z) < o.r + pad) return true;
   return false;

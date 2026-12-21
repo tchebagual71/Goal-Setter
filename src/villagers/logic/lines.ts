@@ -98,7 +98,8 @@ const TOKEN_DEFAULTS: Tokens = {
   count: '1',
   island: 'the island',
   catchphrase: '',
-  item: 'a little something'
+  item: 'a little something',
+  stage: 'new home'
 };
 
 /** Reaction context for a task completion, by priority. */

@@ -1,7 +1,32 @@
 /** Service worker registration (offline + installable). OWNER: lead (src/core). */
+import { saveNow } from './save';
+import { useUI } from './ui-store';
+
+/**
+ * A new version never reloads the page under the player. It waits; they are told once and it applies on the
+ * next launch, or right away if they tap Reload in Settings.
+ */
+let applyUpdate: (() => Promise<void>) | null = null;
+
+export function updateReady(): boolean {
+  return applyUpdate !== null;
+}
+
+export async function reloadForUpdate(): Promise<void> {
+  await saveNow().catch(() => undefined);
+  if (applyUpdate) await applyUpdate();
+  else window.location.reload();
+}
+
 export function registerServiceWorker(): void {
   if (import.meta.env.DEV || typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
   void import('virtual:pwa-register').then(({ registerSW }) => {
-    registerSW({ immediate: true });
+    const update = registerSW({
+      immediate: true,
+      onNeedRefresh() {
+        applyUpdate = () => update(true);
+        useUI.getState().toast({ text: 'A fresh version is ready. It will load next time you open Tidy Isles.', tone: 'info', ttlMs: 6000 });
+      },
+    });
   });
 }

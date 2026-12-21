@@ -6,7 +6,7 @@ import { setJoystick } from '../core/input';
 import type { SpotKind } from '../core/types';
 import { useUI } from '../core/ui-store';
 import { selectTodayTasks, useQuests } from '../quests';
-import { triggerInteract, useWorld, type NearbyTarget } from '../world';
+import { triggerInteract, useWorld, ZOOM_NAMES, type NearbyTarget } from '../world';
 import { useToday } from './hooks';
 import { Icon, type IconName } from './icons';
 import { useUILocal } from './store';
@@ -78,6 +78,8 @@ export function actionFor(t: NearbyTarget): { label: string; icon: IconName } {
       return SPOT_VERB[t.spotKind];
     case 'landmark':
       return { label: 'Look', icon: 'eye' };
+    case 'home':
+      return t.action === 'enter' ? { label: 'Go home', icon: 'house' } : t.action === 'exit' ? { label: 'Go outside', icon: 'sun' } : { label: 'Home plot', icon: 'house' };
   }
 }
 
@@ -89,6 +91,37 @@ export function ActionButton() {
     <button type="button" className="ctl-action" data-testid="action-btn" onClick={() => triggerInteract()} title={`${a.label} (E)`}>
       <Icon name={a.icon} size={22} />
       <span>{a.label}</span>
+    </button>
+  );
+}
+
+/** Cycles the three camera zoom levels (close → medium → far). Sits just above the joystick on touch screens. */
+export function ZoomButton() {
+  const level = useWorld((s) => s.zoomLevel);
+  const touchMode = useUILocal((s) => s.touchMode);
+  const name = ZOOM_NAMES[level];
+  return (
+    <button
+      type="button"
+      className={`ctl-zoom${touchMode ? ' ctl-zoom--touch' : ''}`}
+      data-testid="zoom-btn"
+      data-zoom={level}
+      aria-label={`Zoom: ${name}. Tap to change`}
+      title={`Zoom: ${name} (Z)`}
+      onClick={() => {
+        bus.emit('ui:sfx', { name: 'tap' });
+        useWorld.getState().cycleZoom();
+      }}
+    >
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <circle cx="10.5" cy="10.5" r="6.5" />
+        <path d="M15.5 15.5L20.5 20.5" />
+      </svg>
+      <span className="ctl-zoom__pips" aria-hidden="true">
+        {[0, 1, 2].map((i) => (
+          <span key={i} className={`ctl-zoom__pip${i === level ? ' is-on' : ''}`} />
+        ))}
+      </span>
     </button>
   );
 }
@@ -109,12 +142,25 @@ export function Joystick() {
     return () => window.removeEventListener('touchstart', onTouch);
   }, []);
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    // The stick must never stay "held" when its finger can no longer report in (app switch, tab hidden).
+    const reset = () => {
+      active.current = null;
+      if (knobRef.current) knobRef.current.style.transform = 'translate(0px, 0px)';
+      baseRef.current?.classList.remove('is-active');
       setJoystick(0, 0);
-    },
-    []
-  );
+    };
+    const onVisibility = () => {
+      if (document.visibilityState !== 'visible') reset();
+    };
+    window.addEventListener('blur', reset);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('blur', reset);
+      document.removeEventListener('visibilitychange', onVisibility);
+      setJoystick(0, 0);
+    };
+  }, []);
 
   if (!touchMode) return null;
 
@@ -122,7 +168,9 @@ export function Joystick() {
     if (knobRef.current) knobRef.current.style.transform = `translate(${dx}px, ${dy}px)`;
   };
 
-  const release = () => {
+  /** Only the finger that owns the stick can let go of it (a second finger lifting nearby must not). */
+  const release = (e: { pointerId: number }) => {
+    if (active.current && active.current.id !== e.pointerId) return;
     active.current = null;
     moveKnob(0, 0);
     setJoystick(0, 0);
@@ -136,6 +184,8 @@ export function Joystick() {
       role="presentation"
       aria-hidden="true"
       onPointerDown={(e) => {
+        // A second finger on the stick is ignored while the first still holds it.
+        if (active.current) return;
         const rect = e.currentTarget.getBoundingClientRect();
         active.current = { id: e.pointerId, cx: rect.left + rect.width / 2, cy: rect.top + rect.height / 2 };
         e.currentTarget.setPointerCapture?.(e.pointerId);

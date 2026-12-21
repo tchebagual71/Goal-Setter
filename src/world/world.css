@@ -127,3 +127,22 @@
   line-height: 1.35;
   color: var(--c-ink-soft);
 }
+
+/* Door fade: stepping in or out of the player's home (shorter and warmer than sailing). */
+.wt-root.wt-door {
+  transition-duration: 0.28s;
+}
+.wt-root.wt-door.wt-reduced {
+  transition-duration: 0.14s;
+}
+.wt-door .wt-sea {
+  background: radial-gradient(ellipse at 50% 45%, #fff6e2 0%, #fbe3c0 55%, #f3c9a3 100%);
+}
+.wt-card--door {
+  margin-top: 0;
+  padding: 10px 22px 8px;
+}
+.wt-card--door .wt-name {
+  font-size: 22px;
+  margin: 0 0 2px;
+}

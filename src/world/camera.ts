@@ -7,9 +7,19 @@ export const ZOOM_DEFAULT = 26;
 export const WALK_SPEED = 4;
 export const RUN_SPEED = 7;
 
+/** Pitch when zoomed right in: low enough to see faces, not just hair and hats. */
+export const CAMERA_PITCH_CLOSE = (33 * Math.PI) / 180;
+
+/** Camera pitch for a distance: lower up close, easing to the classic overhead angle from 26 m out. */
+export function pitchForDistance(distance: number): number {
+  const t = Math.min(1, Math.max(0, (distance - 11.5) / (26 - 11.5)));
+  const e = t * t * (3 - 2 * t);
+  return CAMERA_PITCH_CLOSE + (CAMERA_PITCH - CAMERA_PITCH_CLOSE) * e;
+}
+
 /** Offset of the camera from its look-at target for a given distance (never rotates: always from +Z). */
-export function cameraOffset(distance: number): { x: number; y: number; z: number } {
-  return { x: 0, y: Math.sin(CAMERA_PITCH) * distance, z: Math.cos(CAMERA_PITCH) * distance };
+export function cameraOffset(distance: number, pitch: number = CAMERA_PITCH): { x: number; y: number; z: number } {
+  return { x: 0, y: Math.sin(pitch) * distance, z: Math.cos(pitch) * distance };
 }
 
 /** Portrait screens see less sideways: pull the camera back so the island reads well on phones. */

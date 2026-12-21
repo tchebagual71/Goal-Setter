@@ -11,6 +11,7 @@ import { useUI } from './ui-store';
 import { initQuests, useQuests } from '../quests';
 import { setDropTableSource, setQuestsRng } from '../quests/store';
 import { initProgression, useProgress, getUnlockTree, isIslandUnlocked } from '../progression';
+import * as progressionHome from '../progression';
 import { setProgressionRng } from '../progression/store';
 import { initAvatar, useAvatar } from '../avatar';
 import { initVillagers, useVillagers } from '../villagers';
@@ -332,6 +333,48 @@ describe('save round-trip', () => {
     expect(q().tasks.map((t) => t.title)).toEqual(['Old']);
     expect(p().coins).toBe(12);
     expect(todayKey()).toBe(DAY);
+  });
+});
+
+describe('home', () => {
+  it('real tasks build the home; undo never takes a stage back', () => {
+    const { homeStage, isHomeBuilt } = progressionHome;
+    const stages: number[] = [];
+    const off = bus.on('home:stageChanged', (e) => stages.push(e.stage));
+    expect(homeStage()).toBe(0);
+    const ids = Array.from({ length: 10 }, (_, i) => q().addTask({ title: `Chore ${i}`, size: 'S' }).id);
+    q().completeTask(ids[0]);
+    q().completeTask(ids[1]);
+    expect(homeStage()).toBe(1);
+    expect(q().uncompleteTask(ids[1])).toBe(true);
+    expect(q().uncompleteTask(ids[0])).toBe(true);
+    expect(homeStage()).toBe(1);
+    for (const id of ids) q().completeTask(id);
+    expect(isHomeBuilt()).toBe(true);
+    expect(stages).toEqual([1, 2, 3]);
+    off();
+  });
+
+  it('a finished home, its furniture and being indoors survive a save round-trip', () => {
+    for (let i = 0; i < 10; i++) q().completeTask(q().addTask({ title: `Chore ${i}`, size: 'S' }).id);
+    const chair = STARTER_ITEM_IDS.find((id) => p().placeItem(id, 'home', 1, -3, 0) !== null);
+    expect(chair).toBeTruthy();
+    useWorld.setState({ location: 'home' });
+    const file = JSON.parse(JSON.stringify(buildSaveFile()));
+    applySaveFile({ ...file, slices: {} });
+    expect(useWorld.getState().location).toBe('island');
+    expect(progressionHome.homeStage()).toBe(0);
+    applySaveFile(file);
+    expect(useWorld.getState().location).toBe('home');
+    expect(progressionHome.isHomeBuilt()).toBe(true);
+    expect(p().placed).toEqual([expect.objectContaining({ itemId: chair, islandId: 'home', x: 1, z: -3 })]);
+    useWorld.setState({ location: 'island' });
+  });
+
+  it('a save that says "indoors" without a finished home wakes up outside', () => {
+    applySaveFile({ game: 'tidy-isles', version: 1, savedAt: 0, slices: { world: { version: 1, data: { currentIsland: 'sprout-cove', location: 'home' } } } });
+    bus.emit('save:imported', {});
+    expect(useWorld.getState().location).toBe('island');
   });
 });
 

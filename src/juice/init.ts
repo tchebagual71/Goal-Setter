@@ -25,13 +25,11 @@ function moodFor(id: IslandId) {
 
 function attachGestureUnlock(): void {
   if (typeof window === 'undefined') return;
-  const handler = () => {
-    unlockAudio();
-    window.removeEventListener('pointerdown', handler, true);
-    window.removeEventListener('keydown', handler, true);
-    window.removeEventListener('touchend', handler, true);
-  };
+  // Kept for the whole session: iOS can leave the context suspended or "interrupted" (a call, Siri, a
+  // first gesture it did not count), and any later touch must be able to bring the sound back.
+  const handler = () => unlockAudio();
   window.addEventListener('pointerdown', handler, true);
+  window.addEventListener('pointerup', handler, true);
   window.addEventListener('keydown', handler, true);
   window.addEventListener('touchend', handler, true);
 }
@@ -72,6 +70,7 @@ export function initJuice(): void {
     if (node.starCost <= 0) return;
     pushCelebration({ type: 'unlock', node });
   });
+  on('home:stageChanged', ({ stage }) => pushCelebration({ type: 'home', stage }));
   on('unlock:available', () => playSfx('star', { volume: 0.7 }));
   on('villagerQuest:claimed', ({ quest }) => pushCelebration({ type: 'questClaim', quest }));
   on('villagerQuest:completed', () => playSfx('chime'));

@@ -40,6 +40,8 @@ function reactToCompletion(record: CompletionRecord, goalCompleted: boolean): vo
   });
 }
 
+const HOME_STAGE_WORDS = ['plot', 'foundation', 'timber frame', 'cozy cottage'] as const;
+
 let initialized = false;
 
 export function initVillagers(): void {
@@ -98,6 +100,15 @@ export function initVillagers(): void {
       const id = pickReactor();
       if (id) villagerSays(id, 'landmark');
     }, 400);
+  });
+
+  // The player's home reached a new stage: whoever is nearby on Sprout Cove comes to admire it.
+  bus.on('home:stageChanged', ({ stage }) => {
+    setTimeout(() => {
+      if (useVillagers.getState().talkingTo) return;
+      const id = pickReactor();
+      if (id) villagerSays(id, 'home', { stage: HOME_STAGE_WORDS[stage] });
+    }, 900);
   });
 
   bus.on('villagerQuest:completed', ({ quest }) => {

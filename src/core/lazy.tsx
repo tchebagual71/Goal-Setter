@@ -5,18 +5,23 @@
  * startup parses less JavaScript, yet opening a panel never waits on the network (and the PWA service worker
  * precaches every chunk, so this all works offline).
  */
+import { ErrorBoundary } from './ErrorBoundary';
 import { lazy, Suspense, type ComponentType, type JSX } from 'react';
 
 const loaders: (() => Promise<unknown>)[] = [];
 
 export function lazyComponent<P extends object>(load: () => Promise<ComponentType<P>>): (props: P) => JSX.Element {
   loaders.push(load);
-  const L = lazy(() => load().then((C) => ({ default: C })));
+  // A chunk can fail to load once (flaky network, a deploy swapped the files): retry before giving up.
+  const loadWithRetry = () => load().catch(() => new Promise<ComponentType<P>>((res, rej) => setTimeout(() => load().then(res, rej), 600)));
+  const L = lazy(() => loadWithRetry().then((C) => ({ default: C })));
   function LazyComponent(props: P) {
     return (
-      <Suspense fallback={null}>
-        <L {...props} />
-      </Suspense>
+      <ErrorBoundary fallback={null}>
+        <Suspense fallback={null}>
+          <L {...props} />
+        </Suspense>
+      </ErrorBoundary>
     );
   }
   return LazyComponent;

@@ -262,6 +262,14 @@ function StepTips() {
           </span>
         </li>
         <li>
+          <span className="onb-tips__icon" style={{ background: 'var(--c-sky)' }}>
+            <Icon name="house" size={20} />
+          </span>
+          <span>
+            <strong>Finish tasks to build your home.</strong> Your plot is waiting on Sprout Cove. Ten tasks and you can move in and decorate.
+          </span>
+        </li>
+        <li>
           <span className="onb-tips__icon" style={{ background: 'var(--c-peach)' }}>
             <Icon name="flag" size={20} />
           </span>

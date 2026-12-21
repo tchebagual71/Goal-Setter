@@ -141,8 +141,34 @@ stars ≥ cost, then the player taps **Claim** for a small ceremony. Node kinds:
 **Shop:** a stall on every island (tap it or use the menu). Tabs: Today's picks (8 rotating unlocked items,
 seeded by day), Furniture, Outfits, Tools, Seasonal. Prices 40–1200 coins.
 
-**Inventory & decorating:** Decorate mode places furniture/decor/plants/lighting on a 1 m grid inside the
-island's decor area. Rotate, move, store. Placements are per island and persist. Placed items are obstacles.
+**Inventory & decorating:** Decorate mode places items on a 1 m grid. Rotate, move, store. Placements
+persist and are obstacles. Indoor pieces (furniture, decor, lighting, collectibles) go in the player's home;
+garden pieces (outdoor items) go in an island's decor area; plants and standing wall pieces go in either.
+Picking a piece in the wrong place answers with a friendly nudge, never an error.
+
+### 6.1 Home
+
+The player has their own plot on Sprout Cove, just off the plaza, marked with a "Your home" sign. It is
+built only by finishing real tasks (lifetime count, which never goes down — undo keeps what was built):
+
+| Lifetime tasks | Stage |
+|---|---|
+| 0 | Staked plot and signpost |
+| 2 | Stone foundation |
+| 5 | Timber frame |
+| 10 | Finished cottage: door, windows that glow at night, chimney, pastel roof |
+
+Each new stage gets a build ceremony at the plot (dust and sparkles; a plain swap with reduced motion), a
+celebration card, a toast and a villager remark. Until it is finished the HUD shows a small house chip
+(`3/10`), and the plot itself reports "Home: 3 of 5 tasks to the next stage".
+
+Once finished, the door opens (action button "Go home", E, or tap the door) with a short fade into the
+interior: a cutaway room with a doormat, a window that follows the real time of day and warm wall lamps.
+The same controls work inside; "Go outside" at the door leaves. The game remembers being indoors across
+reloads. The room starts 6×6 and grows through two Star Tree nodes (8×8 at 40★, 10×10 with a second
+window at 100★); nothing already placed moves. Four wall colours and four floors are free from the
+"Home style" control in the decorate toolbar. Saves from before the home existed get their island-placed
+furniture packed back into the bag, with a one-time note.
 
 **Catalog:** every item, grouped by category, discovered vs. undiscovered silhouettes, completion %.
 Milestones at 10/25/50/100 discovered grant special furniture (items, never currency).

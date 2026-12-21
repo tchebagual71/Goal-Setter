@@ -21,16 +21,22 @@ function Boat() {
 export function TravelOverlay() {
   const phase = useWorld((s) => s.travelPhase);
   const target = useWorld((s) => s.travelTarget);
+  const doorway = useWorld((s) => s.doorway);
   const reduced = useSettings((s) => s.settings.reducedMotion);
   const island = target ? getIsland(target) : null;
   const active = phase !== 'idle';
   return (
     <div
-      className={`wt-root ${active ? 'wt-on' : ''} wt-${phase} ${reduced ? 'wt-reduced' : ''}`}
+      className={`wt-root ${active ? 'wt-on' : ''} wt-${phase} ${reduced ? 'wt-reduced' : ''} ${doorway ? 'wt-door' : ''}`}
       aria-hidden={!active}
       data-testid="travel-overlay"
     >
       <div className="wt-sea" />
+      {active && doorway && (
+        <div className="wt-card wt-card--door" role="status" aria-live="polite">
+          <div className="wt-name">{doorway === 'in' ? 'Home sweet home' : 'Out you go!'}</div>
+        </div>
+      )}
       {active && island && (
         <>
           {!reduced && (

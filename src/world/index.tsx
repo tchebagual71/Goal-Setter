@@ -12,12 +12,20 @@ export {
   walkTo,
   travelTo,
   initWorld,
+  enterHome,
+  exitHome,
+  setZoomLevel,
+  cycleZoom,
+  type ZoomLevel,
   type NearbyTarget,
   type WorldState,
   type DailySpot
 } from './store';
 export { registerObstacle, unregisterObstacle } from './collision';
 export { getClock, useGameClock } from './clock';
+export { ZOOM_NAMES } from './zoom';
+export { HOME_ISLAND } from './gen/island';
+export { homeDoorFront } from './home';
 export { TravelOverlay } from './TravelOverlay';
 export { WorldScene } from './scene/WorldScene';
 export { BlobShadow } from './scene/Helpers';

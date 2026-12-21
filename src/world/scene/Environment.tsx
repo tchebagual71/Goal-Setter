@@ -10,10 +10,28 @@ import { dampFactor } from '../camera';
 import { getClock, useGameClock } from '../clock';
 import { getIslandData } from '../gen/island';
 import { terrainHeight } from '../gen/shape';
-import { lightingAt, type LightingState } from '../lighting';
-import { worldRuntime } from '../store';
+import { lerpHex, lightingAt, type LightingState } from '../lighting';
+import { useWorld, worldRuntime } from '../store';
 
 /* ---------------- lights ---------------- */
+
+/**
+ * Inside the home: daylight still follows the clock (through the windows), but lamps keep the room warm and
+ * readable at night, light always falls from the open front, and the backdrop is a soft dusk plum.
+ */
+function indoorLighting(out: LightingState): LightingState {
+  const n = out.night;
+  return {
+    ...out,
+    hemiSky: lerpHex(out.hemiSky, '#ffe6c4', 0.25 + n * 0.55),
+    hemiGround: lerpHex(out.hemiGround, '#b08a6e', 0.4 + n * 0.4),
+    hemiIntensity: Math.max(out.hemiIntensity, 1.0) + 0.1,
+    sunColor: lerpHex(out.sunColor, '#ffd9a8', n * 0.8),
+    sunIntensity: Math.max(1.0, out.sunIntensity * 0.85),
+    sky: lerpHex('#5a4a63', '#2b2238', n),
+    sunDir: [0.3, 0.86, 0.42]
+  };
+}
 
 export function Lights() {
   const hemi = useRef<THREE.HemisphereLight>(null);
@@ -37,6 +55,7 @@ export function Lights() {
   );
   const timer = useRef(0);
   const first = useRef(true);
+  const indoors = useRef(false);
 
   useEffect(() => {
     scene.add(target);
@@ -49,14 +68,22 @@ export function Lights() {
 
   useFrame((_, dt) => {
     timer.current -= dt;
+    const inside = useWorld.getState().location === 'home';
+    if (inside !== indoors.current) {
+      // Stepping through the door: switch the light at once (the door fade covers it).
+      indoors.current = inside;
+      timer.current = 0;
+      first.current = true;
+    }
     if (timer.current <= 0) {
       timer.current = 1;
       const next = lightingAt(getClock().hour);
-      goal.current = next;
-      cols.gSky.set(next.hemiSky);
-      cols.gGround.set(next.hemiGround);
-      cols.gSun.set(next.sunColor);
-      cols.gBg.set(next.sky);
+      goal.current = inside ? indoorLighting(next) : next;
+      const g2 = goal.current;
+      cols.gSky.set(g2.hemiSky);
+      cols.gGround.set(g2.hemiGround);
+      cols.gSun.set(g2.sunColor);
+      cols.gBg.set(g2.sky);
     }
     const g = goal.current;
     const k = first.current ? 1 : dampFactor(1.2, dt);

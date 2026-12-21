@@ -4,7 +4,7 @@
  * merges into that card (fast-forward) instead of queueing another long card.
  */
 import type { CelebrationKind } from '../../core/events';
-import type { BuiltLandmark, CompletionRecord, ItemId, RewardBundle, UnlockNode, VillagerId, VillagerQuest } from '../../core/types';
+import type { BuiltLandmark, CompletionRecord, HomeStage, ItemId, RewardBundle, UnlockNode, VillagerId, VillagerQuest } from '../../core/types';
 
 export interface TaskCard {
   kind: 'task' | 'bigTask';
@@ -44,7 +44,13 @@ export interface GiftCard {
   fromVillagerId: VillagerId | null;
   message: string;
 }
-export type Card = TaskCard | GoalCard | LevelCard | UnlockCard | QuestCard | GiftCard;
+/** The player's home reached a new construction stage (built by finishing tasks). */
+export interface HomeCard {
+  kind: 'home';
+  key: number;
+  stage: HomeStage;
+}
+export type Card = TaskCard | GoalCard | LevelCard | UnlockCard | QuestCard | GiftCard | HomeCard;
 
 /** Raw inputs collected from the bus during one tick. */
 export type CelebrationInput =
@@ -54,7 +60,8 @@ export type CelebrationInput =
   | { type: 'levelUp'; level: number; reward: RewardBundle }
   | { type: 'unlock'; node: UnlockNode }
   | { type: 'questClaim'; quest: VillagerQuest }
-  | { type: 'gift'; itemId: ItemId; fromVillagerId: VillagerId | null; message: string };
+  | { type: 'gift'; itemId: ItemId; fromVillagerId: VillagerId | null; message: string }
+  | { type: 'home'; stage: HomeStage };
 
 export interface QueueState {
   current: Card | null;
@@ -72,6 +79,8 @@ export function priorityOf(kind: CelebrationKind): number {
     case 'goal':
       return 1;
     case 'levelUp':
+      return 2;
+    case 'home':
       return 2;
     default:
       return 3;
@@ -163,7 +172,20 @@ export function enqueueBatch(state: QueueState, inputs: CelebrationInput[]): Que
     }
   }
 
-  // 4. Unlocks, quest claims, gifts in arrival order.
+  // 4. Home stages: one card for the highest stage reached (a queued one is upgraded in place).
+  const homes = inputs.filter((i): i is Extract<CelebrationInput, { type: 'home' }> => i.type === 'home');
+  if (homes.length > 0) {
+    const stage = homes.reduce<HomeStage>((a, b) => (b.stage > a ? b.stage : a), 0);
+    const qi = queue.findIndex((c) => c.kind === 'home');
+    if (qi >= 0) {
+      const prev = queue[qi] as HomeCard;
+      queue = [...queue.slice(0, qi), { ...prev, stage: stage > prev.stage ? stage : prev.stage }, ...queue.slice(qi + 1)];
+    } else {
+      queue = insertSorted(queue, { kind: 'home', key: nextKey++, stage });
+    }
+  }
+
+  // 5. Unlocks, quest claims, gifts in arrival order.
   for (const i of inputs) {
     if (i.type === 'unlock') queue = insertSorted(queue, { kind: 'unlock', key: nextKey++, node: i.node });
     else if (i.type === 'questClaim') queue = insertSorted(queue, { kind: 'questClaim', key: nextKey++, quest: i.quest });
@@ -213,6 +235,9 @@ export function cardDuration(card: Card, backlog: number): number {
       break;
     case 'questClaim':
       ms = 2500;
+      break;
+    case 'home':
+      ms = card.stage === 3 ? 4200 : 3200;
       break;
   }
   return backlog >= 2 ? Math.round(ms * 0.65) : ms;

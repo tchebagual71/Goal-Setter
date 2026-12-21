@@ -301,6 +301,17 @@ export function generateIsland(def: IslandDef): IslandData {
     if (villagerSpots.length >= 6) break;
   }
 
+  // The player's home plot (Sprout Cove only). It takes over the spare 7th landmark slot — already big, flat,
+  // clear and well spaced — without drawing from the rng, so no other slot, villager spot or hut moved when
+  // the home was added (a 7th landmark from an old save simply uses the overflow ring).
+  let home: Vec2 | null = null;
+  if (def.id === HOME_ISLAND) {
+    const spare = landmarkSlots.length > 6 ? landmarkSlots.pop() : undefined;
+    home = spare ?? pickHomePlot(decorRect, plaza, [dock, shopFront, ...villagerSpots.slice(0, 3)], (c, rad, margin) => spotOk(c, rad, margin));
+    if (!spare) reserved.push({ tag: 'home', x: home.x, z: home.z, r: 3.1 });
+    reserved.push({ tag: 'homeDoor', x: home.x, z: home.z + HOME_DOOR_OFFSET, r: 1.5 });
+  }
+
   // Shop, plaza feature, dock pier, boat, dock lanterns, huts.
   structures.push({ kind: 'shop', x: shop.x, z: shop.z, rot: shopRot, variant: 0 });
   obstacles.push({ x: shop.x, z: shop.z, r: 1.45 });
@@ -328,7 +339,8 @@ export function generateIsland(def: IslandDef): IslandData {
     ...landmarkSlots.map((s) => ({ x: s.x, z: s.z, r: 2.8 })),
     ...villagerSpots.map((s) => ({ x: s.x, z: s.z, r: 1.4 })),
     ...huts.map((s) => ({ x: s.x, z: s.z, r: 1.8 })),
-    ...structures.filter((s) => s.kind === 'house').map((s) => ({ x: s.x, z: s.z, r: 2.3 }))
+    ...structures.filter((s) => s.kind === 'house').map((s) => ({ x: s.x, z: s.z, r: 2.3 })),
+    ...(home ? [{ x: home.x, z: home.z, r: 3.0 }, { x: home.x, z: home.z + HOME_DOOR_OFFSET, r: 1.6 }] : [])
   ];
   shape.flatRects = [decorRect];
 
@@ -344,6 +356,7 @@ export function generateIsland(def: IslandDef): IslandData {
   paths.push(toPlazaSeg(dock));
   paths.push(toPlazaSeg(shopFront));
   villagerSpots.slice(0, 3).forEach((s) => paths.push(toPlazaSeg(s)));
+  if (home) paths.push(toPlazaSeg({ x: home.x, z: home.z + HOME_DOOR_OFFSET }));
 
   let maxR = 0;
   for (let i = 0; i < 64; i++) maxR = Math.max(maxR, radiusAt(shape, (i / 64) * Math.PI * 2));
@@ -359,6 +372,7 @@ export function generateIsland(def: IslandDef): IslandData {
     landmarkSlots,
     decorArea
   };
+  if (home) layout.home = home;
 
   const data: IslandData = {
     ...shape,
@@ -387,6 +401,43 @@ export function generateIsland(def: IslandDef): IslandData {
     if (r > 0) obstacles.push({ x: p.x, z: p.z, r });
   }
   return data;
+}
+
+/** The island the player's home stands on. */
+export const HOME_ISLAND: IslandId = 'sprout-cove';
+/** Distance from the plot center to the spot in front of the door (+Z, facing the camera). */
+const HOME_DOOR_OFFSET = 2.55;
+
+/**
+ * Deterministic home plot: scan spots around the garden (decor area), keep those that are clear and flat
+ * with a free doorstep and no path running through, and take the one closest to the plaza.
+ */
+function pickHomePlot(decorRect: Rect, plaza: Vec2, pathStarts: Vec2[], spotOk: (c: Vec2, rad: number, innerMargin: number) => boolean): Vec2 {
+  const cx = (decorRect.minX + decorRect.maxX) / 2;
+  const cz = (decorRect.minZ + decorRect.maxZ) / 2;
+  const pathSegs: Segment[] = pathStarts.map((p) => ({ ax: p.x, az: p.z, bx: plaza.x, bz: plaza.z }));
+  for (const [rad, doorRad, pathGap] of [[2.9, 1.2, 2.6], [2.6, 1.0, 2.2], [2.3, 0.8, 1.4], [2.0, 0.6, 0]] as const) {
+    let best: Vec2 | null = null;
+    let bestScore = Infinity;
+    for (let gx = -18; gx <= 18; gx++) {
+      for (let gz = -18; gz <= 18; gz++) {
+        const c = { x: Math.round(cx) + gx, z: Math.round(cz) + gz };
+        const door = { x: c.x, z: c.z + HOME_DOOR_OFFSET };
+        const gardenGap = rectDist(decorRect, c.x, c.z);
+        if (gardenGap > 9) continue;
+        if (!spotOk(c, rad, 0.4) || !spotOk(door, doorRad, 0)) continue;
+        if (pathGap > 0 && pathSegs.some((sg) => segDist(sg, c.x, c.z) < pathGap)) continue;
+        const score = dist(c, plaza) + gardenGap * 0.6;
+        if (score < bestScore) {
+          bestScore = score;
+          best = c;
+        }
+      }
+    }
+    if (best) return best;
+  }
+  // Extremely cramped island: sit just behind the garden.
+  return { x: Math.round(cx), z: Math.round(decorRect.minZ - 4) };
 }
 
 const cache = new Map<IslandId, IslandData>();

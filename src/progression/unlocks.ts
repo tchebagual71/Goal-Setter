@@ -1,5 +1,6 @@
 /** Star Tree: every star-threshold unlock in the game, derived from content. Pure. */
 import type { ContentPack, ToolKind, UnlockKind, UnlockNode } from '../core/types';
+import { HOME_ROOM_NODES } from './home';
 
 export const TOOL_UNLOCK_COSTS: Record<ToolKind, number> = {
   net: 3,
@@ -42,6 +43,9 @@ export function buildUnlockTree(pack: ContentPack, toolNames: Partial<Record<Too
   for (const kind of Object.keys(TOOL_UNLOCK_COSTS) as ToolKind[]) {
     const name = toolNames[kind] ?? TOOL_NAMES[kind];
     nodes.push({ id: `tool:${kind}`, kind: 'feature', targetId: kind, label: `${name} at the shop`, starCost: TOOL_UNLOCK_COSTS[kind] });
+  }
+  for (const room of HOME_ROOM_NODES) {
+    nodes.push({ id: room.id, kind: 'feature', targetId: room.targetId, label: room.label, starCost: room.starCost });
   }
   SHOP_TIER_COSTS.forEach((cost, i) => {
     nodes.push({ id: `shopTier:${i}`, kind: 'shopTier', targetId: String(i), label: 'New shop stock', starCost: cost });

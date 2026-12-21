@@ -154,3 +154,52 @@ export async function storeCompleteTasks(page: Page, sizes: ('S' | 'M' | 'L')[],
     [sizes, prefix] as const
   );
 }
+
+type Area = { minX: number; maxX: number; minZ: number; maxZ: number };
+
+/** Where the player is: out on an island or inside their home. */
+export const worldLocation = (page: Page) => readStore<'island' | 'home'>(page, 'world', 's.location');
+
+/** Step into the finished home (test hook: no walking to the door) and wait for the door fade to finish. */
+export async function goHome(page: Page): Promise<void> {
+  expect(await page.evaluate(() => (window.__tidy as { enterHome: () => boolean }).enterHome())).toBe(true);
+  await expect.poll(() => readStore<boolean>(page, 'world', "s.location === 'home' && !s.traveling")).toBe(true);
+}
+
+/** Stand the player right in front of the home plot's door (Sprout Cove). */
+export async function standAtHomeDoor(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const t = window.__tidy as {
+      islandLayout: (id: string) => { home?: { x: number; z: number } };
+      homeDoorFront: (h: { x: number; z: number }) => { x: number; z: number };
+      player: { x: number; z: number };
+    };
+    const home = t.islandLayout('sprout-cove').home;
+    if (!home) throw new Error('Sprout Cove has no home plot');
+    const d = t.homeDoorFront(home);
+    t.player.x = d.x;
+    t.player.z = d.z;
+  });
+}
+
+/**
+ * With the decorate toolbar open, move the ghost (world:groundTap, as tapping the ground does) over the
+ * cells of `area`, nearest the middle first, until the Place button enables.
+ */
+export async function findPlaceableCell(page: Page, area: Area): Promise<void> {
+  const place = page.getByTestId('decorate-place');
+  if (await place.isEnabled()) return;
+  const cx = Math.round((area.minX + area.maxX) / 2);
+  const cz = Math.round((area.minZ + area.maxZ) / 2);
+  const cells: [number, number][] = [];
+  for (let x = area.minX; x <= area.maxX; x++) for (let z = area.minZ; z <= area.maxZ; z++) cells.push([x, z]);
+  cells.sort((a, b) => Math.hypot(a[0] - cx, a[1] - cz) - Math.hypot(b[0] - cx, b[1] - cz));
+  for (const [x, z] of cells) {
+    await page.evaluate(([gx, gz]) => (window.__tidy as { bus: { emit: (e: string, p: unknown) => void } }).bus.emit('world:groundTap', { x: gx, z: gz }), [x, z] as const);
+    if (await place.isEnabled()) return;
+  }
+  await expect(place).toBeEnabled();
+}
+
+/** The 6×6 starter room (cells), matching progression's homeRoomArea(0). */
+export const HOME_ROOM_0: Area = { minX: -3, maxX: 2, minZ: -5, maxZ: 0 };

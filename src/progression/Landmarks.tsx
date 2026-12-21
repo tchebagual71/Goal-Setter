@@ -114,8 +114,9 @@ const LandmarkModel = memo(function LandmarkModel({ lm }: { lm: BuiltLandmark })
 
 export function Landmarks() {
   const island = useWorld((s) => s.currentIsland);
+  const indoors = useWorld((s) => s.location === 'home');
   const all = useProgress((s) => s.landmarks);
-  const mine = useMemo(() => all.filter((l) => l.islandId === island), [all, island]);
+  const mine = useMemo(() => (indoors ? [] : all.filter((l) => l.islandId === island)), [all, island, indoors]);
   return (
     <group name="landmarks">
       {mine.map((lm) => (

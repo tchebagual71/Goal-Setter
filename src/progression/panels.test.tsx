@@ -73,7 +73,7 @@ describe('StarTreePanel', () => {
 
 describe('Inventory → decorate', () => {
   it('picks an item, enters decorate mode and places it', () => {
-    useProgress.setState({ inventory: { furniture_chair: 2, outfit_top_tee: 1, tool_net: 1 } });
+    useProgress.setState({ inventory: { outdoor_mailbox: 2, outfit_top_tee: 1, tool_net: 1 } });
     useUI.setState({ panel: 'inventory' });
     render(
       <>
@@ -83,7 +83,7 @@ describe('Inventory → decorate', () => {
     );
     expect(screen.queryByTestId('inventory-item-outfit_top_tee')).toBeNull();
     act(() => {
-      fireEvent.click(screen.getByTestId('inventory-item-furniture_chair'));
+      fireEvent.click(screen.getByTestId('inventory-item-outdoor_mailbox'));
     });
     expect(useUI.getState().decorating).toBe(true);
     expect(useUI.getState().panel).toBeNull();
@@ -93,7 +93,7 @@ describe('Inventory → decorate', () => {
       fireEvent.click(screen.getByTestId('decorate-place'));
     });
     expect(useProgress.getState().placed).toHaveLength(1);
-    expect(useProgress.getState().inventory.furniture_chair).toBe(1);
+    expect(useProgress.getState().inventory.outdoor_mailbox).toBe(1);
     act(() => {
       fireEvent.click(screen.getByTestId('decorate-done'));
     });

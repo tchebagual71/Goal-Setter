@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { bus } from '../core/events';
 import { CoinIcon, StarIcon } from '../core/ui/kit';
 import { useUI } from '../core/ui-store';
-import { levelForXp, useProgress } from '../progression';
+import { homeHintText, homeProgress, homeProgressText, levelForXp, useProgress } from '../progression';
 import { comboMultiplier, selectNextUp, tasksCompletedOn, useQuests } from '../quests';
 import { useGameClock } from '../world';
 import { formatHour, useAnimatedNumber, useToday } from './hooks';
@@ -134,6 +134,32 @@ function ComboChip() {
   );
 }
 
+/** Subtle "your home is being built" chip; disappears for good once the cottage is finished. */
+function HomeChip() {
+  const tasks = useProgress((s) => s.home.tasksBest);
+  const hint = homeHintText(tasks);
+  if (!hint) return null;
+  const p = homeProgress(tasks);
+  return (
+    <button
+      type="button"
+      className="hud-home"
+      data-testid="home-hint"
+      data-remaining={p.toFinish}
+      aria-label={`${hint} until your home is finished`}
+      title={hint}
+      onClick={() => useUI.getState().toast({ text: `${homeProgressText(tasks)}. Every finished task builds it!`, tone: 'info', ttlMs: 4000 })}
+    >
+      <span className="hud-chip hud-home__chip">
+        <Icon name="house" size={16} />
+        <span aria-hidden="true">
+          {p.tasks}/{p.tasks + p.toFinish}
+        </span>
+      </span>
+    </button>
+  );
+}
+
 function NextUp() {
   const qs = useQuests();
   const today = useToday();
@@ -188,6 +214,7 @@ export function Hud() {
           <ClockChip />
           <div className="hud-right__row">
             <ComboChip />
+            <HomeChip />
             <StreakChip />
           </div>
         </div>

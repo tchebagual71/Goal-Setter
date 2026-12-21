@@ -64,5 +64,13 @@ export const SOCIAL_LINES: LineTable = {
     'Visitors keep asking who built that landmark. I tell them: {player}!',
     'Your landmark looks extra shiny today. I think it is proud of you.',
     'I like to sit by your landmark and think about what we might build next.'
+  ],
+  home: [
+    'Your new {stage} looks wonderful, {player}! Every task you finish builds a little more.',
+    'I heard hammering! A {stage} already? Your home is really taking shape.',
+    'A {stage}! You built that with your own to-do list. How cozy is that?',
+    'Ooh, the {stage} is up! I cannot wait to come and visit.',
+    'Look at that {stage}, {player}. Slow and steady makes a home.',
+    'We all peeked at your {stage} this morning. The whole island is rooting for you!'
   ]
 };

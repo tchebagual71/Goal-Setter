@@ -7,7 +7,8 @@ export const VILLAGER_LINES: Record<VillagerId, LineTable> = {
     greeting: ['{player}! I added "say hi to {player}" to my clipboard, and now I get to check it off!'],
     welcomeNew: ['Welcome to Sprout Cove! I am Pemmi, official greeter, unofficial cheerleader. Your list is your quest log here!'],
     taskCompleted: ['Clipboard update: "{task}", done! I am writing it in big letters. {catchphrase}!'],
-    encourage: ['Pick one thing, any thing. I will hold the clipboard, you hold the checkmark!']
+    encourage: ['Pick one thing, any thing. I will hold the clipboard, you hold the checkmark!'],
+    home: ['Clipboard update: one {stage}, built entirely out of finished tasks! I am underlining it twice. {catchphrase}!']
   },
   v_rufflo: {
     idle: ['My wool is extra fluffy today... perfect for a nap... want to borrow a corner?'],

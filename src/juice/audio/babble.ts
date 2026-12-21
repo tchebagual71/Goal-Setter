@@ -78,6 +78,7 @@ export function playBabble(char: string, voice: { pitch: number; speed: number }
     const dry = ctx.createGain();
     dry.gain.value = 0.25;
     const g = ctx.createGain();
+    g.gain.value = 0;
     osc.connect(b1);
     osc.connect(b2);
     osc.connect(dry);

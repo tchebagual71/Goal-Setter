@@ -1,17 +1,28 @@
-/** Tilted fixed camera following the player, wheel/pinch zoom in a small range. Never rotates. */
+/** Tilted fixed camera following the player. Three zoom levels (button / Z / wheel / pinch). Never rotates. */
 import { useFrame, useThree } from '@react-three/fiber';
 import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { inputState } from '../../core/input';
-import { aspectDistance, cameraOffset, clampZoom, dampFactor, ZOOM_DEFAULT, zoomFromPinch, zoomFromWheel } from '../camera';
-import { playerRuntime, worldRuntime } from '../store';
+import { getSettings } from '../../core/settings';
+import { cameraOffset, dampFactor, pitchForDistance } from '../camera';
+import { homeCameraFit, homeCameraTarget } from '../home';
+import { currentHomeArea, playerRuntime, useWorld, worldRuntime } from '../store';
+import { lookHeight, PinchTracker, stepZoomLevel, WheelStepper, ZOOM_DISTANCES, zoomDistance } from '../zoom';
+
+/** Wheel / pinch: move one level closer (-1) or farther (1); 0 and moves past either end do nothing. */
+function stepZoom(dir: -1 | 0 | 1): void {
+  if (dir === 0) return;
+  const st = useWorld.getState();
+  const next = stepZoomLevel(st.zoomLevel, dir);
+  if (next !== st.zoomLevel) st.setZoomLevel(next);
+}
 
 export function CameraRig() {
   const camera = useThree((s) => s.camera);
   const gl = useThree((s) => s.gl);
   const size = useThree((s) => s.size);
-  const zoom = useRef(ZOOM_DEFAULT);
-  const zoomGoal = useRef(ZOOM_DEFAULT);
+  /** Current (animated) camera distance; negative until the first frame snaps it to the saved level. */
+  const dist = useRef(-1);
   const seq = useRef(-1);
   const camY = useRef(0);
 
@@ -24,75 +35,102 @@ export function CameraRig() {
 
   useEffect(() => {
     const el = gl.domElement;
-    const touches = new Map<number, { x: number; y: number }>();
-    let pinchStart = 0;
-    let zoomStart = ZOOM_DEFAULT;
-    const spread = () => {
-      const [a, b] = [...touches.values()];
-      return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0;
+    // Without this the browser claims two-finger gestures for its own page zoom: the touches are cancelled,
+    // the whole UI is magnified and the joystick ends up off-screen. The game handles pinches itself.
+    const prevTouchAction = el.style.touchAction;
+    el.style.touchAction = 'none';
+    const pinch = new PinchTracker();
+    const wheel = new WheelStepper();
+    const markPinch = () => {
+      worldRuntime.lastPinchAt = performance.now();
     };
     const onWheel = (e: WheelEvent) => {
       if (inputState.blocked) return;
       e.preventDefault();
-      zoomGoal.current = zoomFromWheel(zoomGoal.current, e.deltaY);
+      stepZoom(wheel.push(e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY, performance.now()));
     };
     const onDown = (e: PointerEvent) => {
       if (e.pointerType !== 'touch') return;
-      touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (touches.size === 2) {
-        pinchStart = spread();
-        zoomStart = zoomGoal.current;
-        worldRuntime.lastPinchAt = performance.now();
-      }
+      pinch.down(e.pointerId, e.clientX, e.clientY, e.isPrimary);
+      if (pinch.gesture) markPinch();
     };
     const onMove = (e: PointerEvent) => {
-      if (!touches.has(e.pointerId)) return;
-      touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (touches.size === 2 && pinchStart > 0) {
-        zoomGoal.current = zoomFromPinch(zoomStart, spread() / pinchStart);
-        worldRuntime.lastPinchAt = performance.now();
-      }
+      if (pinch.count === 0) return;
+      const dir = pinch.move(e.pointerId, e.clientX, e.clientY);
+      if (pinch.gesture) markPinch();
+      if (!inputState.blocked) stepZoom(dir);
     };
     const onUp = (e: PointerEvent) => {
-      if (touches.size === 2) worldRuntime.lastPinchAt = performance.now();
-      touches.delete(e.pointerId);
-      if (touches.size < 2) pinchStart = 0;
+      if (pinch.up(e.pointerId)) markPinch();
     };
+    const onReset = () => {
+      if (pinch.gesture) markPinch();
+      pinch.reset();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState !== 'visible') onReset();
+    };
+    // Safari's own pinch gesture events (page zoom) — never wanted over the world.
+    const onGesture = (e: Event) => e.preventDefault();
     el.addEventListener('wheel', onWheel, { passive: false });
     el.addEventListener('pointerdown', onDown);
+    el.addEventListener('gesturestart', onGesture);
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onUp);
+    window.addEventListener('blur', onReset);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
+      el.style.touchAction = prevTouchAction;
       el.removeEventListener('wheel', onWheel);
       el.removeEventListener('pointerdown', onDown);
+      el.removeEventListener('gesturestart', onGesture);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
+      window.removeEventListener('blur', onReset);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [gl]);
 
   useFrame((_, rawDt) => {
     const dt = Math.min(rawDt, 0.05);
-    const tx = playerRuntime.x + worldRuntime.velX * 0.32;
-    const tz = playerRuntime.z + worldRuntime.velZ * 0.32;
+    const aspect = size.width / Math.max(1, size.height);
+    const world = useWorld.getState();
+    // Indoors the camera never pulls back past the point where the whole room fits, and stays on the room.
+    const room = world.location === 'home' ? currentHomeArea() : null;
+    const goal = room ? Math.min(zoomDistance(world.zoomLevel, aspect), homeCameraFit(room, aspect)) : zoomDistance(world.zoomLevel, aspect);
+    if (dist.current < 0) dist.current = goal;
+    // Lead the player a little in the direction of travel; less when zoomed in so they stay well framed.
+    const lead = 0.32 * Math.min(1, dist.current / ZOOM_DISTANCES[1]);
+    let tx = playerRuntime.x + worldRuntime.velX * lead;
+    let tz = playerRuntime.z + worldRuntime.velZ * lead;
+    if (room) {
+      const t = homeCameraTarget(room, playerRuntime.x, playerRuntime.z, goal, aspect);
+      tx = t.x;
+      tz = t.z;
+    }
     const ty = playerRuntime.y * 0.6;
     if (seq.current !== worldRuntime.teleportSeq) {
+      // Teleport (boot, save loaded, island travel): snap instead of sweeping across the world.
       seq.current = worldRuntime.teleportSeq;
       worldRuntime.camX = tx;
       worldRuntime.camZ = tz;
       camY.current = ty;
+      dist.current = goal;
     } else {
       const k = dampFactor(4.2, dt);
       worldRuntime.camX += (tx - worldRuntime.camX) * k;
       worldRuntime.camZ += (tz - worldRuntime.camZ) * k;
       camY.current += (ty - camY.current) * dampFactor(3, dt);
+      dist.current += (goal - dist.current) * dampFactor(getSettings().reducedMotion ? 40 : 6.5, dt);
+      if (Math.abs(goal - dist.current) < 0.01) dist.current = goal;
     }
-    zoomGoal.current = clampZoom(zoomGoal.current);
-    zoom.current += (zoomGoal.current - zoom.current) * dampFactor(8, dt);
-    const off = cameraOffset(aspectDistance(zoom.current, size.width / Math.max(1, size.height)));
-    camera.position.set(worldRuntime.camX + off.x, camY.current + off.y, worldRuntime.camZ + off.z);
-    camera.lookAt(worldRuntime.camX, camY.current, worldRuntime.camZ);
+    // Outdoors the view tilts down toward the horizon as it closes in; the room keeps the overhead angle it was framed for.
+    const off = cameraOffset(dist.current, room ? undefined : pitchForDistance(dist.current));
+    const lookY = camY.current + lookHeight(dist.current);
+    camera.position.set(worldRuntime.camX + off.x, lookY + off.y, worldRuntime.camZ + off.z);
+    camera.lookAt(worldRuntime.camX, lookY, worldRuntime.camZ);
   });
 
   return null;

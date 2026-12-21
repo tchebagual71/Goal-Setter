@@ -28,9 +28,9 @@ export function TapMarker() {
     const mt = worldRuntime.moveTarget;
     m.visible = !!mt && worldRuntime.showMarker;
     if (!mt || !m.visible) return;
-    const data = getIslandData(useWorld.getState().currentIsland);
+    const w = useWorld.getState();
     const pulse = getSettings().reducedMotion ? 1 : 1 + Math.sin(state.clock.elapsedTime * 7) * 0.12;
-    m.position.set(mt.x, terrainHeight(data, mt.x, mt.z) + 0.06, mt.z);
+    m.position.set(mt.x, (w.location === 'home' ? 0 : terrainHeight(getIslandData(w.currentIsland), mt.x, mt.z)) + 0.06, mt.z);
     m.scale.setScalar(pulse);
   });
   return <mesh ref={ref} geometry={ringGeo} material={toonMaterial('#ffffff', { opacity: 0.85 })} visible={false} renderOrder={3} />;

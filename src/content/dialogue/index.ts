@@ -11,7 +11,7 @@ export const DIALOGUE_CONTEXTS: DialogueContext[] = [
   'greeting', 'idle', 'morning', 'afternoon', 'evening', 'night', 'spring', 'summer', 'autumn', 'winter',
   'taskCompleted', 'bigTaskCompleted', 'goalCompleted', 'streak', 'comboHigh', 'firstTaskToday', 'overdueCleared',
   'encourage', 'noTasks', 'questOffer', 'questProgress', 'questComplete', 'gift', 'welcomeNew', 'comeback',
-  'birthday', 'outfitCompliment', 'landmark', 'farewell'
+  'birthday', 'outfitCompliment', 'landmark', 'home', 'farewell'
 ];
 
 /** Tokens every line may use; the dialogue system should always supply these. */
@@ -20,7 +20,8 @@ export const UNIVERSAL_TOKENS = ['player', 'villager', 'island', 'catchphrase'] 
 /**
  * Extra tokens a context's lines may use (beyond UNIVERSAL_TOKENS), and what they mean:
  * task = the completed task's title (goalCompleted: the goal's title); streak = streak days;
- * count = tasks today (comboHigh) or tasks remaining (questProgress); item = the gifted item's name.
+ * count = tasks today (comboHigh) or tasks remaining (questProgress); item = the gifted item's name;
+ * stage = what the player's home just became ("foundation", "timber frame", "cozy cottage").
  */
 export const CONTEXT_TOKENS: Record<DialogueContext, string[]> = {
   greeting: [], idle: [], morning: [], afternoon: [], evening: [], night: [],
@@ -28,7 +29,7 @@ export const CONTEXT_TOKENS: Record<DialogueContext, string[]> = {
   taskCompleted: ['task'], bigTaskCompleted: ['task'], goalCompleted: ['task'], streak: ['streak'], comboHigh: ['count'],
   firstTaskToday: ['task'], overdueCleared: ['task'], encourage: [], noTasks: [],
   questOffer: [], questProgress: ['count'], questComplete: [], gift: ['item'], welcomeNew: [], comeback: [],
-  birthday: [], outfitCompliment: [], landmark: [], farewell: []
+  birthday: [], outfitCompliment: [], landmark: [], home: ['stage'], farewell: []
 };
 
 function build(): DialogueLine[] {

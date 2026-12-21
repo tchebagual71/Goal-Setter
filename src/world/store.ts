@@ -8,23 +8,29 @@ import { inputState } from '../core/input';
 import { persistStore, registerSlice } from '../core/save';
 import { getSettings } from '../core/settings';
 import { todayKey } from '../core/time';
-import { ISLAND_IDS, SPOT_TOOL, type DayKey, type IslandId, type SpotKind, type ToolKind, type VillagerId } from '../core/types';
+import { ISLAND_IDS, SPOT_TOOL, type DayKey, type IslandId, type IslandLayout, type SpotKind, type ToolKind, type VillagerId, type WorldLocation } from '../core/types';
 import { useUI } from '../core/ui-store';
-import { hasTool, isIslandUnlocked, landmarkPosition, useProgress } from '../progression';
+import { hasTool, homeProgressText, homeRoomArea, homeRoomLevel, homeStage, isHomeBuilt, isIslandUnlocked, landmarkPosition, useProgress } from '../progression';
 import { startTalk, useVillagers } from '../villagers';
 import { startClock } from './clock';
-import { getIslandData } from './gen/island';
+import { obstacleIndex, registerObstacle, unregisterObstacle } from './collision';
+import { getIslandData, HOME_ISLAND } from './gen/island';
+import { HOME_ENTRY, HOME_OBSTACLE_RADIUS, homeDoorFront, NEAR_HOME_DOOR, NEAR_HOME_EXIT, NEAR_HOME_PLOT, stepInHome } from './home';
 import { terrainHeight } from './gen/shape';
 import { nextSpots, type DailySpot } from './spots';
+import { DEFAULT_ZOOM_LEVEL, nextZoomLevel, normalizeZoomLevel, type ZoomLevel } from './zoom';
 
 export type { DailySpot } from './spots';
+export type { ZoomLevel } from './zoom';
 
 export type NearbyTarget =
   | { kind: 'villager'; id: VillagerId }
   | { kind: 'shop' }
   | { kind: 'dock' }
   | { kind: 'spot'; spotId: string; spotKind: SpotKind }
-  | { kind: 'landmark'; goalId: string };
+  | { kind: 'landmark'; goalId: string }
+  /** The player's home: step in (finished cottage), step out (inside), or check building progress (plot). */
+  | { kind: 'home'; action: 'enter' | 'exit' | 'progress' };
 
 export type TravelPhase = 'idle' | 'in' | 'hold' | 'out';
 
@@ -38,6 +44,18 @@ export interface WorldState {
   spotsDay: DayKey;
   travelPhase: TravelPhase;
   travelTarget: IslandId | null;
+  /** Out on the current island, or inside the player's home. Persisted. */
+  location: WorldLocation;
+  /** Set while the short door fade plays (stepping in or out of the home). */
+  doorway: 'in' | 'out' | null;
+  /** Step inside the finished home (from anywhere on Sprout Cove). False if it isn't built or the player is elsewhere. */
+  enterHome: () => boolean;
+  exitHome: () => boolean;
+  /** Camera zoom: 0 close (default), 1 medium, 2 far. Persisted. */
+  zoomLevel: ZoomLevel;
+  setZoomLevel: (level: ZoomLevel) => void;
+  /** Close → medium → far → close. Returns the new level. */
+  cycleZoom: () => ZoomLevel;
 }
 
 /** Mutable per-frame player state (read by avatar, villagers, juice). */
@@ -83,8 +101,28 @@ export const useWorld = create<WorldState>(() => ({
   spots: {},
   spotsDay: '',
   travelPhase: 'idle',
-  travelTarget: null
+  travelTarget: null,
+  location: 'island',
+  doorway: null,
+  enterHome: () => enterHome(),
+  exitHome: () => exitHome(),
+  zoomLevel: DEFAULT_ZOOM_LEVEL,
+  setZoomLevel: (level) => setZoomLevel(level),
+  cycleZoom: () => cycleZoom()
 }));
+
+/* ---------------- camera zoom ---------------- */
+
+export function setZoomLevel(level: ZoomLevel): void {
+  const next = normalizeZoomLevel(level);
+  if (useWorld.getState().zoomLevel !== next) useWorld.setState({ zoomLevel: next });
+}
+
+export function cycleZoom(): ZoomLevel {
+  const next = nextZoomLevel(useWorld.getState().zoomLevel);
+  useWorld.setState({ zoomLevel: next });
+  return next;
+}
 
 /* ---------------- player placement ---------------- */
 
@@ -158,6 +196,8 @@ function targetKey(t: NearbyTarget): string {
       return `spot:${t.spotId}`;
     case 'landmark':
       return `landmark:${t.goalId}`;
+    case 'home':
+      return `home:${t.action}`;
     default:
       return t.kind;
   }
@@ -186,6 +226,23 @@ function internalCandidates(): Candidate[] {
   const pz = playerRuntime.z;
   const t = performance.now();
   const out: Candidate[] = [];
+  if (st.location === 'home') {
+    const de = Math.hypot(px - HOME_ENTRY.x, pz - HOME_ENTRY.z);
+    if (de < NEAR_HOME_EXIT) out.push({ target: { kind: 'home', action: 'exit' }, dist: de, at: t });
+    return out;
+  }
+  const home = d.layout.home;
+  if (home) {
+    if (isHomeBuilt()) {
+      const door = homeDoorFront(home);
+      const dh = Math.hypot(px - door.x, pz - door.z);
+      if (dh < NEAR_HOME_DOOR) out.push({ target: { kind: 'home', action: 'enter' }, dist: dh, at: t });
+    } else {
+      const dh = Math.hypot(px - home.x, pz - home.z);
+      // Low priority: anything else in reach (a villager, a tool spot) wins over the progress note.
+      if (dh < NEAR_HOME_PLOT) out.push({ target: { kind: 'home', action: 'progress' }, dist: dh + 1.5, at: t });
+    }
+  }
   const ds = Math.hypot(px - d.shopFront.x, pz - d.shopFront.z);
   if (ds < NEAR_SHOP) out.push({ target: { kind: 'shop' }, dist: ds, at: t });
   const dd = Math.min(Math.hypot(px - d.dockFront.x, pz - d.dockFront.z), Math.hypot(px - d.layout.dock.x, pz - d.layout.dock.z));
@@ -210,8 +267,9 @@ export function updateNearby(): NearbyTarget | null {
   let best: Candidate | null = null;
   if (!useWorld.getState().traveling) {
     for (const c of internalCandidates()) if (!best || c.dist < best.dist) best = c;
+    const indoors = useWorld.getState().location === 'home';
     for (const [k, c] of external) {
-      if (t - c.at > STALE_MS) {
+      if (t - c.at > STALE_MS || indoors) {
         external.delete(k);
         continue;
       }
@@ -270,6 +328,14 @@ export function interactWith(target: NearbyTarget): void {
     case 'landmark':
       bus.emit('world:landmarkTap', { goalId: target.goalId });
       return;
+    case 'home':
+      if (target.action === 'enter') enterHome();
+      else if (target.action === 'exit') exitHome();
+      else {
+        bus.emit('ui:sfx', { name: 'tap' });
+        useUI.getState().toast({ text: `${homeProgressText(useProgress.getState().home.tasksBest)}. Every finished task builds it!`, tone: 'info', ttlMs: 4000 });
+      }
+      return;
   }
 }
 
@@ -277,6 +343,101 @@ export function interactWith(target: NearbyTarget): void {
 export function triggerInteract(): void {
   const target = updateNearby();
   if (target) interactWith(target);
+}
+
+/* ---------------- home ---------------- */
+
+/** Cells of the home's room at its current size. */
+export function currentHomeArea(): IslandLayout['decorArea'] {
+  return homeRoomArea(homeRoomLevel());
+}
+
+/** Move the walker inside the home: walls plus placed furniture. */
+export function moveInHome(x: number, z: number, dx: number, dz: number) {
+  const list = obstacleIndex('home').query(x, z, Math.hypot(dx, dz) + 3, []);
+  return stepInHome(currentHomeArea(), list, x, z, dx, dz);
+}
+
+function placePlayerInHome(): void {
+  playerRuntime.x = HOME_ENTRY.x;
+  playerRuntime.z = HOME_ENTRY.z;
+  playerRuntime.y = 0;
+  playerRuntime.facing = Math.PI; // looking into the room
+  stopPlayer();
+}
+
+function placePlayerAtHomeDoor(): void {
+  const d = getIslandData(HOME_ISLAND);
+  const home = d.layout.home;
+  if (!home) {
+    placePlayerAtSpawn(HOME_ISLAND);
+    return;
+  }
+  const door = homeDoorFront(home);
+  playerRuntime.x = door.x;
+  playerRuntime.z = door.z;
+  playerRuntime.y = terrainHeight(d, door.x, door.z);
+  playerRuntime.facing = 0; // stepping out, toward the camera
+  stopPlayer();
+}
+
+function stopPlayer(): void {
+  playerRuntime.moving = false;
+  playerRuntime.running = false;
+  worldRuntime.moveTarget = null;
+  worldRuntime.velX = 0;
+  worldRuntime.velZ = 0;
+  worldRuntime.teleportSeq++;
+}
+
+const HOME_OBSTACLE_ID = 'home:building';
+
+/** The building blocks walkers once it has a foundation (the staked plot is open ground). */
+export function syncHomeObstacle(): void {
+  const home = getIslandData(HOME_ISLAND).layout.home;
+  if (home && homeStage() >= 1) registerObstacle(HOME_OBSTACLE_ID, HOME_ISLAND, home.x, home.z, HOME_OBSTACLE_RADIUS);
+  else unregisterObstacle(HOME_OBSTACLE_ID);
+}
+
+function doorTransition(to: WorldLocation): void {
+  const reduced = getSettings().reducedMotion;
+  const tIn = reduced ? 140 : 300;
+  const tHold = reduced ? 60 : 140;
+  const tOut = reduced ? 140 : 320;
+  cancelWalk();
+  inputState.interact = false;
+  useUI.getState().closeAll();
+  useWorld.setState({ traveling: true, travelPhase: 'in', travelTarget: null, doorway: to === 'home' ? 'in' : 'out', nearby: null });
+  bus.emit('ui:sfx', { name: to === 'home' ? 'open' : 'close' });
+  timers.push(
+    setTimeout(() => {
+      useWorld.setState({ travelPhase: 'hold', location: to });
+      if (to === 'home') placePlayerInHome();
+      else placePlayerAtHomeDoor();
+      bus.emit('world:locationChanged', { location: to });
+    }, tIn)
+  );
+  timers.push(setTimeout(() => useWorld.setState({ travelPhase: 'out' }), tIn + tHold));
+  timers.push(
+    setTimeout(() => {
+      useWorld.setState({ travelPhase: 'idle', traveling: false, doorway: null });
+      timers.length = 0;
+    }, tIn + tHold + tOut)
+  );
+}
+
+export function enterHome(): boolean {
+  const st = useWorld.getState();
+  if (st.traveling || st.location === 'home' || st.currentIsland !== HOME_ISLAND || !isHomeBuilt()) return false;
+  doorTransition('home');
+  return true;
+}
+
+export function exitHome(): boolean {
+  const st = useWorld.getState();
+  if (st.traveling || st.location !== 'home') return false;
+  doorTransition('island');
+  return true;
 }
 
 /* ---------------- travel ---------------- */
@@ -299,9 +460,12 @@ export function travelTo(id: IslandId): boolean {
   bus.emit('ui:sfx', { name: 'travel' });
   timers.push(
     setTimeout(() => {
-      useWorld.setState({ travelPhase: 'hold', currentIsland: id });
+      const wasHome = useWorld.getState().location === 'home';
+      useWorld.setState({ travelPhase: 'hold', currentIsland: id, location: 'island' });
       ensureSpots(id);
       placePlayerAtSpawn(id);
+      // Sailing off from inside the home: you step outside first, then board.
+      if (wasHome) bus.emit('world:locationChanged', { location: 'island' });
       bus.emit('world:islandChanged', { from, to: id });
     }, tIn)
   );
@@ -318,9 +482,13 @@ export function travelTo(id: IslandId): boolean {
 /* ---------------- persistence ---------------- */
 
 interface WorldSave {
+  /** Added with the home: absent in older saves (hydrates to 'island'). */
+  location?: WorldLocation;
   currentIsland: IslandId;
   spotsDay: DayKey;
   spots: Partial<Record<IslandId, DailySpot[]>>;
+  /** Added after v1 shipped: absent in older saves (hydrates to the default level). */
+  zoomLevel?: ZoomLevel;
 }
 
 function isSpot(x: unknown): x is DailySpot {
@@ -340,7 +508,7 @@ function isSpot(x: unknown): x is DailySpot {
 function resetState(): void {
   for (const t of timers) clearTimeout(t);
   timers.length = 0;
-  useWorld.setState({ currentIsland: 'sprout-cove', spots: {}, spotsDay: '', traveling: false, travelPhase: 'idle', travelTarget: null, nearby: null });
+  useWorld.setState({ currentIsland: 'sprout-cove', spots: {}, spotsDay: '', traveling: false, travelPhase: 'idle', travelTarget: null, nearby: null, zoomLevel: DEFAULT_ZOOM_LEVEL, location: 'island', doorway: null });
 }
 
 registerSlice<WorldSave>({
@@ -348,7 +516,7 @@ registerSlice<WorldSave>({
   version: 1,
   serialize: () => {
     const s = useWorld.getState();
-    return { currentIsland: s.currentIsland, spotsDay: s.spotsDay, spots: s.spots };
+    return { currentIsland: s.currentIsland, spotsDay: s.spotsDay, spots: s.spots, zoomLevel: s.zoomLevel, location: s.location };
   },
   hydrate: (data) => {
     resetState();
@@ -361,8 +529,10 @@ registerSlice<WorldSave>({
     }
     useWorld.setState({
       currentIsland: isIslandId(d.currentIsland) ? d.currentIsland : 'sprout-cove',
+      location: d.location === 'home' ? 'home' : 'island',
       spotsDay: typeof d.spotsDay === 'string' ? d.spotsDay : '',
-      spots
+      spots,
+      zoomLevel: normalizeZoomLevel(d.zoomLevel)
     });
   },
   reset: resetState,
@@ -370,6 +540,8 @@ registerSlice<WorldSave>({
 });
 persistStore(useWorld, (s) => s.currentIsland);
 persistStore(useWorld, (s) => s.spots);
+persistStore(useWorld, (s) => s.location);
+persistStore(useWorld, (s) => s.zoomLevel);
 
 /* ---------------- init ---------------- */
 
@@ -383,12 +555,28 @@ export function initWorld(): void {
     if (!isIslandUnlocked(st.currentIsland)) useWorld.setState({ currentIsland: 'sprout-cove' });
     const id = useWorld.getState().currentIsland;
     ensureSpots(id);
-    placePlayerAtSpawn(id);
-    useWorld.setState({ nearby: null });
+    syncHomeObstacle();
+    // Saved while inside: wake up at home (only possible on Sprout Cove once the cottage stands).
+    const inHome = useWorld.getState().location === 'home' && id === HOME_ISLAND && isHomeBuilt();
+    if (inHome) placePlayerInHome();
+    else placePlayerAtSpawn(id);
+    useWorld.setState({ nearby: null, location: inHome ? 'home' : 'island' });
   };
   bus.on('save:loaded', afterLoad);
   bus.on('save:imported', afterLoad);
   bus.on('save:reset', afterLoad);
+  // The building becomes solid once it has a foundation (also after a silent sync on load, or a reset).
+  useProgress.subscribe((s, prev) => {
+    if (s.home !== prev.home) syncHomeObstacle();
+  });
+  // The boat leaves from the island: opening Travel while indoors steps outside first (no fade, the panel covers it).
+  bus.on('ui:panelOpened', ({ panel }) => {
+    const st = useWorld.getState();
+    if (panel !== 'travel' || st.location !== 'home' || st.traveling) return;
+    useWorld.setState({ location: 'island', nearby: null });
+    placePlayerAtHomeDoor();
+    bus.emit('world:locationChanged', { location: 'island' });
+  });
   bus.on('day:changed', ({ dayKey }) => {
     const id = useWorld.getState().currentIsland;
     useWorld.setState({ spotsDay: dayKey, spots: { [id]: nextSpots(id, dayKey) } });

@@ -11,6 +11,7 @@ import { getIslandData, type IslandData, type PropInstance } from '../gen/island
 import { terrainHeight } from '../gen/shape';
 import { propTint } from './colors';
 import { crystalMat, useNightMaterial, vertexColorMat, warmGlowMat } from './materials';
+import { HomePlot } from './HomePlot';
 import { propParts } from './propGeometry';
 import { bakeStructures, type BakedStructures } from './structures';
 import { buildFoam, buildTerrain, buildWater, WATER_INNER_R } from './terrainGeometry';
@@ -225,6 +226,7 @@ export function IslandView({ islandId }: { islandId: IslandId }) {
       <Terrain data={data} snowy={snowy} />
       <Water data={data} />
       <Structures data={data} snowy={snowy} />
+      {data.layout.home && <HomePlot data={data} snowy={snowy} />}
       <Props data={data} season={season} snowy={snowy} />
     </group>
   );

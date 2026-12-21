@@ -107,6 +107,18 @@ function cardFeedback(card: Card): void {
       else confettiAt(c.x, c.y, 70, { treasure: 0.25, power: 950 });
       triggerWorldBurst(1, false);
       return;
+    case 'home':
+      playSfx('place');
+      playSfx('unlock', { delay: 0.25, volume: card.stage === 3 ? 1 : 0.8 });
+      haptic(card.stage === 3 ? 'big' : 'success');
+      screenPop(card.stage === 3 ? 1.3 : 0.9);
+      if (reduced) sparkleAt(c.x, c.y, 10);
+      else {
+        confettiAt(c.x, c.y, card.stage === 3 ? 90 : 55, { treasure: 0.2, power: 950 });
+        if (card.stage === 3) confettiRain(120);
+      }
+      triggerWorldBurst(card.stage === 3 ? 1.3 : 0.9, false);
+      return;
     case 'questClaim':
       playSfx('questComplete');
       haptic('success');

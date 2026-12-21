@@ -4,6 +4,7 @@ import type { ToolKind, UnlockKind, UnlockNode } from '../core/types';
 import { Button, Panel, StarIcon } from '../core/ui/kit';
 import { VillagerPortrait } from '../villagers';
 import { allItems, itemById, landmarkById, progressionContent, villagerById } from './content-source';
+import { isHomeNodeId } from './home';
 import { ModelSvg, ToolSvg } from './ItemIcon';
 import { isShopItem } from './shop-logic';
 import { getUnlockTree, useProgress } from './store';
@@ -40,6 +41,18 @@ function ShopGlyph() {
   );
 }
 
+function HomeGlyph() {
+  return (
+    <svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true">
+      <rect x="9" y="18" width="22" height="16" rx="3" fill="#fbeed3" stroke="#b9a68a" strokeWidth="1.5" />
+      <path d="M5 20L20 7l15 13z" fill="#f29a8a" stroke="#c9705f" strokeWidth="1.5" strokeLinejoin="round" />
+      <rect x="17" y="24" width="6" height="10" rx="2" fill="#a77b52" />
+      <rect x="25" y="23" width="4" height="4" rx="1" fill="#ffe6a6" />
+      <path d="M33 9v6M30 12h6" stroke="#f2b632" strokeWidth="2.4" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 function NodeGlyph({ node }: { node: UnlockNode }) {
   const c = progressionContent();
   switch (node.kind) {
@@ -54,6 +67,7 @@ function NodeGlyph({ node }: { node: UnlockNode }) {
       return lm ? <ModelSvg spec={lm.model} size={44} /> : <StarIcon size={28} />;
     }
     case 'feature': {
+      if (isHomeNodeId(node.id)) return <HomeGlyph />;
       const kind = node.targetId as ToolKind;
       const item = itemById(c.toolItemIds[kind]);
       return <ToolSvg kind={kind} color={item?.iconColor ?? '#f2b632'} size={40} />;
@@ -77,6 +91,7 @@ function nodeBlurb(node: UnlockNode): ReactNode {
     case 'landmark':
       return landmarkById(node.targetId)?.description ?? null;
     case 'feature':
+      if (isHomeNodeId(node.id)) return 'More floor to decorate inside your home. Everything you placed stays right where it is.';
       return 'Becomes available to buy at the shop. Use it on daily spots to fill your catalog.';
     case 'shopTier': {
       const idx = Number(node.targetId);
@@ -101,7 +116,7 @@ function NodeRow({ node, stars, claimed }: { node: UnlockNode; stars: number; cl
           <NodeGlyph node={node} />
         </div>
         <div className="pg-node__body">
-          <div className="pg-node__kind">{KIND_LABEL[node.kind]}</div>
+          <div className="pg-node__kind">{isHomeNodeId(node.id) ? 'Home upgrade' : KIND_LABEL[node.kind]}</div>
           <p className="pg-node__label">{node.label}</p>
           <p className="pg-node__blurb">{nodeBlurb(node)}</p>
         </div>

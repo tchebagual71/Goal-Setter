@@ -12,7 +12,7 @@ import { VillagerPortrait } from '../../villagers';
 import { playSfx } from '../audio/sfx';
 import { semi } from '../audio/synth';
 import { CountUp } from './CountUp';
-import { taskTotals, type Card, type GiftCard, type GoalCard, type LevelCard, type QuestCard, type TaskCard, type UnlockCard } from './queue';
+import { taskTotals, type Card, type GiftCard, type GoalCard, type HomeCard, type LevelCard, type QuestCard, type TaskCard, type UnlockCard } from './queue';
 import { dismissCelebration, useCelebration } from './store';
 import './celebration.css';
 
@@ -336,6 +336,7 @@ function unlockTitle(card: UnlockCard): { kicker: string; title: string; sub: st
     case 'shopTier':
       return { kicker: 'New goods in the shop!', title: n.label, sub: 'Fresh items are on the shelves.' };
     case 'feature':
+      if (n.id.startsWith('home:')) return { kicker: 'Home upgrade!', title: n.label, sub: 'More room to decorate. Everything stays where you put it.' };
       return { kicker: 'Something new!', title: n.label, sub: 'Find it in the menu.' };
   }
 }
@@ -404,6 +405,65 @@ function GiftView({ card }: { card: GiftCard }) {
   );
 }
 
+const HOME_COPY = [
+  { kicker: '', title: '', sub: '' },
+  { kicker: 'Your home is growing!', title: 'The foundation is laid', sub: 'Built by your finished tasks. Next up: the timber frame.' },
+  { kicker: 'Your home is growing!', title: 'The timber frame is up', sub: 'It already looks like a house. A few more tasks and you can move in!' },
+  { kicker: 'Welcome home!', title: 'Your cottage is finished', sub: 'Step inside on Sprout Cove and decorate it just the way you like.' }
+] as const;
+
+/** A little picture of the home at this stage (foundation, frame or finished cottage). */
+function HomeArt({ stage }: { stage: HomeCard['stage'] }) {
+  return (
+    <svg className="cel-home" width="132" height="104" viewBox="0 0 132 104" aria-hidden="true">
+      <ellipse cx="66" cy="92" rx="58" ry="9" fill="#bfe3a8" />
+      <rect x="24" y="78" width="84" height="12" rx="4" fill="#cfc6b6" />
+      {stage === 1 && (
+        <>
+          <rect x="30" y="72" width="72" height="7" rx="2" fill="#e3bf8f" />
+          <rect x="40" y="62" width="34" height="5" rx="2" fill="#c89b6d" />
+          <rect x="44" y="56" width="28" height="5" rx="2" fill="#e3bf8f" />
+        </>
+      )}
+      {stage === 2 && (
+        <g stroke="#c89b6d" strokeWidth="5" strokeLinecap="round" fill="none">
+          <path d="M32 78V46M100 78V46M66 78V46M54 78V58M78 78V58" />
+          <path d="M28 46h76M54 58h24" stroke="#9b7250" />
+          <path d="M28 46l38-28 38 28M47 32v14M85 32v14" />
+        </g>
+      )}
+      {stage === 3 && (
+        <>
+          <rect x="32" y="44" width="68" height="36" rx="3" fill="#fff1d6" stroke="#e9d3ac" strokeWidth="2" />
+          <rect x="84" y="16" width="10" height="20" rx="2" fill="#d99484" />
+          <path d="M22 48l44-32 44 32z" fill="#f2a093" stroke="#d9806f" strokeWidth="2" strokeLinejoin="round" />
+          <rect x="58" y="56" width="16" height="24" rx="3" fill="#7cc4b8" />
+          <circle cx="70" cy="69" r="1.8" fill="#ffd166" />
+          <rect x="39" y="54" width="13" height="13" rx="2" fill="#ffe6a6" stroke="#fffaf0" strokeWidth="2" />
+          <rect x="80" y="54" width="13" height="13" rx="2" fill="#ffe6a6" stroke="#fffaf0" strokeWidth="2" />
+          <circle cx="30" cy="80" r="7" fill="#79c47a" />
+          <circle cx="102" cy="80" r="7" fill="#79c47a" />
+        </>
+      )}
+    </svg>
+  );
+}
+
+function HomeView({ card }: { card: HomeCard }) {
+  const t = HOME_COPY[card.stage] ?? HOME_COPY[1];
+  return (
+    <Shell kind="home" tone="var(--c-peach)">
+      <div className="cel-kicker">{t.kicker}</div>
+      <HomeArt stage={card.stage} />
+      <h2 className="cel-title">{t.title}</h2>
+      <p className="cel-sub">{t.sub}</p>
+      <p className="cel-sr">
+        {t.kicker} {t.title}. {t.sub}
+      </p>
+    </Shell>
+  );
+}
+
 function CardView({ card, reduced }: { card: Card; reduced: boolean }) {
   switch (card.kind) {
     case 'task':
@@ -419,6 +479,8 @@ function CardView({ card, reduced }: { card: Card; reduced: boolean }) {
       return <QuestView card={card} />;
     case 'gift':
       return <GiftView card={card} />;
+    case 'home':
+      return <HomeView card={card} />;
   }
 }
 

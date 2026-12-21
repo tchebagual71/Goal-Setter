@@ -8,6 +8,7 @@ import { PlayerAvatar } from '../avatar';
 import { CelebrationOverlay, WorldEffects } from '../juice';
 import { Landmarks, PlacedDecor } from '../progression';
 import { UIRoot } from '../ui';
+import { ErrorBoundary, WorldUnavailable } from './ErrorBoundary';
 import { prefetchLazyComponents } from './lazy';
 import { DialogueBox, Villagers } from '../villagers';
 import { TravelOverlay, WorldScene } from '../world';
@@ -32,6 +33,7 @@ export function App() {
   return (
     <>
       <div id="game-canvas" style={{ position: 'fixed', inset: 0 }} aria-hidden="true">
+        <ErrorBoundary fallback={<WorldUnavailable />}>
         <Canvas
           dpr={dpr}
           gl={{ antialias: quality !== 'low', powerPreference: 'high-performance', alpha: false }}
@@ -49,6 +51,7 @@ export function App() {
           <FrameGovernor />
           {PERF_PROBE_ENABLED && <PerfProbe />}
         </Canvas>
+        </ErrorBoundary>
       </div>
       <TravelOverlay />
       <UIRoot />

@@ -63,6 +63,7 @@ export function tone(ctx: BaseAudioContext, dest: AudioNode, t: number, o: ToneO
   if (o.freqEnd !== undefined) osc.frequency.exponentialRampToValueAtTime(Math.max(20, o.freqEnd), t + (o.glide ?? o.dur));
   if (o.detune) osc.detune.value = o.detune;
   const g = ctx.createGain();
+  g.gain.value = 0;
   const nodes: AudioNode[] = [osc, g];
   let head: AudioNode = osc;
   if (o.filter) {
@@ -110,6 +111,7 @@ export function fmBell(ctx: BaseAudioContext, dest: AudioNode, t: number, o: Bel
   const mod = ctx.createOscillator();
   const modGain = ctx.createGain();
   const g = ctx.createGain();
+  g.gain.value = 0;
   const ratio = o.ratio ?? 3.5;
   const index = o.index ?? 1.6;
   car.frequency.value = o.freq;
@@ -158,6 +160,7 @@ export function noise(ctx: BaseAudioContext, buffer: AudioBuffer, dest: AudioNod
   if (o.freqEnd !== undefined) f.frequency.exponentialRampToValueAtTime(Math.max(20, o.freqEnd), t + o.dur);
   f.Q.value = o.q ?? 1;
   const g = ctx.createGain();
+  g.gain.value = 0;
   src.connect(f);
   f.connect(g);
   const nodes: AudioNode[] = [src, f, g];

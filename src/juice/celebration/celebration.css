@@ -480,3 +480,9 @@
     opacity: 0;
   }
 }
+
+/* Home stage card */
+.cel-home {
+  display: block;
+  margin: 2px auto 4px;
+}

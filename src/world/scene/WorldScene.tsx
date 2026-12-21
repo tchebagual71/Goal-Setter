@@ -7,6 +7,7 @@ import { handleWorldTap } from '../tap';
 import { CameraRig } from './CameraRig';
 import { Fireflies, Lights, SeasonParticles, WaterSparkles } from './Environment';
 import { AdaptiveQuality, TapMarker } from './Helpers';
+import { HomeInterior } from './HomeInterior';
 import { IslandView } from './IslandView';
 import { PlayerController } from './PlayerController';
 import { Spots } from './Spots';
@@ -21,21 +22,23 @@ function onWorldClick(e: ThreeEvent<MouseEvent>): void {
 
 export function WorldScene({ children, player }: { children?: ReactNode; player?: ReactNode }) {
   const islandId = useWorld((s) => s.currentIsland);
+  const indoors = useWorld((s) => s.location === 'home');
   return (
     <>
       <Lights />
       <AdaptiveQuality />
       <CameraRig />
       <group onClick={onWorldClick}>
-        <IslandView key={islandId} islandId={islandId} />
-        <Spots islandId={islandId} />
+        {/* Inside the home the island (terrain, water, props, tool spots) is not rendered at all. */}
+        {indoors ? <HomeInterior /> : <IslandView key={islandId} islandId={islandId} />}
+        {!indoors && <Spots islandId={islandId} />}
         {children}
       </group>
       <PlayerController>{player}</PlayerController>
       <TapMarker />
-      <WaterSparkles />
-      <Fireflies key={islandId} islandId={islandId} />
-      <SeasonParticles islandId={islandId} />
+      {!indoors && <WaterSparkles />}
+      {!indoors && <Fireflies key={islandId} islandId={islandId} />}
+      {!indoors && <SeasonParticles islandId={islandId} />}
     </>
   );
 }

@@ -479,6 +479,54 @@
   will-change: transform;
 }
 
+/* Zoom cycle button: bottom-left; lifted above the joystick on touch screens. */
+.ctl-zoom {
+  appearance: none;
+  position: fixed;
+  left: calc(var(--safe-left) + 14px);
+  bottom: calc(var(--safe-bottom) + 14px);
+  z-index: 12;
+  width: 48px;
+  height: 48px;
+  padding: 0 0 5px;
+  border: 3px solid #fff;
+  border-radius: 50%;
+  background: var(--c-panel);
+  color: var(--c-ink);
+  box-shadow: var(--shadow-sm);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+  transition: transform 0.12s ease;
+}
+.ctl-zoom--touch {
+  bottom: calc(var(--safe-bottom) + 158px);
+}
+.ctl-zoom:active {
+  transform: scale(0.9);
+}
+.ctl-zoom__pips {
+  position: absolute;
+  bottom: 5px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 3px;
+}
+.ctl-zoom__pip {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--c-ink);
+  opacity: 0.25;
+}
+.ctl-zoom__pip.is-on {
+  opacity: 1;
+  background: var(--c-lilac);
+}
+
 .ui-decorate {
   position: fixed;
   left: 0;
@@ -1998,6 +2046,9 @@
     width: 116px;
     height: 116px;
   }
+  .ctl-zoom--touch {
+    bottom: calc(var(--safe-bottom) + 136px);
+  }
   .ctl-stick__ring {
     width: 100px;
     height: 100px;
@@ -2024,6 +2075,10 @@
   }
   .ctl-dock {
     right: calc(var(--safe-right) + 24px);
+    bottom: calc(var(--safe-bottom) + 24px);
+  }
+  .ctl-zoom:not(.ctl-zoom--touch) {
+    left: calc(var(--safe-left) + 24px);
     bottom: calc(var(--safe-bottom) + 24px);
   }
   /* The HUD sits a little lower here, so keep toasts clear of the next-up chip. */
@@ -2081,4 +2136,29 @@ body:has(.ti-backdrop) .ui-toast:not(:last-child) {
 }
 .st-row--range .st-row__label {
   min-width: 0;
+}
+
+/* Home-building hint: a quiet chip inside a full-size (44 px) tap target. */
+.hud-home {
+  appearance: none;
+  border: 0;
+  background: none;
+  padding: 0;
+  margin: -6px 0;
+  min-width: 44px;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+  pointer-events: auto;
+}
+.hud-home__chip {
+  color: #8a5a3c;
+}
+.hud-home:focus-visible .hud-home__chip {
+  outline: 3px solid var(--c-ink);
+  outline-offset: 2px;
 }

@@ -23,7 +23,11 @@ import {
   hydrateProgress,
   isIslandUnlocked,
   isVillagerUnlocked,
+  homeStage,
+  isHomeBuilt,
   landmarkPosition,
+  noteLifetimeTasks,
+  packIndoorDecor,
   placementProblemFor,
   resetProgress,
   revertCompletion,
@@ -88,7 +92,7 @@ beforeEach(() => {
   mockState.blocked.clear();
   mockState.obstacles.clear();
   events = {};
-  capture('wallet:changed', 'level:up', 'unlock:available', 'unlock:claimed', 'item:acquired', 'gift:received', 'landmark:built', 'shop:purchased', 'item:placed');
+  capture('home:stageChanged', 'wallet:changed', 'level:up', 'unlock:available', 'unlock:claimed', 'item:acquired', 'gift:received', 'landmark:built', 'shop:purchased', 'item:placed');
   setFrozenTime(new Date(2026, 11, 21, 12).getTime()); // winter (north)
 });
 
@@ -160,7 +164,8 @@ describe('grant & revert', () => {
   it('keeps a drop that was placed or equipped', () => {
     const rec = record('r2', { items: ['decor_lucky_shell'] });
     handleTaskCompleted(rec);
-    const placed = useProgress.getState().placeItem('decor_lucky_shell', 'sprout-cove', 0, 0, 0);
+    useProgress.setState({ home: { tasksBest: 10, wall: 0, floor: 0 } });
+    const placed = useProgress.getState().placeItem('decor_lucky_shell', 'home', 0, -2, 0);
     expect(placed).not.toBeNull();
     revertCompletion(rec);
     expect(useProgress.getState().placed).toHaveLength(1);
@@ -225,7 +230,8 @@ describe('surprise gifts', () => {
     setProgressionRng(seq(0.01, 0.9, 0.5, 0.0));
     handleTaskCompleted(rec2);
     const gift2 = events['gift:received']![1].itemId;
-    useProgress.getState().placeItem(gift2, 'sprout-cove', 1, 1, 0);
+    useProgress.setState({ home: { tasksBest: 10, wall: 0, floor: 0 } });
+    useProgress.getState().placeItem(gift2, 'home', 1, -2, 0);
     revertCompletion(rec2);
     expect(useProgress.getState().placed.some((p) => p.itemId === gift2)).toBe(true);
   });
@@ -342,17 +348,17 @@ describe('placement', () => {
   });
 
   it('places, moves and stores items through the store with obstacles', () => {
-    useProgress.setState({ inventory: { furniture_bench: 1, furniture_chair: 2 } });
+    useProgress.setState({ inventory: { outdoor_bench: 1, outdoor_mailbox: 2 } });
     const st = useProgress.getState();
-    const bench = st.placeItem('furniture_bench', 'sprout-cove', 0, 0, 0)!;
+    const bench = st.placeItem('outdoor_bench', 'sprout-cove', 0, 0, 0)!;
     expect(bench).not.toBeNull();
-    expect(useProgress.getState().inventory.furniture_bench).toBeUndefined();
+    expect(useProgress.getState().inventory.outdoor_bench).toBeUndefined();
     expect([...mockState.obstacles.keys()].filter((k) => k.startsWith(bench.uid))).toHaveLength(3);
-    expect(placementProblemFor('furniture_chair', 'sprout-cove', 1, 0, 0)).toBe('overlap');
-    expect(st.placeItem('furniture_chair', 'sprout-cove', 1, 0, 0)).toBeNull();
-    expect(st.placeItem('furniture_chair', 'sprout-cove', 1, 1, 0)).not.toBeNull();
+    expect(placementProblemFor('outdoor_mailbox', 'sprout-cove', 1, 0, 0)).toBe('overlap');
+    expect(st.placeItem('outdoor_mailbox', 'sprout-cove', 1, 0, 0)).toBeNull();
+    expect(st.placeItem('outdoor_mailbox', 'sprout-cove', 1, 1, 0)).not.toBeNull();
     // other islands don't collide
-    expect(placementProblemFor('furniture_chair', 'blossom-key', 0, 0, 0)).toBeNull();
+    expect(placementProblemFor('outdoor_mailbox', 'blossom-key', 0, 0, 0)).toBeNull();
     // the bench can rotate in place despite its own obstacle cells
     mockState.blocked.add('0,0');
     expect(st.moveItem(bench.uid, 0, 0, 1)).toBe(true);
@@ -360,15 +366,15 @@ describe('placement', () => {
     expect(st.moveItem(bench.uid, 0, -2, 0)).toBe(true);
     expect(useProgress.getState().placed.find((p) => p.uid === bench.uid)).toMatchObject({ x: 0, z: -2 });
     st.storeItem(bench.uid);
-    expect(useProgress.getState().inventory.furniture_bench).toBe(1);
+    expect(useProgress.getState().inventory.outdoor_bench).toBe(1);
     expect([...mockState.obstacles.keys()].some((k) => k.startsWith(bench.uid))).toBe(false);
     expect(st.placeItem('outfit_hat_sun', 'sprout-cove', 0, 0, 0)).toBeNull();
   });
 
   it('decor session: ghost validity follows taps, rotate, place', () => {
-    useProgress.setState({ inventory: { furniture_bench: 1 } });
+    useProgress.setState({ inventory: { outdoor_bench: 1 } });
     const d = useDecor.getState();
-    d.startPlacing('furniture_bench');
+    d.startPlacing('outdoor_bench');
     useDecor.getState().setCursor(3.2, 0.1);
     expect(useDecor.getState().valid).toBe(false);
     expect(useDecor.getState().problem).toBe('outside');
@@ -382,8 +388,8 @@ describe('placement', () => {
 
 describe('own obstacle while moving', () => {
   it('ignores the moved item’s own cells for walkability', () => {
-    useProgress.setState({ inventory: { furniture_chair: 1 } });
-    const p = useProgress.getState().placeItem('furniture_chair', 'sprout-cove', 0, 0, 0)!;
+    useProgress.setState({ inventory: { outdoor_mailbox: 1 } });
+    const p = useProgress.getState().placeItem('outdoor_mailbox', 'sprout-cove', 0, 0, 0)!;
     mockState.blocked.add('0,0'); // world reports its own obstacle
     expect(useProgress.getState().moveItem(p.uid, 0, 0, 2)).toBe(true);
   });
@@ -463,5 +469,111 @@ describe('persistence', () => {
     grant({ coins: 5, stars: 1, xp: 3, items: ['plant_fern'] }, 'shop');
     const snap = JSON.parse(JSON.stringify(serializeProgress()));
     expect(hydrateProgress(snap)).toEqual(serializeProgress());
+  });
+});
+
+describe('home', () => {
+  it('builds from lifetime tasks and never loses a stage (undo-safe)', () => {
+    expect(homeStage()).toBe(0);
+    expect(noteLifetimeTasks(1)).toBe(0);
+    expect(noteLifetimeTasks(2)).toBe(1);
+    expect(events['home:stageChanged']).toEqual([{ stage: 1, previous: 0 }]);
+    // Undo drops the lifetime count: the home keeps what was built.
+    expect(noteLifetimeTasks(1)).toBe(1);
+    expect(noteLifetimeTasks(0)).toBe(1);
+    expect(useProgress.getState().home.tasksBest).toBe(2);
+    expect(noteLifetimeTasks(2)).toBe(1);
+    expect(events['home:stageChanged']).toHaveLength(1);
+    // A jump over several stages announces the stage reached, once.
+    expect(noteLifetimeTasks(11)).toBe(3);
+    expect(events['home:stageChanged']?.[1]).toEqual({ stage: 3, previous: 1 });
+    expect(isHomeBuilt()).toBe(true);
+    noteLifetimeTasks(3);
+    expect(isHomeBuilt()).toBe(true);
+  });
+
+  it('syncs silently when a save loads', () => {
+    expect(noteLifetimeTasks(40, { silent: true })).toBe(3);
+    expect(events['home:stageChanged']).toBeUndefined();
+  });
+
+  it('indoor pieces need the finished home; garden pieces stay outside', () => {
+    expect(placementProblemFor('furniture_chair', 'sprout-cove', 0, 0, 0)).toBe('wrongPlace');
+    expect(placementProblemFor('furniture_chair', 'home', 0, -2, 0)).toBe('wrongPlace'); // not built yet
+    noteLifetimeTasks(10);
+    expect(placementProblemFor('furniture_chair', 'home', 0, -2, 0)).toBeNull();
+    expect(placementProblemFor('outdoor_mailbox', 'home', 0, -2, 0)).toBe('wrongPlace');
+    expect(placementProblemFor('outdoor_mailbox', 'sprout-cove', 0, 0, 0)).toBeNull();
+    expect(placementProblemFor('plant_fern', 'home', 0, -2, 0)).toBeNull();
+    expect(placementProblemFor('plant_fern', 'sprout-cove', 0, 0, 0)).toBeNull();
+    expect(placementProblemFor('wall_clock', 'home', 2, -5, 0)).toBeNull();
+  });
+
+  it('room bounds, doorway and upgrades', () => {
+    noteLifetimeTasks(10);
+    // 6×6 room: x −3..2, z −5..0; the two cells inside the door stay free.
+    expect(placementProblemFor('furniture_chair', 'home', -3, -5, 0)).toBeNull();
+    expect(placementProblemFor('furniture_chair', 'home', 2, 0, 0)).toBeNull();
+    expect(placementProblemFor('furniture_chair', 'home', 3, -2, 0)).toBe('outside');
+    expect(placementProblemFor('furniture_chair', 'home', 0, -6, 0)).toBe('outside');
+    expect(placementProblemFor('furniture_chair', 'home', 0, 1, 0)).toBe('outside');
+    expect(placementProblemFor('furniture_chair', 'home', 0, 0, 0)).toBe('doorway');
+    expect(placementProblemFor('furniture_chair', 'home', -1, 0, 0)).toBe('doorway');
+    expect(placementProblemFor('furniture_bench', 'home', 1, 0, 0)).toBe('doorway'); // 3 wide, covers (0,0)
+    // Island walkability does not matter indoors.
+    mockState.blocked.add('1,-2');
+    expect(placementProblemFor('furniture_chair', 'home', 1, -2, 0)).toBeNull();
+    mockState.blocked.clear();
+
+    useProgress.setState({ inventory: { furniture_chair: 3, furniture_bench: 1 } });
+    const st = useProgress.getState();
+    const corner = st.placeItem('furniture_chair', 'home', -3, -5, 0)!;
+    expect(corner.islandId).toBe('home');
+    expect(events['item:placed']?.[0]).toMatchObject({ islandId: 'home' });
+    expect(placementProblemFor('furniture_chair', 'home', -3, -5, 0)).toBe('overlap');
+    // The same cell on an island is unrelated.
+    expect(placementProblemFor('plant_fern', 'sprout-cove', -3, -3, 0)).toBeNull();
+
+    useProgress.setState({ claimedUnlocks: [...useProgress.getState().claimedUnlocks, 'home:room-2'] });
+    expect(placementProblemFor('furniture_chair', 'home', 3, -7, 0)).toBeNull();
+    expect(placementProblemFor('furniture_chair', 'home', 4, -2, 0)).toBe('outside');
+    useProgress.setState({ claimedUnlocks: [...useProgress.getState().claimedUnlocks, 'home:room-3'] });
+    expect(placementProblemFor('furniture_chair', 'home', 4, -9, 0)).toBeNull();
+    expect(placementProblemFor('furniture_chair', 'home', -5, -9, 0)).toBeNull();
+    expect(placementProblemFor('furniture_chair', 'home', 5, -2, 0)).toBe('outside');
+    // What was placed in the small room is still valid in the big one.
+    expect(useProgress.getState().moveItem(corner.uid, corner.x, corner.z, 1)).toBe(true);
+  });
+
+  it('old saves: indoor pieces on islands go back to the bag once, garden pieces stay', () => {
+    useProgress.setState({
+      inventory: { furniture_chair: 1 },
+      placed: [
+        { uid: 'a', itemId: 'furniture_chair', islandId: 'sprout-cove', x: 0, z: 0, rot: 0 },
+        { uid: 'b', itemId: 'outdoor_mailbox', islandId: 'sprout-cove', x: 1, z: 1, rot: 0 },
+        { uid: 'c', itemId: 'plant_fern', islandId: 'blossom-key', x: 0, z: 0, rot: 0 },
+        { uid: 'd', itemId: 'furniture_bench', islandId: 'blossom-key', x: 0, z: 2, rot: 0 }
+      ]
+    });
+    expect(packIndoorDecor()).toBe(2);
+    const s = useProgress.getState();
+    expect(s.placed.map((p) => p.uid)).toEqual(['b', 'c']);
+    expect(s.inventory).toMatchObject({ furniture_chair: 2, furniture_bench: 1 });
+    expect(packIndoorDecor()).toBe(0);
+  });
+
+  it('home state and home placements round-trip through the save slice', () => {
+    noteLifetimeTasks(12);
+    useProgress.getState().setHomeStyle({ wall: 2, floor: 3 });
+    useProgress.setState({ inventory: { furniture_chair: 1 } });
+    useProgress.getState().placeItem('furniture_chair', 'home', 1, -3, 1);
+    const snap = JSON.parse(JSON.stringify(serializeProgress()));
+    expect(snap.home).toEqual({ tasksBest: 12, wall: 2, floor: 3 });
+    const h = hydrateProgress(snap);
+    expect(h.home).toEqual({ tasksBest: 12, wall: 2, floor: 3 });
+    expect(h.placed).toEqual([expect.objectContaining({ itemId: 'furniture_chair', islandId: 'home', x: 1, z: -3, rot: 1 })]);
+    // Saves from before the home existed, and junk, fall back to an empty plot with default style.
+    expect(hydrateProgress({ coins: 3 }).home).toEqual({ tasksBest: 0, wall: 0, floor: 0 });
+    expect(hydrateProgress({ home: { tasksBest: -4, wall: 99, floor: 'x' } }).home).toEqual({ tasksBest: 0, wall: 0, floor: 0 });
   });
 });

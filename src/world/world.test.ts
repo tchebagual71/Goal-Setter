@@ -3,7 +3,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../progression', () => ({
   isIslandUnlocked: (id: string) => id === 'sprout-cove' || id === 'blossom-key',
   hasTool: (k: string) => k === 'net',
-  useProgress: { getState: () => ({ landmarks: [] }) }
+  useProgress: { getState: () => ({ landmarks: [], home: { tasksBest: 0, wall: 0, floor: 0 } }), subscribe: () => () => undefined },
+  isHomeBuilt: () => false,
+  homeStage: () => 0,
+  homeRoomLevel: () => 0,
+  homeRoomArea: () => ({ minX: -3, maxX: 2, minZ: -5, maxZ: 0 }),
+  homeProgressText: () => 'Home: 0 of 2 tasks to the next stage',
+  landmarkPosition: () => null
 }));
 vi.mock('../villagers', () => ({
   startTalk: vi.fn(),

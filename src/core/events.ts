@@ -6,13 +6,16 @@ import type {
   BuiltLandmark,
   CompletionRecord,
   Goal,
+  HomeStage,
   IslandId,
   ItemId,
   PanelId,
+  PlaceId,
   RewardBundle,
   SpotKind,
   Task,
   UnlockNode,
+  WorldLocation,
   VillagerId,
   VillagerQuest
 } from './types';
@@ -44,7 +47,9 @@ export interface GameEvents {
   'unlock:available': { node: UnlockNode };
   'unlock:claimed': { node: UnlockNode };
   'item:acquired': { itemId: ItemId; source: 'shop' | 'drop' | 'gift' | 'quest' | 'starter' | 'level'; isNew: boolean };
-  'item:placed': { uid: string; itemId: ItemId; islandId: IslandId };
+  'item:placed': { uid: string; itemId: ItemId; islandId: PlaceId };
+  /** The player's home reached a new construction stage (lifetime completed tasks crossed a threshold). */
+  'home:stageChanged': { stage: HomeStage; previous: HomeStage };
   'landmark:built': { landmark: BuiltLandmark };
   'gift:received': { itemId: ItemId; fromVillagerId: VillagerId | null; message: string };
   'shop:purchased': { itemId: ItemId; price: number };
@@ -60,6 +65,8 @@ export interface GameEvents {
 
   /* world */
   'world:islandChanged': { from: IslandId | null; to: IslandId };
+  /** The player stepped into or out of their home. */
+  'world:locationChanged': { location: WorldLocation };
   /** Ground tapped/clicked at world coords (only fired when not consumed by an object). */
   'world:groundTap': { x: number; z: number };
   'world:shopTap': Record<string, never>;
@@ -89,7 +96,7 @@ export interface GameEvents {
   'day:changed': { dayKey: string };
 }
 
-export type CelebrationKind = 'task' | 'bigTask' | 'goal' | 'levelUp' | 'unlock' | 'questClaim' | 'gift' | 'purchase';
+export type CelebrationKind = 'task' | 'bigTask' | 'goal' | 'levelUp' | 'unlock' | 'questClaim' | 'gift' | 'purchase' | 'home';
 
 export const SFX_NAMES = [
   'tap',

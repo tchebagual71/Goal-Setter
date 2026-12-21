@@ -49,7 +49,8 @@ export interface PlacementCheck {
   selfCells?: ReadonlySet<string>;
 }
 
-export type PlacementProblem = 'outside' | 'overlap' | 'blocked' | null;
+/** 'wrongPlace': indoor piece in the garden (or the reverse); 'doorway': would block the home's door. */
+export type PlacementProblem = 'outside' | 'overlap' | 'blocked' | 'wrongPlace' | 'doorway' | null;
 
 export function placementProblem(c: PlacementCheck): PlacementProblem {
   const cells = footprintCells(c.footprint, c.x, c.z, c.rot);

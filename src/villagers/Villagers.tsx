@@ -272,6 +272,7 @@ function VillagerSense() {
 
 export function Villagers() {
   const island = useWorld((s) => s.currentIsland);
+  const indoors = useWorld((s) => s.location === 'home');
   // Re-render when unlocks change so newly claimed villagers appear.
   const claimed = useProgress((s) => s.claimedUnlocks);
   const defs = useMemo(
@@ -284,6 +285,9 @@ export function Villagers() {
   const spots = useMemo(() => homeSpots(island, villagersOnIsland(island).length), [island]);
 
   useEffect(() => () => villagerRuntime.clear(), [island]);
+
+  // Nobody wanders into the player's home: villagers stay out on the island.
+  if (indoors) return null;
 
   return (
     <group>

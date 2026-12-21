@@ -20,11 +20,36 @@ export {
   buyBlocker,
   discoveredCount,
   landmarkPosition,
+  homeStage,
+  isHomeBuilt,
+  homeRoomLevel,
+  noteLifetimeTasks,
+  type HomeState,
   type ProgressState,
   type GrantSource
 } from './store';
 export { levelForXp, xpToNext, totalXpForLevel } from './levels';
 export { useDecor, type DecorState } from './decor-store';
+export {
+  HOME_STAGE_TASKS,
+  HOME_STAGE_NAMES,
+  HOME_ROOM_SIZES,
+  HOME_WALLS,
+  HOME_FLOORS,
+  HOME_DOOR_CELLS,
+  homeStageFor,
+  homeProgress,
+  homeProgressText,
+  homeHintText,
+  homeRoomArea,
+  homeRoomLevelFor,
+  homeWindowCount,
+  isHomeNodeId,
+  type HomeProgress,
+  type HomeRoomLevel,
+  type HomeFloorStyle,
+  type HomeWallStyle
+} from './home';
 export { initProgression } from './listeners';
 export { ItemIcon } from './ItemIcon';
 // Panels are code-split: these wrappers load their chunk on first render (prefetched when idle).

@@ -1,6 +1,6 @@
 /** Settings: audio, comfort, graphics, and save management. */
 import { useRef, useState, type ReactNode } from 'react';
-import { downloadSave, importSaveJson, resetGame, restoreBackup } from '../core/save';
+import { downloadSave, importSaveJson, listBackups, resetGame, restoreBackup, type BackupInfo } from '../core/save';
 import { useSettings } from '../core/settings';
 import type { Settings } from '../core/types';
 import { Button, Panel } from '../core/ui/kit';
@@ -68,12 +68,30 @@ export function SettingsPanel() {
     }
   };
 
-  const onRestore = async () => {
+  // Restoring replaces the current island, so it is always a two-step action that names the backup's date.
+  const [restoreTarget, setRestoreTarget] = useState<BackupInfo | null>(null);
+
+  const onRestoreAsk = async () => {
     setBusy(true);
-    const ok = await restoreBackup().catch(() => false);
+    const backups = await listBackups().catch(() => [] as BackupInfo[]);
     setBusy(false);
-    if (ok) useUI.getState().closeAll();
-    else toast({ text: 'No backup found yet. One is made whenever you import or reset.', tone: 'info' });
+    if (backups.length === 0) {
+      toast({ text: 'No backup yet. One is made each day you play, and before any import or reset.', tone: 'info' });
+      return;
+    }
+    setRestoreTarget(backups[0]!);
+  };
+
+  const onRestore = async () => {
+    if (!restoreTarget) return;
+    setBusy(true);
+    const ok = await restoreBackup(restoreTarget.id).catch(() => false);
+    setBusy(false);
+    setRestoreTarget(null);
+    if (ok) {
+      toast({ text: 'Backup restored. Your previous island was kept as a backup too.', tone: 'success', ttlMs: 5000 });
+      useUI.getState().closeAll();
+    } else toast({ text: 'That backup could not be restored. Nothing was changed.', tone: 'warn' });
   };
 
   const onReset = async () => {
@@ -194,10 +212,26 @@ export function SettingsPanel() {
               onChange={(e) => void onImport(e.target.files?.[0])}
             />
           </label>
-          <Button variant="secondary" onClick={() => void onRestore()} disabled={busy}>
+          <Button variant="secondary" onClick={() => void onRestoreAsk()} disabled={busy} data-testid="settings-restore">
             <Icon name="undo" size={18} /> Restore backup
           </Button>
         </div>
+        {restoreTarget && (
+          <div className="st-confirm" role="alertdialog" aria-label="Restore backup">
+            <p>
+              Go back to the backup from <strong>{new Date(restoreTarget.savedAt).toLocaleString()}</strong>? Your island as it is now will be
+              kept as a backup, so you can switch back.
+            </p>
+            <div className="st-actions">
+              <Button onClick={() => void onRestore()} disabled={busy} data-testid="settings-restore-confirm">
+                Restore it
+              </Button>
+              <Button variant="secondary" onClick={() => setRestoreTarget(null)}>
+                Keep playing
+              </Button>
+            </div>
+          </div>
+        )}
       </Section>
 
       <Section title="Start over">
