@@ -60,13 +60,22 @@ function sdSegment(px, py, ax, ay, bx, by, r) {
   return Math.hypot(pax - bax * h, pay - bay * h) - r;
 }
 function sdStar(px, py, cx, cy, r) {
-  const x = px - cx, y = py - cy;
-  const a = Math.atan2(x, -y);
-  const seg = (Math.PI * 2) / 5;
-  const t = ((a % seg) + seg) % seg - seg / 2;
-  const d = Math.hypot(x, y);
-  const rr = r * (0.55 + 0.45 * Math.pow(Math.cos(t * 2.5), 2) * 1.0);
-  return d - rr * (0.62 + 0.38 * Math.cos(t * 5) ** 2);
+  // Exact signed distance to a 5-pointed star polygon.
+  const pts = [];
+  for (let i = 0; i < 10; i++) {
+    const a = (i * Math.PI) / 5 - Math.PI / 2;
+    const rr = i % 2 === 0 ? r : r * 0.45;
+    pts.push([cx + Math.cos(a) * rr, cy + Math.sin(a) * rr]);
+  }
+  let d = Infinity;
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const [xi, yi] = pts[i];
+    const [xj, yj] = pts[j];
+    d = Math.min(d, sdSegment(px, py, xi, yi, xj, yj, 0));
+    if (yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside ? -d : d;
 }
 
 function render(size, maskable) {
