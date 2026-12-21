@@ -52,10 +52,29 @@ export function attachKeyboard(): void {
   });
 }
 
-/** Joystick writes (UI module). Pass 0,0 on release. */
-export function setJoystick(x: number, y: number): void {
+/** Fraction of the stick's travel around the centre that does nothing (a resting thumb never drifts). */
+export const STICK_DEAD_ZONE = 0.11;
+/** Response curve exponent past the dead zone: > 1 gives fine control near the centre, full speed at the rim. */
+export const STICK_CURVE = 1.5;
+/** Raw deflection (0..1) from which the character runs. */
+export const STICK_RUN_AT = 0.9;
+
+/**
+ * Shape a raw stick deflection (each axis -1..1, any length) into the movement vector:
+ * a radial dead zone, then an eased curve, direction unchanged. Length of the result is 0..1.
+ */
+export function shapeStick(x: number, y: number, deadZone = STICK_DEAD_ZONE, curve = STICK_CURVE): { x: number; y: number; run: boolean } {
+  const len = Math.hypot(x, y);
+  if (!Number.isFinite(len) || len <= deadZone) return { x: 0, y: 0, run: false };
+  const raw = Math.min(1, len);
+  const out = Math.pow((raw - deadZone) / (1 - deadZone), curve);
+  return { x: (x / len) * out, y: (y / len) * out, run: raw >= STICK_RUN_AT };
+}
+
+/** Joystick writes (UI module). Pass 0,0 on release. `run` defaults to a near-full tilt. */
+export function setJoystick(x: number, y: number, run: boolean = Math.hypot(x, y) > 0.92): void {
   if (keys.size > 0) return; // keyboard wins while held
   inputState.move.x = x;
   inputState.move.y = y;
-  inputState.run = Math.hypot(x, y) > 0.92;
+  inputState.run = run;
 }

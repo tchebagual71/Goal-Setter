@@ -312,6 +312,33 @@ export function generateIsland(def: IslandDef): IslandData {
     reserved.push({ tag: 'homeDoor', x: home.x, z: home.z + HOME_DOOR_OFFSET, r: 1.5 });
   }
 
+  // Keep landmarks off the shop stall. A slot that crowds it (or stands in front of it, on the camera's side,
+  // where a tower would cover the stall) slides to the nearest clear spot a few metres away. This runs after
+  // every rng-driven choice above and draws nothing from the rng, so all other slots, villager spots, huts and
+  // the home stay exactly where they were.
+  landmarkSlots.forEach((slot, i) => {
+    if (!crowdsShop(slot, shop)) return;
+    const own = reserved.findIndex((q) => q.tag === 'slot' && q.x === slot.x && q.z === slot.z);
+    const saved = own >= 0 ? reserved.splice(own, 1)[0] : null;
+    let best = null as Vec2 | null;
+    for (const rad of [2.8, 2.4, 2.0]) {
+      let bestD = Infinity;
+      for (let gx = -8; gx <= 8; gx++) {
+        for (let gz = -8; gz <= 8; gz++) {
+          const c = { x: slot.x + gx * 0.5, z: slot.z + gz * 0.5 };
+          const d = Math.hypot(gx, gz) * 0.5;
+          if (d >= bestD || d > 4 || crowdsShop(c, shop) || !spotOk(c, rad, 0.6)) continue;
+          if (landmarkSlots.some((o, j) => j !== i && dist(o, c) < 4.4)) continue;
+          bestD = d;
+          best = c;
+        }
+      }
+      if (best) break;
+    }
+    if (best) landmarkSlots[i] = best;
+    if (saved) reserved.splice(own, 0, best ? { ...saved, x: best.x, z: best.z } : saved);
+  });
+
   // Shop, plaza feature, dock pier, boat, dock lanterns, huts.
   structures.push({ kind: 'shop', x: shop.x, z: shop.z, rot: shopRot, variant: 0 });
   obstacles.push({ x: shop.x, z: shop.z, r: 1.45 });
@@ -401,6 +428,20 @@ export function generateIsland(def: IslandDef): IslandData {
     if (r > 0) obstacles.push({ x: p.x, z: p.z, r });
   }
   return data;
+}
+
+/** Closest a landmark's centre may stand to the shop: its widest model (sails, ~3.5 m) still leaves walking room. */
+export const SHOP_CLEARANCE = 7.5;
+
+/**
+ * True when a landmark at `c` would crowd the shop stall: too close, or in the strip in front of it as the
+ * (fixed, south-facing) camera sees it, where a tall landmark would stand between the camera and the stall.
+ */
+export function crowdsShop(c: Vec2, shop: Vec2): boolean {
+  const dx = c.x - shop.x;
+  const dz = c.z - shop.z;
+  if (Math.hypot(dx, dz) < SHOP_CLEARANCE) return true;
+  return Math.abs(dx) < 3.2 && dz > 0 && dz < 8.5;
 }
 
 /** The island the player's home stands on. */

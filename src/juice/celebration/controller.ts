@@ -11,6 +11,7 @@ import { confettiAt, confettiRain, sparkleAt } from '../fx/confetti';
 import { haptic } from '../fx/haptics';
 import { screenPop } from '../fx/screenPop';
 import { triggerWorldBurst } from '../world/fxRuntime';
+import { startBlossomWatch } from './blossomWatch';
 import { cardDuration, type Card, type TaskCard } from './queue';
 import { dismissCelebration, useCelebration } from './store';
 
@@ -148,6 +149,7 @@ function armTimer(card: Card, backlog: number): void {
 
 /** Subscribe the controller to the queue store (idempotent). */
 export function startCelebrationController(): void {
+  startBlossomWatch();
   if (unsub) return;
   unsub = useCelebration.subscribe((state, prev) => {
     const cur = state.current;

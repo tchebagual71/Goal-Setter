@@ -1,5 +1,7 @@
 /** Small fixture content used by the villagers tests (not shipped content). */
 import type { CompletionRecord, DialogueLine, ItemDef, RewardBreakdown, VillagerDef, VillagerQuestTemplate } from '../core/types';
+import type { BirthdayLines, FriendshipLines, FriendshipTier } from '../content';
+import type { VillagerEnv } from './env';
 
 export function fixtureVillager(over: Partial<VillagerDef> = {}): VillagerDef {
   return {
@@ -27,7 +29,9 @@ export const FIXTURE_LINES: DialogueLine[] = [
   { id: 'g4', context: 'greeting', villagerId: 'v_test', text: 'It is me, {villager}!' },
   { id: 't1', context: 'taskCompleted', text: 'You did {task}!' },
   { id: 't2', context: 'taskCompleted', text: 'Great job!' },
-  { id: 'f1', context: 'farewell', text: 'Bye {player}.' }
+  { id: 'f1', context: 'farewell', text: 'Bye {player}.' },
+  { id: 'gc1', context: 'goalCompleted', text: 'You built {task}!' },
+  { id: 'lm1', context: 'landmark', text: 'What a landmark!' }
 ];
 
 export const FIXTURE_TEMPLATES: VillagerQuestTemplate[] = [
@@ -73,5 +77,43 @@ export function fixtureRecord(over: Partial<CompletionRecord> = {}): CompletionR
     reward: fixtureReward(),
     spawnedTaskId: null,
     ...over
+  };
+}
+
+/* ---------------- friendship & birthdays ---------------- */
+
+export const FIXTURE_TIERS: FriendshipTier[] = [
+  { id: 'friend', hearts: 3, name: 'Friends' },
+  { id: 'close', hearts: 6, name: 'Close friends' },
+  { id: 'best', hearts: 10, name: 'Best friends' }
+];
+
+export const FIXTURE_FRIEND_LINES: FriendshipLines = {
+  friend: ['Friend one, {player}.', 'Friend two.', 'Friend three.'],
+  close: ['Close one.', 'Close two.', 'Close three.'],
+  best: ['Best one, {player}!', 'Best two.', 'Best three.'],
+  gifts: ['Friends! Take this {item}.', 'Close friends! Take this {item}.', 'Best friends! Take this {item}, {player}.']
+};
+
+export const FIXTURE_BIRTHDAY_LINES: BirthdayLines = {
+  greeting: 'It is my birthday, {player}!',
+  wish: 'My wish: a couple of your tasks.',
+  party: 'Party time, {player}!',
+  keepsake: 'A party favor: {item}.'
+};
+
+export const FIXTURE_KEEPSAKES = ['decor_keep_1', 'decor_keep_2', 'outfit_keep_3'];
+export const FIXTURE_BIRTHDAY_KEEPSAKES = ['decor_bday_a', 'decor_bday_b'];
+
+/** Friendship and birthday content for tests whose `../content` is mocked away. */
+export function fixtureSocialEnv(): Pick<VillagerEnv, 'tiers' | 'friendshipLines' | 'friendshipKeepsake' | 'birthdayLines' | 'birthdayKeepsakes' | 'isKeepsake' | 'isOutfit'> {
+  return {
+    tiers: () => FIXTURE_TIERS,
+    friendshipLines: () => FIXTURE_FRIEND_LINES,
+    friendshipKeepsake: (_def, tier) => FIXTURE_KEEPSAKES[tier],
+    birthdayLines: () => FIXTURE_BIRTHDAY_LINES,
+    birthdayKeepsakes: () => FIXTURE_BIRTHDAY_KEEPSAKES,
+    isKeepsake: (id) => FIXTURE_KEEPSAKES.includes(id) || FIXTURE_BIRTHDAY_KEEPSAKES.includes(id),
+    isOutfit: (id) => id.startsWith('outfit_')
   };
 }

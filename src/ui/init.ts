@@ -2,10 +2,15 @@
 import { bus } from '../core/events';
 import { inputState } from '../core/input';
 import { getSettings } from '../core/settings';
+import { todayKey } from '../core/time';
 import { useUI } from '../core/ui-store';
 import { isGoalReady, useQuests } from '../quests';
 import { useWorld } from '../world';
+import { useComfort } from './comfort';
+import { startReminders, stopReminders } from './reminders';
 import { useUILocal, useUIPrefs } from './store';
+import { tick } from './touchFeel';
+import { hasRealContent, noteDayOpened } from './welcome';
 
 const UNDO_TOAST_MS = 6000;
 /** How long an undo toast stays once a celebration that covered it ends. */
@@ -120,6 +125,40 @@ function onKeyDown(e: KeyboardEvent): void {
   }
 }
 
+/* ---------------- first open of a day ---------------- */
+
+/** How recently the page must have come back to the front for a midnight rollover to count as "reopening". */
+const RESUME_WINDOW_MS = 5000;
+let lastHiddenAt = -Infinity;
+let lastShownAt = -Infinity;
+
+function onVisibilityForDay(): void {
+  if (document.visibilityState === 'visible') lastShownAt = performance.now();
+  else lastHiddenAt = performance.now();
+}
+
+/** The game was away (hidden now, or back only a moment ago after being hidden). */
+function cameBackFromAway(): boolean {
+  if (typeof document === 'undefined') return false;
+  if (document.visibilityState !== 'visible') return true;
+  return lastHiddenAt > -Infinity && performance.now() - lastShownAt < RESUME_WINDOW_MS;
+}
+
+/**
+ * Note that the game is open today. A welcome-back card is owed on the first open of a new day, except on a
+ * brand-new save, during onboarding, or when the day rolled over while the player was in the middle of playing.
+ */
+function markDayOpened(owed: boolean): void {
+  noteDayOpened(todayKey(), { owed: owed && getSettings().onboarded, realContent: hasRealContent(useQuests.getState()) });
+}
+
+/** Mirror the controls for left-handed play (CSS reads the attribute; see `.ctl-*` rules in ui.css). */
+function applyHand(leftHanded: boolean): void {
+  if (typeof document === 'undefined') return;
+  if (leftHanded) document.documentElement.dataset.hand = 'left';
+  else delete document.documentElement.dataset.hand;
+}
+
 /** Attach UI listeners (idempotent). */
 export function initUI(): void {
   if (initialized) return;
@@ -164,17 +203,40 @@ export function initUI(): void {
     }),
     bus.on('save:imported', () => {
       toast({ text: 'Save loaded. Your island is just as you left it!', tone: 'success' });
+      markDayOpened(false);
     }),
     bus.on('save:reset', () => {
       useUILocal.getState().setMenu(false);
       useUI.getState().closeAll();
       toast({ text: 'A fresh start! Your old island is kept as a backup.', tone: 'info' });
+      markDayOpened(false);
+    }),
+    bus.on('save:loaded', ({ fresh }) => markDayOpened(!fresh)),
+    bus.on('day:changed', () => markDayOpened(cameBackFromAway())),
+
+    // Light haptics for the small moments (the big ones belong to the celebration); see touchFeel.ts.
+    bus.on('task:added', () => tick('select')),
+    bus.on('task:completed', () => tick()),
+    bus.on('subtask:toggled', () => tick()),
+    useWorld.subscribe((s, prev) => {
+      if (s.zoomLevel !== prev.zoomLevel) tick();
+    }),
+
+    useComfort.subscribe((s, prev) => {
+      if (s.leftHanded !== prev.leftHanded) applyHand(s.leftHanded);
     })
   );
+  applyHand(useComfort.getState().leftHanded);
+  startReminders();
+  offs.push(stopReminders);
 
   if (typeof window !== 'undefined') {
     window.addEventListener('keydown', onKeyDown);
-    offs.push(() => window.removeEventListener('keydown', onKeyDown));
+    document.addEventListener('visibilitychange', onVisibilityForDay);
+    offs.push(() => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('visibilitychange', onVisibilityForDay);
+    });
   }
 }
 
@@ -187,4 +249,6 @@ export function __resetUIForTests(): void {
   undoToastFor.clear();
   celebrating = false;
   initialized = false;
+  lastHiddenAt = -Infinity;
+  lastShownAt = -Infinity;
 }

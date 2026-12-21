@@ -33,7 +33,30 @@ export {
   goalProgress,
   selectStats
 } from './selectors';
-export { nextDueDate, nextOccurrenceDue, describeRecurrence } from './recurrence';
+export { nextDueDate, nextOccurrenceDue, hasNextOccurrence, describeRecurrence } from './recurrence';
+export { isValidDueTime, cleanDueTime, dueTimeMinutes, formatDueTime, dueAtMs, dueLabel, describeDue, compareDueTime } from './dueTime';
+export { parseDuePhrase, type ParsedDue } from './parseDue';
+export {
+  normalizeSearch,
+  searchTerms,
+  taskMatches,
+  searchTasks,
+  searchCompletions,
+  searchGoals,
+  sortTasks,
+  TASK_SORTS,
+  groupCompletionsByDay,
+  pageHistory,
+  undoableCompletionIds,
+  buildHeatMap,
+  heatLevel,
+  HEATMAP_WEEKS,
+  type TaskSort,
+  type HistoryDay,
+  type HistoryPage,
+  type HeatCell,
+  type HeatMap
+} from './browse';
 export { deriveStreak } from './streak';
 export { snoozePatch, SNOOZE_ACTIONS, type SnoozeAction } from './schedule';
 export {

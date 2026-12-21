@@ -5,10 +5,11 @@ import { addDays, todayKey } from '../core/time';
 import { TASK_CATEGORIES, type Task, type TaskCategory, type TaskDraft, type TaskSize } from '../core/types';
 import { Button, Panel } from '../core/ui/kit';
 import { useUI } from '../core/ui-store';
-import { useQuests } from '../quests';
+import { DEFAULT_CATEGORY, useQuests } from '../quests';
 import { CATEGORY_LABEL, SIZE_LABEL } from './hooks';
 import { CATEGORY_ICON, Icon, type IconName } from './icons';
 import { typingHandlers, useUILocal, useUIPrefs, type QuickAddDue } from './store';
+import { TypedDueChip, useTypedDue } from './TypedDue';
 
 export const SUGGESTIONS: { title: string; category: TaskCategory }[] = [
   { title: 'Drink a glass of water', category: 'health' },
@@ -49,6 +50,8 @@ export function QuickAddForm({ onAdded, allowMore = true, submitLabel = 'Add', s
   const due = useUIPrefs((s) => s.quickAddDue);
   const setPrefs = useUIPrefs((s) => s.setPrefs);
   const inputRef = useRef<HTMLInputElement>(null);
+  // A date typed into the title ("… tomorrow 3pm") is shown as a chip and wins over the due chips while it is kept.
+  const typed = useTypedDue(title);
 
   useEffect(() => {
     if (!pulse) return;
@@ -66,12 +69,15 @@ export function QuickAddForm({ onAdded, allowMore = true, submitLabel = 'Add', s
   const buildDraft = (t: string): TaskDraft => ({
     title: t,
     size,
-    dueDate: due === 'today' ? todayKey() : due === 'tomorrow' ? addDays(todayKey(), 1) : null,
+    dueDate: typed.parsed ? typed.parsed.dueDate : due === 'today' ? todayKey() : due === 'tomorrow' ? addDays(todayKey(), 1) : null,
+    ...(typed.parsed?.dueTime ? { dueTime: typed.parsed.dueTime } : {}),
     ...(category ? { category } : {})
   });
+  /** The name to save: without the date words while their chip is kept. */
+  const cleanTitle = () => (typed.parsed ? typed.parsed.title : title).trim();
 
-  const submit = (raw: string = title) => {
-    const t = raw.trim();
+  const submit = () => {
+    const t = cleanTitle();
     if (!t) {
       setError('Give your quest a name first.');
       bus.emit('ui:sfx', { name: 'error' });
@@ -91,7 +97,7 @@ export function QuickAddForm({ onAdded, allowMore = true, submitLabel = 'Add', s
   };
 
   const moreDetails = () => {
-    useUILocal.getState().setEditorDraft(buildDraft(title.trim()));
+    useUILocal.getState().setEditorDraft(buildDraft(cleanTitle()));
     useUI.getState().openPanel('taskEditor');
   };
 
@@ -143,6 +149,17 @@ export function QuickAddForm({ onAdded, allowMore = true, submitLabel = 'Add', s
           </span>
         ) : null}
       </div>
+
+      {typed.parsed && (
+        <TypedDueChip
+          parsed={typed.parsed}
+          testId="quickadd-typed-due"
+          onRemove={() => {
+            typed.dismiss();
+            inputRef.current?.focus();
+          }}
+        />
+      )}
 
       {!title && (
         <div className="qa-suggest" role="group" aria-label="Suggestions">
@@ -213,10 +230,11 @@ export function QuickAddForm({ onAdded, allowMore = true, submitLabel = 'Add', s
               key={c}
               type="button"
               role="radio"
-              aria-checked={category === c}
+              aria-checked={(category ?? DEFAULT_CATEGORY) === c}
+              data-testid={`quickadd-cat-${c}`}
               className="qa-cat"
               style={{ ['--cat' as string]: `var(--cat-${c})` }}
-              onClick={() => setCategory(category === c ? null : c)}
+              onClick={() => setCategory(c)}
             >
               <Icon name={CATEGORY_ICON[c]} size={15} />
               {CATEGORY_LABEL[c]}

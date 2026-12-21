@@ -2,7 +2,7 @@
  * Web Audio engine: one lazily created AudioContext with a small bus graph.
  *
  *   music ─┐
- *   sfx   ─┼─► master ─► compressor ─► limiter ─► destination
+ *   sfx   ─┼─► master ─► DC blocker ─► bus compressor ─► limiter ─► soft clip (ceiling) ─► destination
  *   voice ─┘
  *
  * Bus gains follow the settings store live. Everything no-ops safely when Web Audio is unavailable
@@ -10,6 +10,7 @@
  */
 import { useSettings } from '../../core/settings';
 import type { Settings } from '../../core/types';
+import { BUS_COMPRESSOR, DC_BLOCK_HZ, LIMITER, MIX, softClipCurve } from './mix';
 
 export interface AudioEngine {
   ctx: AudioContext;
@@ -30,9 +31,6 @@ let duckLevel = 1;
 let settingsUnsub: (() => void) | null = null;
 let visibilityBound = false;
 const unlockCallbacks = new Set<() => void>();
-
-/** Relative mix levels so a full-volume setting never clips and music sits under the sfx. */
-const MIX = { master: 0.9, music: 0.42, sfx: 0.85, voice: 0.55 } as const;
 
 export function getAudioCtor(): AudioCtor | null {
   if (typeof window === 'undefined') return null;
@@ -67,6 +65,38 @@ function applySettings(s: Settings): void {
   setParam(engine.voice.gain, s.voiceVolume * MIX.voice, ctx);
 }
 
+/** master ─► DC blocker ─► bus compressor ─► limiter ─► soft clip ─► destination. */
+export function connectMasterChain(ctx: BaseAudioContext, master: AudioNode): void {
+  const dyn = (o: { threshold: number; knee: number; ratio: number; attack: number; release: number }): DynamicsCompressorNode => {
+    const n = ctx.createDynamicsCompressor();
+    n.threshold.value = o.threshold;
+    n.knee.value = o.knee;
+    n.ratio.value = o.ratio;
+    n.attack.value = o.attack;
+    n.release.value = o.release;
+    return n;
+  };
+  const comp = dyn(BUS_COMPRESSOR);
+  const limiter = dyn(LIMITER);
+  // FM voices whose modulator sits on the carrier frequency (the e-piano) leave a little DC behind;
+  // remove it before the dynamics so it cannot eat headroom or push a small speaker off centre.
+  const dcBlock = ctx.createBiquadFilter();
+  dcBlock.type = 'highpass';
+  dcBlock.frequency.value = DC_BLOCK_HZ;
+  dcBlock.Q.value = 0.707;
+  master.connect(dcBlock);
+  dcBlock.connect(comp);
+  comp.connect(limiter);
+  let tail: AudioNode = limiter;
+  if (typeof ctx.createWaveShaper === 'function') {
+    const clip = ctx.createWaveShaper();
+    clip.curve = softClipCurve() as Float32Array<ArrayBuffer>;
+    limiter.connect(clip);
+    tail = clip;
+  }
+  tail.connect(ctx.destination);
+}
+
 function create(): AudioEngine | null {
   if (engine || failed) return engine;
   const Ctor = getAudioCtor();
@@ -80,24 +110,10 @@ function create(): AudioEngine | null {
     const music = ctx.createGain();
     const sfx = ctx.createGain();
     const voice = ctx.createGain();
-    const comp = ctx.createDynamicsCompressor();
-    comp.threshold.value = -16;
-    comp.knee.value = 10;
-    comp.ratio.value = 3.5;
-    comp.attack.value = 0.005;
-    comp.release.value = 0.22;
-    const limiter = ctx.createDynamicsCompressor();
-    limiter.threshold.value = -2;
-    limiter.knee.value = 0;
-    limiter.ratio.value = 20;
-    limiter.attack.value = 0.001;
-    limiter.release.value = 0.08;
     music.connect(master);
     sfx.connect(master);
     voice.connect(master);
-    master.connect(comp);
-    comp.connect(limiter);
-    limiter.connect(ctx.destination);
+    connectMasterChain(ctx, master);
     for (const g of [master, music, sfx, voice]) g.gain.value = 0;
     engine = { ctx, master, music, sfx, voice, noise: makeNoise(ctx) };
     applySettings(useSettings.getState().settings);

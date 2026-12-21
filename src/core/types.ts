@@ -54,6 +54,8 @@ export interface Recurrence {
   daysOfWeek?: number[];
   /** For 'monthly': the intended day of month (1..31), so "the 31st" survives short months. Defaults to the due date's day. */
   dayOfMonth?: number;
+  /** Optional last day of the series (inclusive): no occurrence is created after it. Absent = repeats without end. */
+  until?: DayKey;
 }
 
 export interface Subtask {
@@ -70,6 +72,11 @@ export interface Task {
   notes: string;
   /** Optional due date (local day). */
   dueDate: DayKey | null;
+  /**
+   * Optional time of day on `dueDate`, local, 24h "HH:MM" (e.g. "15:00"). Only ever set together with a due date.
+   * It orders tasks within a day and feeds reminders; a passed time is never treated as "overdue".
+   */
+  dueTime?: string;
   category: TaskCategory;
   size: TaskSize;
   recurrence: Recurrence | null;
@@ -112,6 +119,8 @@ export interface TaskDraft {
   title: string;
   notes?: string;
   dueDate?: DayKey | null;
+  /** Time of day on `dueDate`, 24h "HH:MM". Ignored without a due date. */
+  dueTime?: string | null;
   category?: TaskCategory;
   size?: TaskSize;
   recurrence?: Recurrence | null;

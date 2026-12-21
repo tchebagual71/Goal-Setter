@@ -33,8 +33,12 @@ import { ITEMS, STARTER_OUTFIT } from './items';
 import { LANDMARKS } from './landmarks';
 import { QUEST_TEMPLATES } from './questTemplates';
 import { GUIDE_ID, VILLAGERS } from './villagers';
+import { SOCIAL, keepsakeItemIds, validateSocial, type SocialContent } from './friendship';
 
 export { CONTEXT_TOKENS, DIALOGUE_CONTEXTS, UNIVERSAL_TOKENS };
+// Friendship milestones and birthdays (tiers, keepsakes, lines).
+export { FRIENDSHIP_TIERS, MIN_FRIENDSHIP_LINES, SOCIAL, birthdayLines, friendshipKeepsake, friendshipLines, keepsakeItemIds } from './friendship';
+export type { BirthdayLines, FriendshipLines, FriendshipTier, SocialContent } from './friendship';
 
 export const CONTENT: ContentPack = {
   islands: ISLANDS,
@@ -231,8 +235,9 @@ function checkModel(where: string, m: ModelSpec | undefined, minParts: number, m
 }
 
 /** Returns a list of human-readable problems with a content pack; [] means valid. */
-export function validateContent(pack: ContentPack = CONTENT): string[] {
+export function validateContent(pack: ContentPack = CONTENT, social: SocialContent = SOCIAL): string[] {
   const problems: string[] = [];
+  const keepsakes = keepsakeItemIds(social);
   const hex = (where: string, c: string): void => {
     if (!HEX.test(c)) problems.push(`${where}: bad hex color "${c}"`);
   };
@@ -334,7 +339,9 @@ export function validateContent(pack: ContentPack = CONTENT): string[] {
     } else if (it.price !== 0) problems.push(`${w}: not sold in shop but has price ${it.price}`);
     if (it.category !== 'collectible' && it.sources.length === 0) problems.push(`${w}: has no sources`);
     if (it.sources.includes('starter') && !STARTER_ITEM_IDS.includes(it.id)) problems.push(`${w}: starter source but not in STARTER_ITEM_IDS`);
-    if (it.sources.includes('quest') && !CATALOG_MILESTONES.some((m) => m.itemId === it.id)) problems.push(`${w}: quest source but not a catalog milestone`);
+    if (it.sources.includes('quest') && !CATALOG_MILESTONES.some((m) => m.itemId === it.id) && !keepsakes.has(it.id)) {
+      problems.push(`${w}: quest source but not a catalog milestone or a keepsake`);
+    }
 
     if (PLACEABLE.includes(it.category)) {
       placeables++;
@@ -454,6 +461,9 @@ export function validateContent(pack: ContentPack = CONTENT): string[] {
     for (const p of q.personalities) if (!(PERSONALITIES as readonly string[]).includes(p)) problems.push(`${w}: unknown personality ${p}`);
   }
   for (const k of QUEST_KINDS) if (!kinds.has(k)) problems.push(`no quest template of kind ${k}`);
+
+  /* ---- friendship milestones & birthdays ---- */
+  validateSocial(pack, social, problems);
 
   return problems;
 }

@@ -381,7 +381,7 @@ describe('task row quick menu', () => {
     const toast = useUI.getState().toasts.at(-1);
     expect(toast?.action?.label).toBe('Put back');
     toast?.action?.run();
-    expect(updateTask).toHaveBeenLastCalledWith(t.id, { dueDate: t.dueDate, pinned: true, pinnedDay: null });
+    expect(updateTask).toHaveBeenLastCalledWith(t.id, { dueDate: t.dueDate, dueTime: null, pinned: true, pinnedDay: null });
   });
 
   it('pins an undated task for today; "Clear date" is off when there is nothing to clear; Edit opens the editor', () => {

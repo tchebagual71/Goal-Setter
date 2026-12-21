@@ -3,7 +3,6 @@ import { useFrame } from '@react-three/fiber';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { getSettings } from '../../core/settings';
-import { frameGovernor } from '../../core/three/FrameGovernor';
 import { toonMaterial } from '../../core/three/toon';
 import type { IslandId, Season } from '../../core/types';
 import { useGameClock } from '../clock';
@@ -11,11 +10,12 @@ import type { PropType } from '../gen/biomes';
 import { getIslandData, type IslandData, type PropInstance } from '../gen/island';
 import { terrainHeight } from '../gen/shape';
 import { propTint } from './colors';
-import { crystalMat, useNightMaterial, vertexColorMat, warmGlowMat } from './materials';
+import { GroundDecals } from './GroundDecals';
+import { crystalMat, swayMat, useNightMaterial, vertexColorMat, warmGlowMat, waterMat, waterUniforms } from './materials';
 import { HomePlot } from './HomePlot';
 import { propParts } from './propGeometry';
 import { bakeStructures, type BakedStructures } from './structures';
-import { buildFoam, buildTerrain, buildWater, WATER_INNER_R } from './terrainGeometry';
+import { buildFoam, buildTerrain, buildWater } from './terrainGeometry';
 
 /* ---------------- caches (per island) ---------------- */
 
@@ -61,44 +61,24 @@ const Terrain = memo(function Terrain({ data, snowy }: { data: IslandData; snowy
 
 /* ---------------- water ---------------- */
 
-const farRingGeo = new THREE.RingGeometry(WATER_INNER_R - 0.05, 320, 72, 1).rotateX(-Math.PI / 2);
-
 function Water({ data }: { data: IslandData }) {
   const built = useMemo(() => buildWater(data), [data]);
   useEffect(() => () => built.geo.dispose(), [built]);
-  const ref = useRef<THREE.Mesh>(null);
   const foam = useRef<THREE.Mesh>(null);
-  const frame = useRef(0);
-  const farMat = useMemo(() => toonMaterial(`#${new THREE.Color(data.def.palette.water).multiplyScalar(0.8).getHexString()}`), [data]);
-  useFrame((state) => {
-    const t = state.clock.elapsedTime;
+  // The waves run in the vertex shader (materials.ts); this only advances their phase and breathes the foam.
+  useFrame((state, dt) => {
     const reduced = getSettings().reducedMotion;
     const speed = reduced ? 0.4 : 1;
+    waterUniforms.uWaveAmp.value = reduced ? 0.035 : 0.065;
+    waterUniforms.uWavePhase.value += Math.min(dt, 0.1) * speed;
     if (foam.current) {
-      const s = 1 + Math.sin(t * 0.9 * speed) * 0.006;
+      const s = 1 + Math.sin(state.clock.elapsedTime * 0.9 * speed) * 0.006;
       foam.current.scale.set(s, 1, s);
     }
-    frame.current++;
-    // Waves are subtle: update every other frame to halve the CPU cost (every frame at the governor's idle ~30 fps,
-    // so they never drop to 15).
-    if ((frame.current % 2 === 1 && !frameGovernor.throttled) || !ref.current) return;
-    const attr = ref.current.geometry.getAttribute('position') as THREE.BufferAttribute;
-    const arr = attr.array as Float32Array;
-    const amp = built.amp;
-    const A = reduced ? 0.035 : 0.065;
-    for (let i = 0, n = amp.length; i < n; i++) {
-      const a = amp[i];
-      if (a === 0) continue;
-      const x = arr[i * 3];
-      const z = arr[i * 3 + 2];
-      arr[i * 3 + 1] = A * a * (Math.sin(x * 0.33 + t * 1.1 * speed) + Math.sin(z * 0.41 - t * 0.85 * speed) * 0.8 + Math.sin((x + z) * 0.9 + t * 1.7 * speed) * 0.25);
-    }
-    attr.needsUpdate = true;
   });
   return (
     <group>
-      <mesh ref={ref} geometry={built.geo} material={toonMaterial('#ffffff', { vertexColors: true, opacity: 0.86 })} renderOrder={1} />
-      <mesh geometry={farRingGeo} material={farMat} position={[0, -0.01, 0]} />
+      <mesh geometry={built.geo} material={waterMat()} renderOrder={1} name="water" />
       <mesh ref={foam} geometry={foamGeo(data)} material={toonMaterial('#ffffff', { opacity: 0.72 })} renderOrder={2} />
     </group>
   );
@@ -166,8 +146,12 @@ function writeMatrices(mesh: THREE.InstancedMesh, data: IslandData, items: reado
   mesh.computeBoundingSphere();
 }
 
+/** Plants that lean in the wind (vertex-shader sway). Rocks, crystals, cacti and man-made props stand still. */
+const SWAYING: ReadonlySet<PropType> = new Set<PropType>(['puff', 'pine', 'palm', 'blossom', 'fruit', 'bush', 'berrybush', 'flower', 'tuft', 'reed']);
+
 function PropBatch({ type, items, data, season, snowy }: { type: PropType; items: PropInstance[]; data: IslandData; season: Season; snowy: boolean }) {
   const parts = propParts(type);
+  const baseMat = SWAYING.has(type) ? swayMat() : vertexColorMat();
   const fixedRef = useRef<THREE.InstancedMesh>(null);
   const tintRef = useRef<THREE.InstancedMesh>(null);
   const glowRef = useRef<THREE.InstancedMesh>(null);
@@ -190,10 +174,10 @@ function PropBatch({ type, items, data, season, snowy }: { type: PropType; items
 
   return (
     <>
-      {parts.fixed && <instancedMesh ref={fixedRef} args={[parts.fixed, vertexColorMat(), n]} />}
-      {parts.tinted && <instancedMesh ref={tintRef} args={[parts.tinted, parts.crystal ? crystalMat(0) : vertexColorMat(), n]} />}
+      {parts.fixed && <instancedMesh ref={fixedRef} args={[parts.fixed, baseMat, n]} />}
+      {parts.tinted && <instancedMesh ref={tintRef} args={[parts.tinted, parts.crystal ? crystalMat(0) : baseMat, n]} />}
       {parts.glow && <instancedMesh ref={glowRef} args={[parts.glow, warmGlowMat(0), n]} />}
-      {parts.cap && snowy && <instancedMesh ref={capRef} args={[parts.cap, vertexColorMat(), n]} />}
+      {parts.cap && snowy && <instancedMesh ref={capRef} args={[parts.cap, baseMat, n]} />}
     </>
   );
 }
@@ -226,6 +210,7 @@ export function IslandView({ islandId }: { islandId: IslandId }) {
   return (
     <group>
       <Terrain data={data} snowy={snowy} />
+      <GroundDecals data={data} />
       <Water data={data} />
       <Structures data={data} snowy={snowy} />
       {data.layout.home && <HomePlot data={data} snowy={snowy} />}

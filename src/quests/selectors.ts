@@ -1,6 +1,7 @@
 /** Pure selectors over quests state. They allocate new arrays: memoize in components (useMemo / useShallow). */
 import { addDays, daysBetween, todayKey } from '../core/time';
 import { TASK_CATEGORIES, type DayKey, type Goal, type Task, type TaskCategory } from '../core/types';
+import { compareDueTime } from './dueTime';
 import type { QuestsData, QuestStats } from './types';
 
 type TasksOnly = Pick<QuestsData, 'tasks'>;
@@ -30,10 +31,15 @@ export function isForToday(task: Task, today: DayKey = todayKey()): boolean {
   return isPinnedToday(task, today) || (task.dueDate !== null && daysBetween(today, task.dueDate) <= 0);
 }
 
-/** Overdue + due today + pinned for today. Overdue first, then pinned, then manual order. Undated tasks live in Anytime. */
+/**
+ * Overdue + due today + pinned for today. Overdue first, then pinned, then the rest; inside a group, tasks that
+ * share a due day and have a time of day come first in clock order, then manual order.
+ * A time that has already passed today changes nothing: the task is simply still "today".
+ */
 export function selectTodayTasks(s: TasksOnly, today: DayKey = todayKey()): Task[] {
   const rank = (t: Task) => (isOverdue(t, today) ? 0 : isPinnedToday(t, today) ? 1 : 2);
-  return s.tasks.filter((t) => isForToday(t, today)).sort((a, b) => rank(a) - rank(b) || byOrder(a, b));
+  const time = (a: Task, b: Task) => (a.dueDate === b.dueDate && a.dueDate !== null ? compareDueTime(a, b) : 0);
+  return s.tasks.filter((t) => isForToday(t, today)).sort((a, b) => rank(a) - rank(b) || time(a, b) || byOrder(a, b));
 }
 
 /** Open tasks with no due date that are not pinned for today, in manual order. */
@@ -41,11 +47,11 @@ export function selectAnytimeTasks(s: TasksOnly, today: DayKey = todayKey()): Ta
   return s.tasks.filter((t) => t.status === 'open' && t.dueDate === null && !isPinnedToday(t, today)).sort(byOrder);
 }
 
-/** Open tasks due after today, soonest first. */
+/** Open tasks due after today, soonest first; within a day, timed tasks in clock order, then manual order. */
 export function selectUpcomingTasks(s: TasksOnly, today: DayKey = todayKey()): Task[] {
   return s.tasks
     .filter((t): t is Task & { dueDate: DayKey } => t.status === 'open' && t.dueDate !== null && daysBetween(today, t.dueDate) > 0)
-    .sort((a, b) => (a.dueDate < b.dueDate ? -1 : a.dueDate > b.dueDate ? 1 : byOrder(a, b)));
+    .sort((a, b) => (a.dueDate < b.dueDate ? -1 : a.dueDate > b.dueDate ? 1 : compareDueTime(a, b) || byOrder(a, b)));
 }
 
 /** Done tasks, most recently completed first. */

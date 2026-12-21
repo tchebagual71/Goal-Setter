@@ -2,10 +2,11 @@
 import { useFrame, useThree } from '@react-three/fiber';
 import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
+import { bus } from '../../core/events';
 import { inputState } from '../../core/input';
 import { getSettings } from '../../core/settings';
 import { frameActivity } from '../../core/three/FrameGovernor';
-import { cameraOffset, dampFactor, pitchForDistance } from '../camera';
+import { cameraOffset, CAMERA_PITCH, dampFactor, pitchForDistance, stageFraction, stageShift } from '../camera';
 import { homeCameraFit, homeCameraTarget } from '../home';
 import { currentHomeArea, playerRuntime, useWorld, worldRuntime } from '../store';
 import { lookHeight, PinchTracker, stepZoomLevel, WheelStepper, ZOOM_DISTANCES, zoomDistance } from '../zoom';
@@ -26,6 +27,24 @@ export function CameraRig() {
   const dist = useRef(-1);
   const seq = useRef(-1);
   const camY = useRef(0);
+  /** Celebration staging: cards on screen, the screen fraction the avatar should slide down, and a poll timer. */
+  const stage = useRef({ cards: 0, fraction: 0, timer: 0 });
+
+  // While a celebration card is docked to the top of a phone screen, the avatar slides into the space below it.
+  useEffect(() => {
+    const offStart = bus.on('celebration:start', () => {
+      stage.current.cards++;
+      stage.current.timer = 0;
+    });
+    const offEnd = bus.on('celebration:end', () => {
+      stage.current.cards = Math.max(0, stage.current.cards - 1);
+      stage.current.timer = 0;
+    });
+    return () => {
+      offStart();
+      offEnd();
+    };
+  }, []);
 
   useEffect(() => {
     if (camera instanceof THREE.PerspectiveCamera && camera.fov !== 32) {
@@ -124,6 +143,15 @@ export function CameraRig() {
       tx = t.x;
       tz = t.z;
     }
+    // Celebration staging (see above). The card is DOM owned by juice; its edge is read a few times a second.
+    const sg = stage.current;
+    sg.timer -= dt;
+    if (sg.timer <= 0) {
+      sg.timer = 0.2;
+      const card = sg.cards > 0 ? document.querySelector(".cel-root[data-docked='true'] .cel-card") : null;
+      sg.fraction = card ? stageFraction(card.getBoundingClientRect().bottom, size.height) : 0;
+    }
+    if (sg.fraction > 0) tz -= stageShift(dist.current, room ? CAMERA_PITCH : pitchForDistance(dist.current), sg.fraction);
     const ty = playerRuntime.y * 0.6;
     // Tell the frame governor whether anything is in motion (it drops the world to ~30 fps when all is still).
     frameActivity.playerMoving = playerRuntime.moving || worldRuntime.moveTarget !== null || Math.abs(worldRuntime.velX) + Math.abs(worldRuntime.velZ) > 0.01 || Math.hypot(inputState.move.x, inputState.move.y) > 0.08;

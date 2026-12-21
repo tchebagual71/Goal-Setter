@@ -10,7 +10,8 @@ and report the requested change in your summary.
 - Time: `src/core/time.ts` (always use `now()`, `todayKey()`; never `Date.now()` in game logic)
 - RNG: `src/core/rng.ts` (`mulberry32`, `hashString`, `pick`, `weightedPick`, `defaultRng`)
 - Ids: `src/core/ids.ts` (`uid(prefix)`)
-- Input: `src/core/input.ts` (`inputState`, `setJoystick`)
+- Input: `src/core/input.ts` (`inputState`, `setJoystick`, `shapeStick`)
+- Platform: `src/core/platform.ts` (install prompt, app icon badge, local notifications; re-exported by `src/core/pwa.ts`, which adds the service worker registration)
 - Settings store: `src/core/settings.ts` (`useSettings`, `getSettings`)
 - UI store: `src/core/ui-store.ts` (`useUI`: panels, quick-add, decorating, toasts)
 - UI kit: `src/core/ui/kit.tsx` (`Button`, `IconButton`, `Panel`, `Tabs`, `CoinIcon`, `StarIcon`, `Swatch`) + `src/core/ui/theme.css`
@@ -79,7 +80,7 @@ outfit, villagers seed day-one state, UI shows onboarding (`settings.onboarded =
 World places `player` inside a group that it moves every frame (position = `playerRuntime`, rotation =
 `playerRuntime.facing`). The avatar model is centered at its feet, facing +Z.
 
-Z-index layers (DOM): HUD 10, joystick 12, panels 50, toasts 55, dialogue 60, celebration 80, onboarding 90.
+Z-index layers (DOM): HUD 10, joystick 12, welcome-back card 20, panels 50, toasts 55, dialogue 60, celebration 80, onboarding 90.
 
 ## 4. Module public APIs
 
@@ -128,8 +129,10 @@ export function initQuests(): void;
 `computeReward(ctx: RewardContext, rng?: Rng): RewardBreakdown` where `RewardContext = { task, tasksTodayBefore,
 streakDaysAfter, isFirstOfDay, wasOverdue, completedSubtasks, dropTable: ItemDef[] }`.
 
-`completeTask` on a recurring task: marks this instance done, then creates the next open instance (same fields,
-fresh subtasks unchecked, `dueDate = nextDueDate`), records `spawnedTaskId`.
+`completeTask` on a recurring task: marks this instance done, then creates the next open instance (same fields
+including `goalId` and `dueTime`, fresh subtasks unchecked, `dueDate = nextDueDate`), records `spawnedTaskId`.
+When the series has an end date (`recurrence.until`) and the next occurrence would fall after it, nothing is
+spawned (`spawnedTaskId: null`).
 
 ### 4.2 World — `src/world/index.tsx`
 
@@ -198,6 +201,9 @@ interface VillagersState {
   quests: VillagerQuest[];
   friendship: Record<VillagerId, number>;    // 0..100 (10 per heart)
   lastTalkDay: Record<VillagerId, DayKey>;
+  milestones: Record<VillagerId, number>;    // friendship tiers already granted (0..3); never lowered
+  birthdayQuestDay: Record<VillagerId, DayKey>; // the day a villager's latest birthday quest started
+  party: { villagerId: VillagerId; key: number } | null; // not persisted: a birthday party just started
   talkingTo: VillagerId | null;
   dialogue: { villagerId: VillagerId; lines: string[]; index: number; choices?: DialogueChoice[] } | null;
   claimQuest(id: string): void;              // only for status 'complete'; emits villagerQuest:claimed + reward:grant
@@ -219,6 +225,16 @@ export function startTalk(id: VillagerId): void;
 export function claimableQuestCount(): number;
 export function sayLine(villagerId: VillagerId, context: DialogueContext, tokens?: Record<string, string>): string;
 export function initVillagers(): void;
+// Friendship milestones and birthdays (read-only helpers for other surfaces):
+export function isBestFriend(id: VillagerId): boolean;
+export function heartsOf(friendship: number): number;   // whole hearts 0..10
+export function bondProgress(friendship: number, tiers): BondProgress; // tier, tierName, next {name, hearts, toGo}, fraction
+export function bondText(p: BondProgress): string;      // "2 hearts to Close friends" | "Best friends"
+export function isBirthdayOn(birthday: { month: number; day: number }, day: DayKey): boolean;
+export function nextBirthday(birthday, today: DayKey): { day: DayKey; inDays: number };
+export function upcomingBirthdays(defs, today: DayKey, limit?: number): UpcomingBirthday[]; // soonest first
+export function birthdayLabel(birthday): string;        // "Jan 11"
+export function isBirthdayQuest(q: VillagerQuest): boolean; // templateId 'q_birthday'
 ```
 Villagers call `setNearby({kind:'villager', id}, dist)` each frame-ish (throttled) for the closest villager within 2.2 m.
 Unlocked villagers = `progression.isVillagerUnlocked(id)`.
@@ -240,6 +256,42 @@ Name tags (`.dlg-tag`, `.vl-bubble__name`) take their text colour from `labelInk
 Reaction bubbles size to their text (`max-content`, max 264 px / 72vw), stay inside the viewport while their villager
 is on screen and slide below the UI's toast stack (`.ui-toasts`, read from the DOM) instead of sitting under it.
 Wandering villagers do not stop within 1.4 m of today's tool spots (`useWorld().spots`).
+
+**Friendship milestones.** Friendship only grows from real play: +5 for the first chat of a day, +10 for a claimed
+bonus quest; it never drops. `FRIENDSHIP_TIERS` (content): Friends at 3 hearts, Close friends at 6, Best friends at 10.
+When a tier is reached (`milestones[id]` below `tiersReached`) the villager gives that tier's keepsake once:
+`reward:grant { source: 'gift', reward: { items: [keepsake] } }` (progression adds the item silently) and then one
+`gift:received { itemId, fromVillagerId, message }` carrying the villager's own gift line, which juice shows as the
+gift card. In a conversation the villager says the gift line plus a note ("You and Pemmi are now Friends! … is in your
+bag.") and the card follows when the chat closes (`endTalk`); from the Bonus Quests panel it follows the quest claim
+card. `milestones` is persisted and only ever raised, so undo, reload and re-sync never grant twice or take back.
+Saves without `milestones`: on `save:loaded` / `save:imported` / `save:reset`, `catchUpMilestones()` grants every tier
+the stored hearts already earned in **one** `reward:grant` (no `gift:received`, no cards) and villagers show one toast
+("2 friends saved 5 keepsakes for you…", action *See friends* → `openPanel('villagerQuests', { tab: 'friends' })`).
+Each tier unlocks that villager's lines for it (`friendshipLines(id)`: >= 3 per tier): a friend says one after the
+greeting in about 60 % of chats, a best friend in every chat, never the same one twice in a row. Best friends raise
+the item chance of their bonus quests by `BEST_FRIEND_ITEM_BONUS` (0.1, capped at 0.6; never creates a chance where
+the template has none). Progress to the next milestone is shown wherever hearts are: the dialogue box
+(`dialogue-bond`), the Friends tab of the Bonus Quests panel, and in the hearts' accessible name.
+
+**Birthdays.** `isBirthdayOn` compares month/day with the local day key; a 29 February birthday is kept on 28 February
+in years without one. On a villager's birthday (unlocked villagers, checked in `refreshDaily` and when a villager moves
+in) their quest of the day is the birthday quest: id `vq_<villager>_<day>_birthday`, `templateId: 'q_birthday'`,
+`kind: 'completeCount'`, target 2 (any tasks), reward 60 coins + 1 star + one keepsake in `reward.items`
+(`BIRTHDAY_KEEPSAKES`, rotating by villager and year). It is tracked like every bonus quest (same events, undo, claim,
+counts earlier completions of the day), replaces the villager's regular quest that day, is created once per birthday
+(`birthdayQuestDay`) and may exceed `MAX_ACTIVE_QUESTS`. The dialogue opens with the villager's own birthday greeting
+and wish (`birthdayLines(id)`); the villager wears a party hat all day. Claiming it sets `party`: villagers call
+`juice.confettiRain()` / `sparkleAt()`, everyone in view hops for 7 s with emotes, and the villager says their party
+line (in the chat when claimed there, else as a bubble) and names the keepsake. Unfinished, it ends with the day like
+any quest. The Friends tab lists the next three birthdays of unlocked villagers (wraps over the year end).
+
+**Goal built.** `goal:completed` (the player's "build it"; never part of a task completion) → every unlocked villager
+within 14 m of the player hops at once with a star emote (`villager-emote`); when the goal's celebration closes
+(`celebration:end { kind: 'goal' }`, or after 9 s if none) the nearest says a `goalCompleted` line (`{task}` = goal
+title) and, if the landmark stands on this island, the second nearest a `landmark` line. The separate
+`landmark:built` remark is skipped for such goals. Nobody speaks over an open conversation. Task completions no longer
+look at goals at all: `reactionContext(record)` takes the record only and never returns `'goalCompleted'`.
 
 ### 4.5 Progression — `src/progression/index.tsx`
 
@@ -300,6 +352,8 @@ export function initUI(): void;          // undo toast on task:completed, reward
 **PanelHost** maps `useUI().panel` → component: `questLog`, `taskEditor`, `goals`, `travel`, `settings`, `stats`
 (UI-owned), `wardrobe` → `avatar.WardrobePanel`, `shop`/`catalog`/`inventory`/`starTree` → progression,
 `villagerQuests` → `villagers.VillagerQuestsPanel`.
+`UIRoot` also mounts the welcome-back card and runs the launch-intent handler once after its first render
+(see "Welcome back, reminders, install and touch controls" in §8).
 
 ### 4.7 Juice — `src/juice/index.tsx`
 
@@ -340,8 +394,22 @@ export const STARTER_OUTFIT_IDS: Partial<Record<OutfitSlot, ItemId>>;
 export const GUIDE_VILLAGER_ID: VillagerId;            // greets the player in onboarding (on sprout-cove, unlockStars 0)
 export const TOOL_ITEM_IDS: Record<ToolKind, ItemId>;
 export const CATALOG_MILESTONES: { count: number; itemId: ItemId }[];
-export function validateContent(pack?: ContentPack): string[]; // list of problems; tests assert []
+export function validateContent(pack?: ContentPack, social?: SocialContent): string[]; // list of problems; tests assert []
+// Friendship & birthday content (not part of ContentPack; validated by validateContent through `social`):
+export const FRIENDSHIP_TIERS: FriendshipTier[];       // { id: 'friend'|'close'|'best', hearts: 3|6|10, name }
+export const SOCIAL: SocialContent;                    // { tiers, friendship, birthdays, keepsakes, birthdayKeepsakes }
+export function friendshipLines(id: VillagerId): FriendshipLines | undefined; // { friend[], close[], best[], gifts[3] }
+export function birthdayLines(id: VillagerId): BirthdayLines | undefined;     // { greeting, wish, party, keepsake }
+export function friendshipKeepsake(def: VillagerDef, tier: number): ItemId | undefined; // by personality and tier
+export function keepsakeItemIds(): Set<ItemId>;
+export const FRIENDSHIP_KEEPSAKES: Record<Personality, [ItemId, ItemId, ItemId]>;
+export const BIRTHDAY_KEEPSAKES: ItemId[];
 ```
+Keepsakes (`src/content/items/keepsakes.ts`, 27 items: 2 placeables + 1 wearable per personality, 3 birthday
+decorations) have `sources: ['quest']` and price 0: they are in no shop, drop or surprise-gift table and can only come
+from a friend. The validator accepts the `'quest'` source for catalog milestones and keepsakes only, and checks per
+villager: >= 3 lines per tier, three gift lines and the birthday keepsake line naming `{item}`, known tokens only,
+1–140 characters, no duplicate texts, no entries for unknown villagers.
 ID conventions: villagers `v_<name>`, items `<category>_<name>` (e.g. `furniture_mossy_armchair`, `outfit_hat_straw_sun`,
 `tool_net`, `collectible_glow_beetle`), landmarks `lm_<name>`, dialogue `d_<context>_<n>`, templates `q_<name>`.
 
@@ -392,9 +460,10 @@ taps (`world:groundTap`) move the ghost; toolbar Rotate / Place / Store / Done.
 | `quests` | quests | tasks (optional `pinnedDay`), goals, completions (cap 5000, oldest trimmed but day counts kept in `dailyCounts`), streak |
 | `progression` | progression | wallet, inventory, discovered, claimedUnlocks, placed, landmarks, gift counters, home, blossoms |
 | `avatar` | avatar | look, equipped |
-| `villagers` | villagers | quests, friendship, lastTalkDay, lastQuestDay, dailyOfferDay. Old saves: `'offered'` quests load as `'active'`; today's quests are recounted from today's completions on load; a stored `declined` list is ignored |
+| `villagers` | villagers | quests, friendship, lastTalkDay, lastQuestDay, dailyOfferDay, milestones, birthdayQuestDay. Saves without `milestones` get the tiers their hearts already earned in one quiet batch on load. Old saves: `'offered'` quests load as `'active'`; today's quests are recounted from today's completions on load; a stored `declined` list is ignored |
 | `world` | world | currentIsland, spots (day key + remaining spots) |
-| `ui` | ui | quest-log tab/filter, onboarding step, quick-add due chip (`quickAddDue`), `pickTodayHandledDay`, dismissed hints |
+| `ui` | ui | quest-log tab/filter/sort (`questLogSort`), onboarding step, quick-add due chip (`quickAddDue`), `pickTodayHandledDay`, dismissed hints |
+| `comfort` | ui | left-handed layout, reminders opt-in, welcome-back / morning-note / due-reminder "already shown" markers, backup-nudge counter, last export time |
 
 `hydrate(data, version)` must tolerate missing fields (merge onto defaults).
 
@@ -406,17 +475,34 @@ UI: `fab-add`, `quickadd-input`, `quickadd-submit`, `quickadd-size-S|M|L`, `quic
 `today-anytime`, `today-anytime-all`, `today-clear`, `pick-today-card`, `pick-today-start|skip|confirm`,
 `pick-today-option` (+ `data-task-id`), `quickadd-due-today|tomorrow`, `goal-card` (+ `data-goal-id`,
 `data-state="active|ready|complete"`), `goal-ready`, `goal-build`, `goal-add-more`, `questlog-goals-ready`,
+`quickadd-cat-<category>`, `quickadd-typed-due` / `task-editor-typed-due` (the typed-date chip; `data-due-date`,
+`data-due-time`; clicking removes it), `task-due` (a row's due chip), `task-menu-skip`, `task-editor-date`,
+`task-editor-time`, `task-editor-time-clear`, `task-editor-until`, `task-editor-skip`, `questlog-search`,
+`questlog-search-clear`, `questlog-search-status`, `questlog-sort` (a `<select>`: `smart|due|size|newest`),
+`questlog-match-<tab>` (match count on a tab while searching), `questlog-nomatch`, `questlog-nomatch-<tab>`,
+`questlog-history` (+ `data-total`, `data-shown`), `history-day` (+ `data-day`), `history-more`, `stats-heatmap`,
+`stats-heatmap-summary`, `heat-cell` (+ `data-day`, `data-count`, `data-level`),
 `stat-<label>` (e.g. `stat-coins-earned`), `toast-action` (any toast action other than Undo),
 `task-undo` (done rows), `next-up-check`, `toast-undo`, `hud-coins`, `hud-stars`, `hud-level`,
 `hud-streak`, `menu-btn`, `menu-<panelId>` (e.g. `menu-shop`, `menu-starTree`, `menu-travel`, `menu-wardrobe`,
 `menu-decorate`), `travel-island-<islandId>`, `onboarding`, `onboarding-next`, `onboarding-skip`, `action-btn`,
-`task-editor`, `task-editor-save`, `task-editor-title`, `settings-export`, `settings-import-input`, `settings-reset`.
+`task-editor`, `task-editor-save`, `task-editor-title`, `settings-export`, `settings-import-input`, `settings-reset`,
+`hud-claim` (+ `data-kind`, `data-count`), `joystick`, `welcome-back`, `welcome-close`, `welcome-today` (+ `data-count`),
+`welcome-streak` (+ `data-mood`), `welcome-bonus`, `welcome-claims`, `welcome-backup`, `welcome-backup-export`,
+`welcome-backup-later`, `welcome-open-quests`, `welcome-add`, `welcome-open-startree`, `welcome-open-bonus`,
+`settings-haptics`, `settings-left-handed`, `settings-notifications`, `settings-notifications-note`,
+`settings-notifications-status`, `settings-install`, `settings-install-ios`, `settings-install-manual`,
+`settings-last-export`.
 Progression: `shop-panel`, `shop-buy-<itemId>`, `startree-panel`, `startree-claim-<nodeId>` (node ids contain `:`),
 `inventory-panel`, `inventory-item-<itemId>`, `catalog-panel`, `decorate-place`, `decorate-rotate`, `decorate-done`.
 Avatar: `wardrobe-panel`, `wardrobe-item-<itemId>`, `creator-name`, `creator-done`.
 Villagers: `dialogue-box`, `dialogue-advance`, `dialogue-choice-<n>`, `vquests-panel`, `vquest-card` (+ `data-quest-id`,
 `data-status`), `vquest-progress` (inside a card, text `n/target`), `vquest-claim-<questId>`, `vquest-summary`,
-`vquest-summary-item` (+ `data-quest-id`, `data-status`), `villager-bubble`.
+`vquest-summary-item` (+ `data-quest-id`, `data-status`), `villager-bubble`, `villager-emote` (+ `data-kind`
+`star|heart|note`), `dialogue-bond` (+ `data-tier`, `data-hearts`), `dialogue-birthday`, `vquests-tabs` (+ `data-tab`;
+tabs are `role="tab"` "Quests" / "Friends"), `vquest-gift-chance`, `vfriends`, `vbirthdays`, `vbirthday-row`
+(+ `data-villager-id`, `data-in-days`), `vfriend-row` (+ `data-villager-id`, `data-tier`, `data-hearts`),
+`vfriend-next`, `vfriend-keepsakes`.
 Juice: `celebration` (overlay root, `data-kind`), `celebration-dismiss`.
 
 `?e2e` in the URL installs `window.__tidy` (core/test-hooks.ts) with time controls; modules may add entries
@@ -430,7 +516,7 @@ Recorded from module hand-backs; these are part of the contract.
 - `QuestsState` adds `dailyCounts: Record<DayKey, number>` and `categoryCounts: Record<TaskCategory, number>` (never trimmed, so stats/streaks survive the 5000-record completion cap). `tasksCompletedOn` reads `dailyCounts`; `selectStats(s, today?)`.
 - Extra exports: `selectNextUp`, `selectGoalTasks`, `isDueToday`, `describeRecurrence`, `nextOccurrenceDue`, `comboMultiplier`, `dropChanceFor`, `pickDrop`, `RARITY_WEIGHTS`, `GOAL_COMPLETE_REWARD`.
 - Event order: complete → `task:completed`, `streak:changed`; later, on the player's confirmation (`completeGoal`), `goal:completed` (zero reward if already claimed). Undo → `task:uncompleted`, `streak:changed`, `goal:reopened` (only if the goal was complete).
-- `addTask`/`addGoal` throw on an empty trimmed title (UI blocks empty submits). Spawned recurrences do not emit `task:added` and are not attached to the goal. Deleting a goal's last open task makes the goal ready if ≥ 1 task is done (it no longer completes it).
+- `addTask`/`addGoal` throw on an empty trimmed title (UI blocks empty submits). Spawned recurrences do not emit `task:added`; they keep the goal link (so a goal with a repeating step is only ready once that series has ended or the step stops repeating). Deleting a goal's last open task makes the goal ready if ≥ 1 task is done (it no longer completes it).
 - **Goals never auto-complete.** "Ready" is derived (`isGoalReady`: active, ≥ 1 step, all done); `Goal.status` is still only `'active' | 'complete'`, so saves with completed goals load unchanged, and an old active goal whose steps are all done loads as ready.
 - **Today vs Anytime.** `Task.pinnedDay?: DayKey | null` (also on `TaskDraft`) pins a task for one local day; `updateTask(id, { pinnedDay: null })` clears it (the key is removed). A pin for any other day is ignored by every selector: it lapses silently. Today = overdue + due today + `pinnedDay === today` + sticky `pinned`; undated tasks that are not pinned for today are Anytime. `selectNextUp` falls back to the first Anytime task when Today is empty, so the HUD chip always offers a one-tap completion. A recurring task's next occurrence never inherits `pinnedDay`.
 - Goal rewards travel only in `goal:completed.reward` (never also via `reward:grant`).
@@ -442,6 +528,8 @@ Recorded from module hand-backs; these are part of the contract.
 
 **Avatar** — extra exports: `OutfitIcon`, `OutfitItemIcon`, `HairIcon`, `LookPickers`, `NameField`, `patternMaterial`, `slotForItemId`, `starterOutfit`, `outfitVisual`, `AvatarController`.
 
+**Villagers (friendship, birthdays, goal built)** — `VillagersState` adds `milestones`, `birthdayQuestDay`, `party`; index adds `isBestFriend`, `heartsOf`, `bondProgress`, `bondText`, `isBirthdayOn`, `isBirthdayQuest`, `nextBirthday`, `upcomingBirthdays`, `birthdayLabel` and types `MilestoneGift`, `BondProgress`, `UpcomingBirthday`. `VillagerModel` takes `party?: boolean` (party hat). `VillagerQuestsPanel` reads `useUI().params.tab === 'friends'` to open on the Friends tab. `reactionContext(record)` lost its second argument; the `completedGoals` path in `init.ts` is gone. No new bus events: milestones use `reward:grant` + `gift:received`, the birthday quest uses the `villagerQuest:*` events. Content index adds the friendship exports listed in 4.8 and `validateContent(pack, social)`.
+
 **Villagers** — `VillagersState` adds `choose(choice)`, `refreshDaily()`, `syncQuests()`, `dailyOfferDay`. Removed with the accept step: `acceptQuest`, `declineQuest`, `declined`, dialogue choice actions `acceptQuest` / `declineQuest` (`DialogueChoice.action` is `'claimQuest' | 'close' | 'more'`) and test id `vquest-accept-<questId>`. Quest template copy: counted nouns are written in the plural and `{hour}` without a clock suffix; `fillQuestText` makes them agree with the count and formats the time.
 
 **Progression** — extra exports: `useDecor`, `buyBlocker`, `nextUnlock`, `getUnlockNode`, `isToolUnlocked`, `discoveredCount`, `landmarkPosition`, `xpToNext`, `totalXpForLevel`, `GrantSource`. Level rewards are paid once per level (`levelRewardedUpTo`). Unlock nodes may cost more than 190★ (v_orbin at 200★).
@@ -449,6 +537,47 @@ Recorded from module hand-backs; these are part of the contract.
 **Juice** — extra exports: `confettiRain`, `sparkleAt`, `triggerWorldBurst`, `useCelebration`, `dismissCelebration`, `HapticPattern`. Juice plays `add`, `open`, `equip`, `place` and purchase feedback from events; modules must not also emit `ui:sfx` for those. Cost-0 unlocks get no celebration.
 
 **Content** — extra exports: `CONTEXT_TOKENS`, `UNIVERSAL_TOKENS`, `DIALOGUE_CONTEXTS`, `CONTENT_TARGETS`. Guide villager: `v_pemmi`.
+
+**Quests: due times, typed dates, search, history, recurring basics**
+- **Types** (`src/core/types.ts`): `Task.dueTime?: string` and `TaskDraft.dueTime?: string | null`: local time of day
+  on `dueDate`, 24h `"HH:MM"`. Only ever stored together with a due date (clearing the date drops it); absent in old
+  saves, which load unchanged. `Recurrence.until?: DayKey`: optional last day of a series, inclusive.
+  `TaskPatch.dueTime?: string | null` (`null` / invalid clears).
+- **Due time semantics**: a time is for ordering and reminders only. `isOverdue` is still purely by day, so a task
+  whose time has passed today is a normal Today task (no flag, no overdue bonus). Order within a day: timed tasks in
+  clock order, then untimed in manual order (`selectTodayTasks`, `selectUpcomingTasks`). A recurring task's next
+  occurrence carries the time. Helpers (quests index): `isValidDueTime`, `cleanDueTime`, `dueTimeMinutes`,
+  `formatDueTime("15:00") → "3:00 pm"` (the HUD clock's shape), `dueAtMs(task)` (local epoch ms of the due moment, start
+  of day when untimed; for reminders), `dueLabel`, `describeDue`, `compareDueTime`.
+- **Typed dates**: `parseDuePhrase(input, nowMs): ParsedDue | null` (`{ title, phrase, dueDate, dueTime }`), pure, in
+  `src/quests/parseDue.ts`. It reads one date / time phrase at the end of a title, else at the start: today, tonight,
+  tomorrow, weekday names (next occurrence after today; abbreviations need a lead-in or a time), "next week",
+  "in N days/weeks", "on the 14th", "Jan 5" / "5 Jan" (+ year), ISO dates, and times (3pm, 3:30pm, 15:00, "at 9:30",
+  "at noon"); date and time combine in either order; a time alone is today, or tomorrow once it has passed. It is
+  conservative by design (names such as "Friday Night Lights", "Black Friday", "May flowers", "John 3:16", bare
+  numbers and a leading bare weekday are left alone). The UI (`TypedDue.tsx`, quick-add and the editor's name field)
+  never applies a parse silently: it shows a removable chip ("Tomorrow · 3:00 pm ✕"); kept → the phrase is stripped
+  from the title and the date/time are set; removed → the words stay and nothing is set. In the editor the chip is
+  only offered for a new quest or after the name was edited, and picking a date/time by hand takes over from it.
+- **Search / sort / history / heat-map** (pure, `src/quests/browse.ts`): `searchTasks`, `taskMatches`,
+  `searchCompletions`, `searchGoals` (every word must match; case and accents ignored; title + notes + subtasks),
+  `sortTasks(tasks, 'smart' | 'due' | 'size' | 'newest')` (`smart` = the selector's own order; `size` = small first),
+  `groupCompletionsByDay`, `pageHistory(days, limit)`, `undoableCompletionIds`, `buildHeatMap(dailyCounts, today,
+  weeks = 12)`. The quest log's search field is debounced (`SEARCH_DEBOUNCE_MS`), kept across tabs, shows a match
+  count on every tab and points to tabs with matches from an empty one; Escape clears it before closing the panel.
+  Manual reordering (All tab) is offered only with sort `smart`, no search and no category filter. The Done tab has
+  no item cap: it groups every stored completion by day and renders `HISTORY_PAGE` (60) rows per "Show more".
+  (The store still keeps at most `MAX_COMPLETIONS` = 5000 records; older ones survive as day counts.)
+  Stats shows the last 12 weeks as a table (rows = weeks, columns = weekdays); each cell prints its count and has a
+  full label ("Monday, December 21: 3 tasks done").
+- **Recurring basics**: `skipOccurrence(id): Task | null` moves an open recurring task to its next occurrence in place
+  (subtasks unchecked, `pinnedDay` dropped): no `CompletionRecord`, no reward, no streak change, only `task:updated`;
+  it returns the previous task, and `restoreTask(snapshot)` puts it back (the toast's "Put back"). It returns null
+  when there is no later occurrence. `hasNextOccurrence(task, today)`; `nextOccurrenceDue` returns null past
+  `recurrence.until`. `buildSpawn` returns `Task | null` and keeps `goalId` and `dueTime`.
+- **Categories unchanged**: quick-add now shows Home as the selected category instead of applying it invisibly. A
+  neutral "Other" was not added: `TaskCategory` is a closed union used as `Record<TaskCategory, …>` in
+  `src/villagers/logic/quests.ts` and needs a `--cat-*` colour in the core theme, so it is a cross-module change.
 
 **UI (quest log)** — the Today tab lists Today, then previews up to 5 Anytime rows (`ANYTIME_PREVIEW`; "See all" opens the Anytime tab) so any task is still completable in two taps. When Today is empty and Anytime is not, a "Pick up to 3 for today?" card is offered; picking or "Not today" stores `pickTodayHandledDay` and it is not shown again that day. The quest-log badge and the Today tab count are Today only. Task rows have a "more" button (also long-press / context menu) opening an inline `role="menu"`: Today / Not today, Tomorrow, Next week, Clear date, Edit; each move toasts with "Put back". Quick-add has exclusive "Due today" / "Tomorrow" chips (`quickAddDue`, replacing the boolean `quickAddToday`). Stats "Coins earned" = task rewards + goal rewards + level-up coins, floored at the wallet balance (progression exposes no lifetime-coins figure yet).
 
@@ -514,3 +643,78 @@ Recorded from module hand-backs; these are part of the contract.
 - **Test ids**: `startree-blossom-progress` (pinned line, "12★ to your next Star Blossom", only past the base),
   `startree-blossom-next` (the next blossom's row, `data-to-go`), `startree-blossom-<n>` (the reward choice),
   `blossom-option-<rewardKey>` (`aria-pressed`), `blossom-claim-<n>`, `startree-blossom-claimed-<n>`.
+
+### Welcome back, reminders, install and touch controls
+
+Owner: UI (`src/ui/WelcomeBack.tsx`, `welcome.ts`, `reminders.ts`, `launch.ts`, `comfort.ts`, `Controls.tsx`, `Hud.tsx`,
+`Settings.tsx`) plus `src/core/platform.ts`, `src/core/pwa.ts`, `src/core/input.ts`, `vite.config.ts`, `index.html`,
+`public/sw-notify.js`.
+
+- **Save slice `comfort`** (new, version 1, `src/ui/comfort.ts`, hook `useComfort`): `{ leftHanded, notifications,
+  lastOpenDay, welcomeFor, welcomeSeen, morningNotifiedDay, notifiedDue: string[], playDaysSinceBackup, lastExportAt }`.
+  Tolerant of garbage (`sanitizeComfort`); a save without it loads with defaults. These are "already shown" markers
+  and preferences only. `Settings` in `core/types.ts` is unchanged.
+- **Welcome-back card** (`[data-testid="welcome-back"]`, z-index 20, CSS prefix `wb-`). Owed on the first open of a
+  new local day: `save:loaded { fresh: false }` with `lastOpenDay !== today` and onboarding finished, or `day:changed`
+  while the page was hidden (a rollover while the player is actively playing only updates `lastOpenDay`). Never on a
+  fresh save, during onboarding, after `save:imported` / `save:reset`. Not modal: no backdrop, no input block
+  (`inputState.blocked` untouched); a pointerdown anywhere outside puts it away **without swallowing the tap**, so
+  the + button is still one tap. Also put away by Escape, its close button, any of its buttons, or by opening a
+  panel / quick-add after it was seen. It waits (still owed) behind a sheet that was already open when it became due
+  (launch shortcut). Put away = `welcomeSeen = today`, remembered across reloads. Reads only public APIs:
+  `selectTodayTasks` / `selectAnytimeTasks` / `streak` (quests), `selectTrackedQuests` (villagers),
+  `availableUnlocks` (progression, includes Star Blossom stand-ins). Streak wording comes from `streakLine()` (moods
+  `new | fresh | going | counted | grace`; `grace` = the banked grace day is what keeps the streak alive today).
+  Positions itself under the HUD's measured bottom edge (`--wb-top`). The slide-in is off with reduced motion.
+- **Backup nudge**: a row inside the welcome card (`welcome-backup`, buttons `welcome-backup-export` /
+  `welcome-backup-later`) when `playDaysSinceBackup >= 14` and the save has real content (`hasRealContent`: ≥ 5 tasks,
+  ≥ 3 completions or a goal). A play day is counted once per new local day opened with real content. Showing the
+  nudge, "Not now", or exporting (there or with Settings → Export save) resets the counter, so it appears at most
+  every 14 days of play. Settings shows `settings-last-export`.
+- **HUD claim chip** (`hud-claim`, `data-kind="island|blossom|generic"`, `data-count`): rendered first in `.hud-chips`
+  while `availableUnlocks()` is not empty; opens `starTree`. Labels from `claimSummary()`: "New island ready!" /
+  "Star Blossom ready!" / "Unlock ready!" / "N unlocks ready!"; at ≤ 430 px the one-word form ("Island!", "Blossom!",
+  "Claim!") and no count, so claim + combo + home + streak share one row at 360 px. The menu dot stays.
+- **App icon badge**: `setAppBadge(count)` (Badging API, feature-detected) with the open Today count
+  (`selectTodayTasks`), on every task change, `day:changed`, load / import / reset, and when the page becomes
+  visible; cleared at zero.
+- **Notifications** (opt-in, `comfort.notifications` + browser permission, requested only by the Settings switch
+  `settings-notifications`): every 20 s and on visibility changes `checkDueTimes()` looks for open tasks with
+  `dueDate === today` and a `dueTime` ("HH:MM") that arrived within the last 60 minutes and was not announced
+  (`notifiedDue`, key `<taskId>@<day>T<HH:MM>`). Page visible → a toast with "Open"; hidden → a system notification
+  (tag `tidy-due`). A task added or edited with a time already past is marked announced, silently. `checkMorning()`:
+  once per day, when the page becomes visible (or loads) between 05:00 and 12:00 with Today tasks or claimables
+  waiting → one notification (tag `tidy-morning`). Notifications go through the service worker registration when one
+  is active, else `new Notification`. Tapping one: `public/sw-notify.js` (imported into the generated service worker)
+  focuses the window and posts `{ type: 'tidy:notification-open' }`; the page opens the quest log. With no window
+  left it opens `./?quests=1`. **Nothing can fire while the app is fully closed** (no server, no push); Settings says so.
+- **Manifest** (`vite.config.ts`): `id: './'`, `categories`, `shortcuts` ("Add a task" → `./?add=1`, "Quest log" →
+  `./?quests=1`), `share_target` (`GET ./` with `title`, `text`, `url`). URLs are relative because the build is
+  hosted with `base: './'`. `index.html`: `apple-mobile-web-app-capable`, `-status-bar-style` (default), `-title`.
+- **Launch intents** (`src/ui/launch.ts`, run by `UIRoot` after its first render; `main.tsx` is unchanged):
+  `?add` → quick-add; `?quests` → quest log; any of `title` / `text` / `url` → quick-add with the field prefilled
+  (text, else title, else link; whitespace collapsed; 120 chars). The keys are then removed with
+  `history.replaceState` (other parameters such as `?e2e` stay). During onboarding the shortcuts are ignored and
+  shared text is kept until onboarding finishes. **Requested contract**: the quick-add form has no prefill input, so
+  the title is set through the field's native value setter + an `input` event; a `useUILocal.quickAddDraft` consumed
+  by `QuickAddForm` would be cleaner.
+- **Install help** (Settings → Install): `captureInstallPrompt()` holds `beforeinstallprompt` from module load;
+  `installState()` is `installed` (display-mode standalone / `navigator.standalone` / `appinstalled`: section hidden),
+  `prompt` (button `settings-install`), `ios` (`settings-install-ios`: Share → Add to Home Screen) or `manual`
+  (`settings-install-manual`).
+- **Joystick** (`[data-testid="joystick"]`, still `.ctl-stick`): the resting ring is the hint and can be grabbed
+  directly. A touch that lands on the world (`#game-canvas`) in the stick zone (`inStickZone`: lower 55 % of the
+  screen, the half on the stick's side) and slides ≥ `STICK_SLOP` (10 px) engages the stick centred where it landed
+  (`.is-floating`); a touch that does not slide remains a tap-to-walk. Cooperation with the world's `PinchTracker`
+  (unchanged): a second finger on the world before engagement cancels the pending stick (it is a pinch); on
+  engagement the UI dispatches a synthetic `pointercancel` for that pointer on `window`, which makes the tracker
+  forget the finger, so other fingers can tap-to-walk or pinch while the stick is held. `shapeStick` applies an
+  11 % radial dead zone and a `^1.5` curve; run starts at 90 % raw tilt (`setJoystick(x, y, run?)`).
+- **Left-handed** (`comfort.leftHanded`, switch `settings-left-handed`): `initUI` sets `html[data-hand="left"]`;
+  CSS mirrors `.ctl-stick`, `.ctl-zoom` (right) and `.ctl-dock` (left, + outermost). The stick zone mirrors too.
+- **Haptics**: UI calls `juice.haptic` through `src/ui/touchFeel.ts` (`tick(kind)`), which stays silent until the
+  first user gesture so a zoom level restored at boot never triggers a blocked-vibration console error:
+  `'select'` on `task:added` and the action button; `'tick'` on `task:completed`, `subtask:toggled` and every zoom
+  level change (button, key, wheel, pinch). The existing Vibration switch (`settings-haptics`, now under
+  Settings → Controls) governs all of it.
+

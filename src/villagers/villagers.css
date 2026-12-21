@@ -138,10 +138,14 @@
   display: inline-flex;
   gap: 1px;
 }
+.dlg-bond {
+  margin: 0;
+  padding: 30px 56px 0 22px;
+}
 .dlg-line {
   position: relative;
-  min-height: 112px;
-  padding: 28px 52px 18px 22px;
+  min-height: 96px;
+  padding: 8px 52px 18px 22px;
 }
 .dlg-advance {
   appearance: none;
@@ -409,4 +413,170 @@
   font-size: 14px;
   font-weight: 900;
   color: var(--c-mint-ink);
+}
+
+/* ---- friendship: hearts, progress to the next milestone, emotes ---- */
+.vl-hearts {
+  display: inline-flex;
+  gap: 1px;
+  vertical-align: middle;
+}
+.vl-bond {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.vl-bond__text {
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--c-ink-soft);
+}
+.vl-bond__birthday {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: #ffd9e4;
+  color: #8f1f45;
+  font-weight: 900;
+}
+.vl-bond__tier {
+  font-weight: 900;
+  color: #b3305a;
+}
+.vl-bond__bar {
+  display: block;
+  width: min(220px, 100%);
+  height: 6px;
+  border-radius: 999px;
+  background: var(--c-panel-2);
+  overflow: hidden;
+}
+.vl-bond__bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #f59ab3, #e8456f);
+  transition: width 0.4s cubic-bezier(0.2, 1.2, 0.4, 1);
+}
+.vl-emote {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: #fffdf7;
+  border: 3px solid var(--c-line);
+  box-shadow: var(--shadow-sm);
+  animation: vl-emote-pop 0.36s cubic-bezier(0.2, 1.6, 0.4, 1);
+}
+@keyframes vl-emote-pop {
+  from {
+    transform: scale(0.3);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vl-emote,
+  .vl-bubble {
+    animation: none;
+  }
+}
+
+/* ---- bonus quests panel: tabs, birthday quest, friends tab ---- */
+.vq-tabs {
+  margin-bottom: 12px;
+}
+.vq-card--birthday {
+  border-color: #f7a8c4;
+  background: #fff5f8;
+}
+.vq-card__bday {
+  color: #b3305a;
+}
+.vf-bdays {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.vf-bday {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: var(--tap);
+  padding: 4px 12px 4px 6px;
+  border: 2px solid var(--c-line);
+  border-radius: 16px;
+  background: var(--c-panel);
+}
+.vf-bday--today {
+  border-color: #f7a8c4;
+  background: #fff5f8;
+}
+.vf-bday__text {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+.vf-bday__name {
+  font-size: 15px;
+  font-weight: 900;
+}
+.vf-bday__date {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--c-ink-soft);
+}
+.vf-bday__when {
+  flex: none;
+  font-size: 14px;
+  font-weight: 900;
+  color: var(--c-mint-ink);
+}
+.vf-bday--today .vf-bday__when {
+  color: #b3305a;
+}
+.vf-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.vf-row__main {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+.vf-row__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.vf-row__name {
+  font-size: 16px;
+  font-weight: 900;
+}
+.vf-row__hearts {
+  flex: none;
+  display: inline-flex;
+}
+.vf-row .vl-bond__bar {
+  width: 100%;
+}
+.vf-row__meta {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--c-ink-soft);
 }

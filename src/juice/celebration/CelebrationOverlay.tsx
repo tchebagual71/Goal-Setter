@@ -2,15 +2,16 @@
  * Celebration overlay (DOM, z 80). Shows the current card of the celebration queue; tap anywhere,
  * Enter, Space or Escape dismisses. Effects (sound, confetti, haptics) are fired by the controller.
  */
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { CoinIcon, StarIcon } from '../../core/ui/kit';
 import { useSettings } from '../../core/settings';
-import type { CompletionRecord, Rarity, RewardBundle, TaskSize } from '../../core/types';
-import { getIsland, getItem, getLandmark, getVillager } from '../../content';
+import type { CompletionRecord, Rarity, RewardBundle, TaskSize, ToolKind } from '../../core/types';
+import { getIsland, getItem, getLandmark, getVillager, TOOL_ITEM_IDS } from '../../content';
 import { ItemIcon } from '../../progression';
 import { VillagerPortrait } from '../../villagers';
 import { playSfx } from '../audio/sfx';
 import { semi } from '../audio/synth';
+import { BlossomCoinsArt, IslandArt, LandmarkArt, ShopArt } from './art';
 import { CountUp } from './CountUp';
 import { taskTotals, type Card, type GiftCard, type GoalCard, type HomeCard, type LevelCard, type QuestCard, type TaskCard, type UnlockCard } from './queue';
 import { dismissCelebration, useCelebration } from './store';
@@ -303,6 +304,11 @@ function GoalView({ card }: { card: GoalCard }) {
   return (
     <Shell kind="goal" tone="var(--c-lemon)">
       <div className="cel-banner">Goal achieved!</div>
+      {lm && (
+        <div className="cel-hero" data-testid="celebration-hero">
+          <LandmarkArt landmarkId={lm.id} size={112} />
+        </div>
+      )}
       <h2 className="cel-title">{card.goalTitle}</h2>
       {lm && (
         <p className="cel-sub">
@@ -368,14 +374,38 @@ function safeIslandName(id: string): string {
   }
 }
 
+/** The picture on an unlock card: what was just unlocked, drawn large. */
+function UnlockHero({ card }: { card: UnlockCard }) {
+  const n = card.node;
+  switch (n.kind) {
+    case 'island':
+      return <IslandArt islandId={n.targetId} size={140} />;
+    case 'landmark':
+      return <LandmarkArt landmarkId={n.targetId} size={112} />;
+    case 'shopTier':
+      return <ShopArt size={104} />;
+    case 'feature': {
+      if (n.id.startsWith('home:')) return <HomeArt stage={3} />;
+      const toolItem = TOOL_ITEM_IDS[n.targetId as ToolKind];
+      return toolItem ? <ItemIcon itemId={toolItem} size={84} /> : null;
+    }
+    default:
+      return null;
+  }
+}
+
 function UnlockView({ card }: { card: UnlockCard }) {
   const t = unlockTitle(card);
   return (
     <Shell kind="unlock" tone="var(--c-mint)">
       <div className="cel-kicker">{t.kicker}</div>
-      {card.node.kind === 'villager' && (
+      {card.node.kind === 'villager' ? (
         <div className="cel-portrait">
           <VillagerPortrait villagerId={card.node.targetId} size={88} />
+        </div>
+      ) : (
+        <div className="cel-hero" data-testid="celebration-hero">
+          <UnlockHero card={card} />
         </div>
       )}
       <h2 className="cel-title">{t.title}</h2>
@@ -405,8 +435,28 @@ function QuestView({ card }: { card: QuestCard }) {
   );
 }
 
+/** A Star Blossom claimed for its coin bundle: the opened blossom, and the coins counting up. */
+function BlossomCoinsView({ card }: { card: GiftCard }) {
+  const coins = card.coins ?? 0;
+  return (
+    <Shell kind="gift" tone="var(--c-lemon)">
+      <div className="cel-kicker">A Star Blossom opened!</div>
+      <div className="cel-hero" data-testid="celebration-hero">
+        <BlossomCoinsArt size={112} />
+      </div>
+      <h2 className="cel-title">A bundle of coins</h2>
+      <Totals coins={coins} stars={0} xp={0} />
+      <p className="cel-sub">{card.blossomIndex ? `Star Blossom ${card.blossomIndex} burst into coins.` : card.message}</p>
+      <p className="cel-sr">
+        A Star Blossom opened: a bundle of {coins} coins. {card.message}
+      </p>
+    </Shell>
+  );
+}
+
 function GiftView({ card }: { card: GiftCard }) {
   const v = card.fromVillagerId ? getVillager(card.fromVillagerId) : undefined;
+  if (card.itemId === null) return <BlossomCoinsView card={card} />;
   const item = getItem(card.itemId);
   const kicker = v ? `A gift from ${v.name}` : card.message.startsWith('Star Blossom') ? 'A Star Blossom opened' : 'A surprise gift';
   return (
@@ -513,10 +563,64 @@ function isEditable(t: EventTarget | null): boolean {
   return t.isContentEditable || t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT';
 }
 
+/** Phones held upright: the card docks to the top so the avatar (and the cheering villager) stay in view below. */
+const DOCK_QUERY = '(max-width: 600px) and (min-height: 600px) and (orientation: portrait)';
+
+/**
+ * Where the docked card starts: just under the toast stack when one is showing (so the Undo toast stays visible
+ * above the card), otherwise near the top of the screen. Null when the card is not docked (wide or short screens).
+ * The offset only ever grows while cards are up, so a toast timing out never makes the card jump.
+ */
+function useDockTop(active: boolean): number | null {
+  const [top, setTop] = useState<number | null>(null);
+  useEffect(() => {
+    if (!active || typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      setTop(null);
+      return;
+    }
+    const mq = window.matchMedia(DOCK_QUERY);
+    let best = 0;
+    const measure = () => {
+      if (!mq.matches) {
+        setTop(null);
+        return;
+      }
+      const stack = document.querySelector('.ui-toasts');
+      const r = stack && stack.childElementCount > 0 ? stack.getBoundingClientRect() : null;
+      // Only a stack sitting in the top part of the screen pushes the card down.
+      if (r && r.height > 0 && r.bottom < window.innerHeight * 0.36) best = Math.max(best, Math.round(r.bottom + 8));
+      setTop(best);
+    };
+    measure();
+    const id = window.setInterval(measure, 200);
+    mq.addEventListener?.('change', measure);
+    return () => {
+      window.clearInterval(id);
+      mq.removeEventListener?.('change', measure);
+    };
+  }, [active]);
+  return top;
+}
+
+/**
+ * A tap that lands on a toast button lying under the overlay (Undo, mostly) dismisses the card and presses that
+ * button too, so undoing never takes a second, well-timed tap.
+ */
+function toastButtonAt(e: ReactMouseEvent): HTMLElement | null {
+  if (e.detail === 0 || typeof document.elementsFromPoint !== 'function') return null;
+  for (const el of document.elementsFromPoint(e.clientX, e.clientY)) {
+    if (!(el instanceof HTMLElement) || !el.closest('.ui-toasts')) continue;
+    const btn = el.closest('button');
+    if (btn && !btn.disabled) return btn;
+  }
+  return null;
+}
+
 export function CelebrationOverlay() {
   const current = useCelebration((s) => s.current);
   const reduced = useSettings((s) => s.settings.reducedMotion);
   const active = current !== null;
+  const dockTop = useDockTop(active);
 
   const dismissRef = useRef<HTMLButtonElement>(null);
 
@@ -563,8 +667,25 @@ export function CelebrationOverlay() {
   return (
     <>
       <div className={`cel-backdrop ${reduced ? 'cel-backdrop--reduced' : ''}`} aria-hidden="true" />
-      <div className={`cel-root ${reduced ? 'cel-root--reduced' : ''}`} data-testid="celebration" data-kind={current.kind}>
-        <button ref={dismissRef} type="button" className="cel-dismiss" data-testid="celebration-dismiss" aria-label="Continue" onClick={() => dismissCelebration()} />
+      <div
+        className={`cel-root ${reduced ? 'cel-root--reduced' : ''}`}
+        data-testid="celebration"
+        data-kind={current.kind}
+        data-docked={dockTop !== null ? 'true' : undefined}
+        style={dockTop !== null ? ({ '--cel-dock-top': `${dockTop}px` } as CSSProperties) : undefined}
+      >
+        <button
+          ref={dismissRef}
+          type="button"
+          className="cel-dismiss"
+          data-testid="celebration-dismiss"
+          aria-label="Continue"
+          onClick={(e) => {
+            const under = toastButtonAt(e);
+            dismissCelebration();
+            under?.click();
+          }}
+        />
         <div className="cel-stage" role="status" aria-live="polite" key={current.key}>
           <CardView card={current} reduced={reduced} />
           <div className="cel-hint" aria-hidden="true">

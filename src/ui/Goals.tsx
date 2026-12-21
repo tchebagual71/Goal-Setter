@@ -5,7 +5,7 @@ import { bus } from '../core/events';
 import { ISLAND_IDS, type Goal, type IslandId, type LandmarkDef } from '../core/types';
 import { Button, Panel, StarIcon } from '../core/ui/kit';
 import { isIslandUnlocked, isLandmarkUnlocked, useProgress } from '../progression';
-import { goalProgress, isGoalReady, useQuests } from '../quests';
+import { goalProgress, isGoalReady, searchGoals, useQuests } from '../quests';
 import { useToday } from './hooks';
 import { Icon } from './icons';
 import { typingHandlers } from './store';
@@ -39,8 +39,11 @@ function ProgressBar({ done, total, label }: { done: number; total: number; labe
 }
 
 /** Goals list + create flow. Used by the Goals panel and the Quest Log's Goals tab. */
-export function GoalsView() {
-  const goals = useQuests((s) => s.goals);
+export function GoalsView({ query = '' }: { query?: string }) {
+  const allGoals = useQuests((s) => s.goals);
+  const tasks = useQuests((s) => s.tasks);
+  // Quest-log search: goals whose name, notes or steps match.
+  const goals = useMemo(() => searchGoals(allGoals, tasks, query), [allGoals, tasks, query]);
   const [creating, setCreating] = useState(false);
   const active = goals.filter((g) => g.status === 'active');
   const complete = goals.filter((g) => g.status === 'complete');
@@ -55,7 +58,7 @@ export function GoalsView() {
           <Icon name="flag" size={18} /> New goal
         </Button>
       </div>
-      {goals.length === 0 && (
+      {allGoals.length === 0 && (
         <div className="ti-empty">
           <LandmarkBadge landmark={CONTENT.landmarks[0]} size={64} />
           <p>No goals yet. Dream a little! “Plan the garden”, “Learn three songs”…</p>

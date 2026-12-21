@@ -3,7 +3,21 @@
  * store logic can be unit-tested with fixtures (tests call `setVillagerEnv`).
  */
 import type { CompletionRecord, DayKey, DialogueLine, ItemDef, ItemId, Season, Task, VillagerDef, VillagerId, VillagerQuestTemplate, IslandId } from '../core/types';
-import { CONTENT, getIsland, getItem, giftTable } from '../content';
+import {
+  CONTENT,
+  FRIENDSHIP_TIERS,
+  SOCIAL,
+  birthdayLines,
+  friendshipKeepsake,
+  friendshipLines,
+  getIsland,
+  keepsakeItemIds,
+  getItem,
+  giftTable,
+  type BirthdayLines,
+  type FriendshipLines,
+  type FriendshipTier
+} from '../content';
 import { isVillagerUnlocked } from '../progression';
 import { selectOpenTasks, tasksCompletedOn, useQuests } from '../quests';
 import { useAvatar } from '../avatar';
@@ -15,6 +29,19 @@ export interface VillagerEnv {
   lines: () => readonly DialogueLine[];
   templates: () => readonly VillagerQuestTemplate[];
   giftTable: () => readonly ItemDef[];
+  /** Friendship milestones, lowest first. */
+  tiers: () => readonly FriendshipTier[];
+  /** Lines a villager only says to friends, and when handing over a milestone keepsake. */
+  friendshipLines: (id: VillagerId) => FriendshipLines | undefined;
+  /** The keepsake a villager gives at a tier (0-based). */
+  friendshipKeepsake: (def: VillagerDef, tier: number) => ItemId | undefined;
+  birthdayLines: (id: VillagerId) => BirthdayLines | undefined;
+  /** Keepsakes handed out after a birthday party. */
+  birthdayKeepsakes: () => readonly ItemId[];
+  /** Friendship and birthday keepsakes (never random gifts). */
+  isKeepsake: (id: ItemId) => boolean;
+  /** Outfit pieces land in the wardrobe, everything else in the bag. */
+  isOutfit: (id: ItemId) => boolean;
   itemName: (id: ItemId) => string;
   islandName: (id: IslandId) => string;
   isUnlocked: (id: VillagerId) => boolean;
@@ -32,11 +59,20 @@ export interface VillagerEnv {
   random: () => number;
 }
 
+let keepsakeCache: Set<ItemId> | null = null;
+
 const defaultEnv: VillagerEnv = {
   villagers: () => CONTENT.villagers,
   lines: () => CONTENT.dialogue,
   templates: () => CONTENT.questTemplates,
   giftTable: () => giftTable(),
+  tiers: () => FRIENDSHIP_TIERS,
+  friendshipLines: (id) => friendshipLines(id),
+  friendshipKeepsake: (def, tier) => friendshipKeepsake(def, tier),
+  birthdayLines: (id) => birthdayLines(id),
+  birthdayKeepsakes: () => SOCIAL.birthdayKeepsakes,
+  isKeepsake: (id) => (keepsakeCache ??= keepsakeItemIds()).has(id),
+  isOutfit: (id) => getItem(id)?.category === 'outfit',
   itemName: (id) => getItem(id)?.name ?? 'a little something',
   islandName: (id) => {
     try {

@@ -1,11 +1,25 @@
 /** Settings: audio, comfort, graphics, and save management. */
-import { useRef, useState, type ReactNode } from 'react';
+import { useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import {
+  badgeSupported,
+  installState,
+  isIOS,
+  isStandalone,
+  notificationPermission,
+  onInstallChange,
+  promptInstall,
+  requestNotificationPermission,
+  type NotifyPermission
+} from '../core/platform';
 import { downloadSave, importSaveJson, listBackups, resetGame, restoreBackup, type BackupInfo } from '../core/save';
 import { useSettings } from '../core/settings';
+import { now } from '../core/time';
 import type { Settings } from '../core/types';
 import { Button, Panel } from '../core/ui/kit';
 import { useUI } from '../core/ui-store';
+import { noteExported, useComfort } from './comfort';
 import { Icon } from './icons';
+import { checkMorning, syncBadge } from './reminders';
 import { useUIPrefs } from './store';
 
 type VolumeKey = 'masterVolume' | 'musicVolume' | 'sfxVolume' | 'voiceVolume';
@@ -42,6 +56,141 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
+function Switch({ label, on, onToggle, testId, describedBy, disabled }: { label: string; on: boolean; onToggle: () => void; testId?: string; describedBy?: string; disabled?: boolean }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-label={label}
+      aria-describedby={describedBy}
+      data-testid={testId}
+      disabled={disabled}
+      className={`te-switch${on ? ' is-on' : ''}`}
+      onClick={onToggle}
+    >
+      <span className="te-switch__track" aria-hidden="true">
+        <span className="te-switch__thumb" />
+      </span>
+      {on ? 'On' : 'Off'}
+    </button>
+  );
+}
+
+/** What the notification toggle can honestly promise on this device right now. */
+export function reminderNote(perm: NotifyPermission, ios: boolean, standalone: boolean): string {
+  if (perm === 'unsupported') {
+    return ios && !standalone
+      ? 'On iPhone and iPad, reminders become available once Tidy Isles is on your Home Screen (see “Install” below).'
+      : 'This browser cannot show notifications. The welcome card still catches you up whenever you open the game.';
+  }
+  if (perm === 'denied') return 'Notifications are switched off for Tidy Isles in your browser or phone settings. You can allow them there whenever you like.';
+  return '';
+}
+
+/** Opt-in reminders. The browser permission is asked for only by this toggle, never on its own. */
+function Reminders() {
+  const wanted = useComfort((s) => s.notifications);
+  const [perm, setPerm] = useState<NotifyPermission>(() => notificationPermission());
+  const [asking, setAsking] = useState(false);
+  const toast = useUI((s) => s.toast);
+  const on = wanted && perm === 'granted';
+  const note = reminderNote(perm, isIOS(), isStandalone());
+
+  const toggle = async () => {
+    if (on) {
+      useComfort.getState().setComfort({ notifications: false });
+      return;
+    }
+    setAsking(true);
+    const result = perm === 'granted' ? perm : await requestNotificationPermission();
+    setAsking(false);
+    setPerm(result);
+    if (result !== 'granted') return;
+    useComfort.getState().setComfort({ notifications: true });
+    syncBadge();
+    toast({ text: 'Reminders are on. They can reach you while Tidy Isles is open or resting in the background.', tone: 'success', ttlMs: 6000 });
+    checkMorning();
+  };
+
+  return (
+    <Section title="Reminders">
+      <div className="st-row">
+        <span className="st-row__label">Gentle notifications</span>
+        <Switch label="Gentle notifications" on={on} onToggle={() => void toggle()} testId="settings-notifications" describedBy="st-remind-note" disabled={asking || perm === 'unsupported'} />
+      </div>
+      <p className="st-note" id="st-remind-note" data-testid="settings-notifications-note">
+        When a quest has a time, a soft nudge at that time, and one good-morning note if things are waiting. Your browser will ask for permission
+        when you switch this on. <strong>The honest limit:</strong> Tidy Isles has no server, so reminders only arrive while the game is open or
+        still resting in the background. Once it is fully closed, nothing can be sent.
+      </p>
+      {note && (
+        <p className="st-note st-note--soft" data-testid="settings-notifications-status">
+          {note}
+        </p>
+      )}
+      {badgeSupported() && <p className="st-note st-note--soft">The app icon also shows how many quests are on Today, and clears when they are done.</p>}
+    </Section>
+  );
+}
+
+/** Install help: a button where the browser offers a prompt, steps on iPhone / iPad, nothing once installed. */
+function InstallHelp() {
+  const state = useSyncExternalStore(onInstallChange, installState, () => 'manual' as const);
+  const toast = useUI((s) => s.toast);
+  if (state === 'installed') return null;
+  return (
+    <Section title="Install">
+      {state === 'prompt' && (
+        <>
+          <p className="st-note">Put Tidy Isles on your home screen: it opens like an app, full screen, and works offline.</p>
+          <div className="st-actions">
+            <Button
+              data-testid="settings-install"
+              onClick={() =>
+                void promptInstall().then((r) => {
+                  if (r === 'accepted') toast({ text: 'Installed! Look for Tidy Isles with your other apps.', tone: 'success' });
+                })
+              }
+            >
+              <Icon name="download" size={18} /> Install app
+            </Button>
+          </div>
+        </>
+      )}
+      {state === 'ios' && (
+        <div data-testid="settings-install-ios">
+          <p className="st-note">Put Tidy Isles on your Home Screen: it opens full screen and works offline.</p>
+          <ol className="st-steps">
+            <li>
+              Tap <strong>Share</strong> <Icon name="upload" size={16} /> in Safari's toolbar.
+            </li>
+            <li>
+              Choose <strong>Add to Home Screen</strong>.
+            </li>
+            <li>
+              Tap <strong>Add</strong>.
+            </li>
+          </ol>
+        </div>
+      )}
+      {state === 'manual' && (
+        <p className="st-note" data-testid="settings-install-manual">
+          To install Tidy Isles, look for <strong>Install</strong> or <strong>Add to Home Screen</strong> in your browser's menu. It then opens
+          like an app and works offline.
+        </p>
+      )}
+    </Section>
+  );
+}
+
+/** "Last exported 3 days ago" for the save section. */
+export function lastExportText(lastExportAt: number | null, nowMs: number): string {
+  if (!lastExportAt) return 'No backup exported from this device yet.';
+  const days = Math.floor(Math.max(0, nowMs - lastExportAt) / 86_400_000);
+  return days === 0 ? 'Backup exported today.' : days === 1 ? 'Backup exported yesterday.' : `Backup exported ${days} days ago.`;
+}
+
 export function SettingsPanel() {
   const settings = useSettings((s) => s.settings);
   const update = useSettings((s) => s.update);
@@ -49,6 +198,9 @@ export function SettingsPanel() {
   const fileRef = useRef<HTMLInputElement>(null);
   const [resetStage, setResetStage] = useState<0 | 1 | 2>(0);
   const [busy, setBusy] = useState(false);
+
+  const leftHanded = useComfort((s) => s.leftHanded);
+  const lastExportAt = useComfort((s) => s.lastExportAt);
 
   const set = <K extends keyof Settings>(k: K, v: Settings[K]) => update({ [k]: v } as Partial<Settings>);
 
@@ -140,16 +292,29 @@ export function SettingsPanel() {
             </span>
           </div>
         ))}
+      </Section>
+
+      <Section title="Controls">
         <div className="st-row">
           <span className="st-row__label">Vibration</span>
-          <button type="button" role="switch" aria-checked={settings.haptics} aria-label="Vibration" className={`te-switch${settings.haptics ? ' is-on' : ''}`} onClick={() => set('haptics', !settings.haptics)}>
-            <span className="te-switch__track" aria-hidden="true">
-              <span className="te-switch__thumb" />
-            </span>
-            {settings.haptics ? 'On' : 'Off'}
-          </button>
+          <Switch label="Vibration" on={settings.haptics} onToggle={() => set('haptics', !settings.haptics)} testId="settings-haptics" />
         </div>
+        <div className="st-row">
+          <span className="st-row__label">Left-handed layout</span>
+          <Switch
+            label="Left-handed layout"
+            on={leftHanded}
+            onToggle={() => useComfort.getState().setComfort({ leftHanded: !leftHanded })}
+            testId="settings-left-handed"
+            describedBy="st-hand-note"
+          />
+        </div>
+        <p className="st-note st-note--soft" id="st-hand-note">
+          Left-handed moves the joystick and zoom to the right and the action, quests and + buttons to the left.
+        </p>
       </Section>
+
+      <Reminders />
 
       <Section title="Comfort">
         <Segmented
@@ -197,7 +362,14 @@ export function SettingsPanel() {
       <Section title="Your save">
         <p className="st-note">Everything stays on this device. Export a copy to move it or keep it safe.</p>
         <div className="st-actions">
-          <Button variant="secondary" data-testid="settings-export" onClick={() => downloadSave()}>
+          <Button
+            variant="secondary"
+            data-testid="settings-export"
+            onClick={() => {
+              downloadSave();
+              noteExported(now());
+            }}
+          >
             <Icon name="download" size={18} /> Export save
           </Button>
           <label className={`ti-btn ti-btn--secondary st-file${busy ? ' is-busy' : ''}`}>
@@ -216,6 +388,9 @@ export function SettingsPanel() {
             <Icon name="undo" size={18} /> Restore backup
           </Button>
         </div>
+        <p className="st-note st-note--soft" data-testid="settings-last-export">
+          {lastExportText(lastExportAt, now())}
+        </p>
         {restoreTarget && (
           <div className="st-confirm" role="alertdialog" aria-label="Restore backup">
             <p>
@@ -233,6 +408,8 @@ export function SettingsPanel() {
           </div>
         )}
       </Section>
+
+      <InstallHelp />
 
       <Section title="Start over">
         <div className="st-actions">

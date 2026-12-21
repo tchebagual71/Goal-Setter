@@ -3,6 +3,7 @@ import { useFrame } from '@react-three/fiber';
 import { useRef, type ReactNode } from 'react';
 import type * as THREE from 'three';
 import { inputState } from '../../core/input';
+import { CharacterShading } from '../../core/three/CharacterShading';
 import { dampFactor, facingFor, inputToWorld, RUN_SPEED, turnToward, WALK_SPEED } from '../camera';
 import { moveOnIsland } from '../collision';
 import { getIslandData } from '../gen/island';
@@ -107,5 +108,9 @@ export function PlayerController({ children }: { children?: ReactNode }) {
     }
   });
 
-  return <group ref={group}>{children}</group>;
+  return (
+    <group ref={group}>
+      <CharacterShading>{children}</CharacterShading>
+    </group>
+  );
 }

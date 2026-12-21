@@ -68,13 +68,12 @@ describe('line selection & tokens', () => {
 
   it('reaction context follows priority', () => {
     const r = (o: Parameters<typeof fixtureRecord>[0]) => fixtureRecord(o);
-    expect(reactionContext(r({ size: 'L', wasOverdue: true }), true)).toBe('goalCompleted');
-    expect(reactionContext(r({ size: 'L', wasOverdue: true }), false)).toBe('bigTaskCompleted');
-    expect(reactionContext(r({ wasOverdue: true, reward: fixtureReward({ tasksToday: 5 }) }), false)).toBe('overdueCleared');
-    expect(reactionContext(r({ reward: fixtureReward({ tasksToday: 4 }) }), false)).toBe('comboHigh');
-    expect(reactionContext(r({ reward: fixtureReward({ tasksToday: 1, streakDays: 3 }) }), false)).toBe('streak');
-    expect(reactionContext(r({ reward: fixtureReward({ tasksToday: 1, streakDays: 1 }) }), false)).toBe('firstTaskToday');
-    expect(reactionContext(r({ reward: fixtureReward({ tasksToday: 2, streakDays: 5 }) }), false)).toBe('taskCompleted');
+    expect(reactionContext(r({ size: 'L', wasOverdue: true }))).toBe('bigTaskCompleted');
+    expect(reactionContext(r({ wasOverdue: true, reward: fixtureReward({ tasksToday: 5 }) }))).toBe('overdueCleared');
+    expect(reactionContext(r({ reward: fixtureReward({ tasksToday: 4 }) }))).toBe('comboHigh');
+    expect(reactionContext(r({ reward: fixtureReward({ tasksToday: 1, streakDays: 3 }) }))).toBe('streak');
+    expect(reactionContext(r({ reward: fixtureReward({ tasksToday: 1, streakDays: 1 }) }))).toBe('firstTaskToday');
+    expect(reactionContext(r({ reward: fixtureReward({ tasksToday: 2, streakDays: 5 }) }))).toBe('taskCompleted');
   });
 
   it('detects birthdays', () => {

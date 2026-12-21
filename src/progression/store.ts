@@ -383,7 +383,7 @@ function claimBlossomReward(index: number, choice: string): boolean {
     set({ coins: get().coins + nonNeg(reward.coins) });
     emitWallet();
     bus.emit('ui:sfx', { name: 'coin' });
-    useUI.getState().toast({ text: `Star Blossom ${index} burst into ${nonNeg(reward.coins)} coins!`, tone: 'reward', ttlMs: 5000 });
+    // The celebration card for a coin blossom is shown by juice (it watches this claim).
   }
   return true;
 }

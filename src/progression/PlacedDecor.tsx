@@ -1,16 +1,17 @@
 /** r3f: placed decor on the current island, plus the ghost preview and grid overlay while decorating. */
 import type { ThreeEvent } from '@react-three/fiber';
-import { memo, useEffect, useMemo } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
+import { blobGeometry, noRaycast, shadowMaterial } from '../core/three/decals';
 import { PrimitiveModel } from '../core/three/PrimitiveModel';
 import { toonMaterial } from '../core/three/toon';
-import type { IslandLayout, PlaceId, PlacedItem } from '../core/types';
+import type { BuiltLandmark, IslandLayout, PlaceId, PlacedItem } from '../core/types';
 import { useUI } from '../core/ui-store';
 import { heightAt, useWorld } from '../world';
-import { itemById } from './content-source';
+import { itemById, landmarkById } from './content-source';
 import { useDecor } from './decor-store';
 import { footprintCells, footprintCenter, type Rot } from './placement';
-import { decorAreaOf, useProgress } from './store';
+import { decorAreaOf, LANDMARK_SCALE, landmarkPosition, useProgress } from './store';
 
 /** Ground height under a placement: island terrain, or the home's flat floor. */
 function groundY(place: PlaceId, x: number, z: number): number {
@@ -107,14 +108,63 @@ function Ghost() {
   );
 }
 
+/* ---------------- contact shadows ---------------- */
+
+const _m = new THREE.Matrix4();
+const _q = new THREE.Quaternion();
+const _p = new THREE.Vector3();
+const _s = new THREE.Vector3();
+
+/**
+ * Soft blob shadows under every placed item and built landmark of this place: one InstancedMesh, one draw call.
+ * Both stand on flattened ground (garden, landmark slots, the home floor), so a flat scaled blob is enough.
+ * Matrices are written when the lists change, never per frame.
+ */
+function GroundShadows({ place, items, landmarks, hiddenUid }: { place: PlaceId; items: PlacedItem[]; landmarks: BuiltLandmark[]; hiddenUid: string | null }) {
+  const ref = useRef<THREE.InstancedMesh>(null);
+  const total = items.length + landmarks.length;
+  // Capacity grows in steps so adding one item rarely rebuilds the mesh.
+  const capacity = Math.max(16, Math.ceil(total / 16) * 16);
+  useLayoutEffect(() => {
+    const mesh = ref.current;
+    if (!mesh) return;
+    let n = 0;
+    const put = (x: number, y: number, z: number, rx: number, rz: number) => {
+      _m.compose(_p.set(x, y, z), _q.identity(), _s.set(rx, 1, rz));
+      mesh.setMatrixAt(n++, _m);
+    };
+    for (const p of items) {
+      const fp = itemById(p.itemId)?.model?.footprint;
+      if (!fp || p.uid === hiddenUid) continue;
+      const c = footprintCenter(fp, p.x, p.z, p.rot);
+      const turned = p.rot % 2 === 1;
+      put(c.x, groundY(place, c.x, c.z) + 0.035, c.z, ((turned ? fp[1] : fp[0]) / 2) * 1.12, ((turned ? fp[0] : fp[1]) / 2) * 1.12);
+    }
+    for (const lm of landmarks) {
+      const fp = landmarkById(lm.landmarkId)?.model.footprint ?? [2, 2];
+      const pos = landmarkPosition(lm);
+      const r = (Math.max(fp[0], fp[1]) * LANDMARK_SCALE) / 2;
+      put(pos.x, groundY(place, pos.x, pos.z) + 0.04, pos.z, r * 1.12, r * 1.02);
+    }
+    mesh.count = n;
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.computeBoundingSphere();
+  }, [place, items, landmarks, hiddenUid, capacity]);
+  if (total === 0) return null;
+  return <instancedMesh key={capacity} ref={ref} args={[blobGeometry(), shadowMaterial(), capacity]} renderOrder={2} name="decor-shadows" raycast={noRaycast} />;
+}
+
 export function PlacedDecor() {
   const island = useWorld((s): PlaceId => (s.location === 'home' ? 'home' : s.currentIsland));
   const placed = useProgress((s) => s.placed);
   const decorating = useUI((s) => s.decorating);
   const movingUid = useDecor((s) => (s.mode === 'moving' ? s.uid : null));
   const mine = useMemo(() => placed.filter((p) => p.islandId === island), [placed, island]);
+  const allLandmarks = useProgress((s) => s.landmarks);
+  const landmarks = useMemo(() => (island === 'home' ? [] : allLandmarks.filter((l) => l.islandId === island)), [allLandmarks, island]);
   return (
     <group name="placed-decor">
+      <GroundShadows place={island} items={mine} landmarks={landmarks} hiddenUid={movingUid} />
       {mine.map((p) => (p.uid === movingUid ? null : <PlacedModel key={p.uid} p={p} interactive={decorating} />))}
       {decorating && <DecorGrid islandId={island} />}
       {decorating && <Ghost />}

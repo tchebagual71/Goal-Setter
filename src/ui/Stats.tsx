@@ -4,8 +4,8 @@ import { addDays, weekdayOf } from '../core/time';
 import { TASK_CATEGORIES } from '../core/types';
 import { CoinIcon, Panel, StarIcon } from '../core/ui/kit';
 import { levelForXp, useProgress } from '../progression';
-import { GOAL_COMPLETE_REWARD, selectStats, tasksCompletedOn, useQuests, type QuestsData } from '../quests';
-import { CATEGORY_LABEL, WEEKDAY_SHORT, useToday } from './hooks';
+import { buildHeatMap, GOAL_COMPLETE_REWARD, HEATMAP_WEEKS, selectStats, tasksCompletedOn, useQuests, type HeatCell, type QuestsData } from '../quests';
+import { CATEGORY_LABEL, WEEKDAY_LONG, WEEKDAY_SHORT, pluralize, useToday } from './hooks';
 import { CATEGORY_ICON, Icon } from './icons';
 
 /** Coins paid for each level-up (GDD §5.3). Progression pays it once per level and records how far in `levelRewardedUpTo`. */
@@ -104,6 +104,8 @@ export function StatsPanel() {
         </svg>
       </figure>
 
+      <CompletionHeatMap dailyCounts={qs.dailyCounts} today={today} />
+
       <h3 className="ql-section">By category</h3>
       <ul className="sx-cats">
         {TASK_CATEGORIES.map((c) => (
@@ -120,5 +122,90 @@ export function StatsPanel() {
         ))}
       </ul>
     </Panel>
+  );
+}
+
+function longDate(day: string): string {
+  const [y, m, d] = day.split('-').map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
+}
+function shortDate(day: string): string {
+  const [y, m, d] = day.split('-').map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
+
+/** What a cell says to a screen reader and in its tooltip: the date and the count, in words. */
+export function heatCellLabel(cell: HeatCell): string {
+  if (cell.future) return `${longDate(cell.day)}: still to come`;
+  return `${longDate(cell.day)}: ${cell.count === 0 ? 'nothing checked off' : `${pluralize(cell.count, 'task')} done`}${cell.today ? ' (today)' : ''}`;
+}
+
+/**
+ * A calendar of the last 12 weeks: one row per week, one column per weekday. Every day shows its count as a
+ * number (the shade only repeats it), and each cell carries the full date and count as its label.
+ */
+export function CompletionHeatMap({ dailyCounts, today }: { dailyCounts: Record<string, number>; today: string }) {
+  const map = useMemo(() => buildHeatMap(dailyCounts, today, HEATMAP_WEEKS), [dailyCounts, today]);
+  return (
+    <section className="sx-heat" aria-labelledby="sx-heat-title" data-testid="stats-heatmap">
+      <h3 className="ql-section" id="sx-heat-title">
+        Last {HEATMAP_WEEKS} weeks
+      </h3>
+      <p className="sx-heat__sum" data-testid="stats-heatmap-summary">
+        {map.total === 0
+          ? 'A fresh calendar. Every task you check off lights up its day.'
+          : `${pluralize(map.total, 'task')} done on ${pluralize(map.activeDays, 'day')}. Every one of them counts.`}
+      </p>
+      <table className="sx-heat__table">
+        <caption className="sr-only">Tasks completed per day over the last {HEATMAP_WEEKS} weeks, one row per week, oldest first</caption>
+        <thead>
+          <tr>
+            <th scope="col" className="sx-heat__corner">
+              <span className="sr-only">Week of</span>
+            </th>
+            {WEEKDAY_SHORT.map((d, i) => (
+              <th key={i} scope="col" className="sx-heat__wd" abbr={WEEKDAY_LONG[i]}>
+                <span aria-hidden="true">{d}</span>
+                <span className="sr-only">{WEEKDAY_LONG[i]}</span>
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {map.weeks.map((week) => (
+            <tr key={week[0].day}>
+              <th scope="row" className="sx-heat__week">
+                {shortDate(week[0].day)}
+              </th>
+              {week.map((c) => (
+                <td key={c.day} className="sx-heat__td">
+                  <span
+                    className={`sx-heat__cell sx-heat__cell--${c.level}${c.today ? ' is-today' : ''}${c.future ? ' is-future' : ''}`}
+                    data-testid="heat-cell"
+                    data-day={c.day}
+                    data-count={c.count}
+                    data-level={c.level}
+                    title={heatCellLabel(c)}
+                  >
+                    <span aria-hidden="true">{c.future ? '' : c.count > 0 ? (c.count > 99 ? '99+' : c.count) : '·'}</span>
+                    <span className="sr-only">{heatCellLabel(c)}</span>
+                  </span>
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="sx-heat__legend" aria-hidden="true">
+        <span>Quieter</span>
+        {[0, 1, 2, 3, 4].map((l) => (
+          <span key={l} className={`sx-heat__cell sx-heat__cell--${l} sx-heat__swatch`} />
+        ))}
+        <span>Busier</span>
+        <span className="sx-heat__legend-today">
+          <span className="sx-heat__cell sx-heat__cell--0 sx-heat__swatch is-today" /> Today
+        </span>
+      </p>
+    </section>
   );
 }

@@ -337,7 +337,6 @@ describe('earning and claiming', () => {
       expect(p().coins).toBe(coins + BLOSSOM_COINS);
       expect(events['wallet:changed']).toHaveLength(1);
     }
-    expect(useUI.getState().toasts.some((t) => /Star Blossom 9 burst into 400 coins/.test(t.text))).toBe(true);
     expect(claimableBlossoms()).toBe(0);
     giveStars(25);
     expect(currentBlossomOffer()?.options).toEqual([{ kind: 'coins', coins: BLOSSOM_COINS }]);

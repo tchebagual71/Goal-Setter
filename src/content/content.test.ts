@@ -10,6 +10,13 @@ import {
   STARTER_OUTFIT_IDS,
   TOOL_ITEM_IDS,
   UNIVERSAL_TOKENS,
+  FRIENDSHIP_TIERS,
+  MIN_FRIENDSHIP_LINES,
+  SOCIAL,
+  birthdayLines,
+  friendshipKeepsake,
+  friendshipLines,
+  keepsakeItemIds,
   dropTable,
   fillTokens,
   getIsland,
@@ -183,5 +190,74 @@ describe('coverage', () => {
     for (const spot of ['bug', 'fish', 'dig', 'flower'] as const) {
       expect(itemsByCategory('collectible').filter((i) => i.spot === spot).length).toBeGreaterThanOrEqual(6);
     }
+  });
+});
+
+describe('friendship milestones and birthdays', () => {
+  it('every villager has their own lines for every tier, a gift line per milestone and birthday lines', () => {
+    expect(FRIENDSHIP_TIERS.map((t) => t.hearts)).toEqual([3, 6, 10]);
+    const all: string[] = [];
+    for (const v of CONTENT.villagers) {
+      const f = friendshipLines(v.id)!;
+      for (const t of FRIENDSHIP_TIERS) {
+        expect(f[t.id].length, `${v.id} ${t.id}`).toBeGreaterThanOrEqual(MIN_FRIENDSHIP_LINES);
+        all.push(...f[t.id]);
+      }
+      expect(f.gifts).toHaveLength(FRIENDSHIP_TIERS.length);
+      for (const g of f.gifts) expect(g).toContain('{item}');
+      all.push(...f.gifts);
+      const b = birthdayLines(v.id)!;
+      expect(b.keepsake).toContain('{item}');
+      all.push(b.greeting, b.wish, b.party, b.keepsake);
+    }
+    expect(new Set(all).size).toBe(all.length);
+    for (const text of all) {
+      expect(text.length).toBeLessThanOrEqual(140);
+      expect(fillTokens(text, { player: 'Ada', villager: 'V', island: 'Sprout Cove', catchphrase: 'yay', item: 'a thing' })).not.toMatch(/[{}]/);
+    }
+  });
+
+  it('keepsakes are real items that can only come from a friend', () => {
+    const ids = keepsakeItemIds();
+    expect(ids.size).toBe(8 * 3 + SOCIAL.birthdayKeepsakes.length);
+    for (const id of ids) {
+      const it = getItem(id)!;
+      expect(it, id).toBeDefined();
+      expect(it.sources).toEqual(['quest']);
+      expect(it.price).toBe(0);
+    }
+    expect(dropTable().some((i) => ids.has(i.id))).toBe(false);
+    expect(giftTable().some((i) => ids.has(i.id))).toBe(false);
+    for (const v of CONTENT.villagers) {
+      const mine = FRIENDSHIP_TIERS.map((_, i) => friendshipKeepsake(v, i));
+      expect(new Set(mine).size).toBe(3);
+      for (const id of mine) expect(ids.has(id!)).toBe(true);
+    }
+  });
+
+  it('the validator covers friendship and birthday content', () => {
+    const pemmi = SOCIAL.friendship.v_pemmi!;
+    const broken = {
+      ...SOCIAL,
+      friendship: { ...SOCIAL.friendship, v_pemmi: { ...pemmi, friend: ['Only one, {nobody}.'], gifts: ['No token here.', pemmi.gifts[1], 'x'.repeat(150) + '{item}'] as [string, string, string] } },
+      birthdays: { ...SOCIAL.birthdays, v_rufflo: { ...SOCIAL.birthdays.v_rufflo!, greeting: '' }, v_nobody: SOCIAL.birthdays.v_pemmi! },
+      keepsakes: { ...SOCIAL.keepsakes, shy: ['tool_net', 'decor_nope', 'decor_nope'] as [string, string, string] },
+      birthdayKeepsakes: ['decor_birthday_cake_slice']
+    };
+    const problems = validateContent(CONTENT, broken);
+    const has = (part: string) => problems.some((p) => p.includes(part));
+    expect(has('v_pemmi: 1 friend lines')).toBe(true);
+    expect(has('{nobody}')).toBe(true);
+    expect(has('must name the keepsake with {item}')).toBe(true);
+    expect(has('friendship gift line v_pemmi[2]: text must be 1-140 chars')).toBe(true);
+    expect(has('birthday line v_rufflo.greeting: missing text')).toBe(true);
+    expect(has('birthday lines for unknown villager v_nobody')).toBe(true);
+    expect(has("keepsake tool_net must have sources ['quest']")).toBe(true);
+    expect(has('keepsake item decor_nope missing')).toBe(true);
+    expect(has('tiers must give different items')).toBe(true);
+    expect(has('need at least 2 birthday keepsakes')).toBe(true);
+    // An item with the keepsake source that no villager gives is caught too.
+    expect(has('quest source but not a catalog milestone or a keepsake')).toBe(true);
+    expect(validateContent(CONTENT, SOCIAL)).toEqual([]);
   });
 });

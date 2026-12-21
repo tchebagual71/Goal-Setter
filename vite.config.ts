@@ -18,18 +18,47 @@ export default defineConfig({
         background_color: '#fdf6e9',
         display: 'standalone',
         orientation: 'any',
+        // Relative so the game also installs from a subfolder. `id` pins the app's identity to its folder,
+        // whatever happens to start_url later.
+        id: './',
         start_url: './',
         scope: './',
+        categories: ['productivity', 'lifestyle', 'games'],
         icons: [
           { src: 'icon-192.png', sizes: '192x192', type: 'image/png' },
           { src: 'icon-512.png', sizes: '512x512', type: 'image/png' },
           { src: 'icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
           { src: 'icon.svg', sizes: 'any', type: 'image/svg+xml' }
-        ]
+        ],
+        // Long-press the app icon. Both are handled at boot by src/ui/launch.ts (and the query is removed).
+        shortcuts: [
+          {
+            name: 'Add a task',
+            short_name: 'Add task',
+            description: 'Open quick-add to put a task in your quest log',
+            url: './?add=1',
+            icons: [{ src: 'icon-192.png', sizes: '192x192', type: 'image/png' }]
+          },
+          {
+            name: 'Quest log',
+            short_name: 'Quests',
+            description: 'Open your quest log',
+            url: './?quests=1',
+            icons: [{ src: 'icon-192.png', sizes: '192x192', type: 'image/png' }]
+          }
+        ],
+        // "Share to Tidy Isles" from another app: the shared text arrives as a prefilled quick-add.
+        share_target: {
+          action: './',
+          method: 'GET',
+          params: { title: 'title', text: 'text', url: 'url' }
+        }
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,webmanifest}'],
-        maximumFileSizeToCacheInBytes: 5 * 1024 * 1024
+        maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+        // Notification taps (focus the game, open the quest log): public/sw-notify.js.
+        importScripts: ['sw-notify.js']
       }
     })
   ],

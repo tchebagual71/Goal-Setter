@@ -1,22 +1,34 @@
 /**
  * Bus wiring for the villagers module (idempotent).
  */
-import type { CompletionRecord, DialogueContext, VillagerId } from '../core/types';
+import type { CompletionRecord, DialogueContext, Goal, VillagerId } from '../core/types';
 import { bus } from '../core/events';
+import { getSettings } from '../core/settings';
 import { useUI } from '../core/ui-store';
+import { confettiRain, sparkleAt } from '../juice';
 import { playerRuntime } from '../world';
 import { env, findVillager } from './env';
-import { reactionContext } from './logic/lines';
-import { excite, nearestVillager, useBubbles, villagerRuntime } from './reactions';
-import { handleCompleted, handleUncompleted, lineFor, offerFromNewVillager, useVillagers } from './store';
+import { fillLine, reactionContext } from './logic/lines';
+import { cheer, excite, nearestVillager, startPartyHops, useBubbles, useEmotes, villagerRuntime, villagersNear } from './reactions';
+import { baseTokens, catchUpMilestones, handleCompleted, handleUncompleted, lineFor, offerFromNewVillager, useVillagers, type MilestoneGift } from './store';
 
 /** Distance within which a villager is considered "in view" for reactions. */
 const VIEW_RADIUS = 14;
+/** A goal's cheer line waits for its celebration card to close, but never longer than this. */
+const GOAL_CHEER_FALLBACK_MS = 9000;
 
 /** Pick the villager that should react: nearest within view, else nearest present on the island. */
 export function pickReactor(): VillagerId | null {
   const near = nearestVillager(playerRuntime.x, playerRuntime.z, VIEW_RADIUS) ?? nearestVillager(playerRuntime.x, playerRuntime.z);
   return near?.id ?? null;
+}
+
+/** Everyone who can see the player right now, nearest first (at least the nearest villager on the island). */
+export function pickCrowd(): VillagerId[] {
+  const near = villagersNear(playerRuntime.x, playerRuntime.z, VIEW_RADIUS);
+  if (near.length > 0) return near;
+  const one = pickReactor();
+  return one ? [one] : [];
 }
 
 /** Show a speech bubble line from a villager (they hop and turn to the player). */
@@ -29,15 +41,114 @@ export function villagerSays(id: VillagerId, context: DialogueContext, extra?: R
   return text;
 }
 
-function reactToCompletion(record: CompletionRecord, goalCompleted: boolean): void {
+function reactToCompletion(record: CompletionRecord): void {
   if (useVillagers.getState().talkingTo) return;
   const id = pickReactor();
   if (!id) return;
-  villagerSays(id, reactionContext(record, goalCompleted), {
+  villagerSays(id, reactionContext(record), {
     task: record.taskTitle,
     count: String(Math.max(1, record.reward.tasksToday)),
     streak: String(Math.max(1, record.reward.streakDays))
   });
+}
+
+/* ---------------- a goal was built ---------------- */
+
+/**
+ * The moment the player confirms a goal, everyone nearby jumps for joy (hop + star emote). Returns who cheered.
+ */
+export function celebrateGoalBuilt(): VillagerId[] {
+  const crowd = pickCrowd();
+  for (const id of crowd) cheer(id, 'star');
+  return crowd;
+}
+
+/**
+ * The cheer line, said once the goal's celebration card is out of the way: the nearest villager names the
+ * goal; when the landmark stands on this island the next one along admires it. Returns the speakers.
+ */
+export function cheerGoalBuilt(goal: Pick<Goal, 'title' | 'islandId'>): VillagerId[] {
+  if (useVillagers.getState().talkingTo) return [];
+  const crowd = pickCrowd();
+  if (crowd.length === 0) return [];
+  const speakers: VillagerId[] = [];
+  if (villagerSays(crowd[0], 'goalCompleted', { task: goal.title }) !== null) speakers.push(crowd[0]);
+  useEmotes.getState().show(crowd[0], 'star');
+  crowd.slice(1).forEach((id, i) => {
+    if (i === 0 && goal.islandId === env.currentIsland() && villagerSays(id, 'landmark') !== null) speakers.push(id);
+    else cheer(id, i % 2 === 0 ? 'heart' : 'star');
+  });
+  return speakers;
+}
+
+/** Goals whose cheer line is still to come, with the timer that says it anyway if no celebration ends. */
+const pendingGoalCheers = new Map<string, { goal: Goal; timer: ReturnType<typeof setTimeout> }>();
+
+function flushGoalCheers(): void {
+  const waiting = [...pendingGoalCheers.values()];
+  pendingGoalCheers.clear();
+  for (const w of waiting) {
+    clearTimeout(w.timer);
+    cheerGoalBuilt(w.goal);
+  }
+}
+
+/** Goals cheered a moment ago (their landmark does not get a second, separate remark). */
+const cheeredGoals = new Set<string>();
+
+function onGoalBuilt(goal: Goal): void {
+  celebrateGoalBuilt();
+  cheeredGoals.add(goal.id);
+  setTimeout(() => cheeredGoals.delete(goal.id), GOAL_CHEER_FALLBACK_MS + 2000);
+  const old = pendingGoalCheers.get(goal.id);
+  if (old) clearTimeout(old.timer);
+  pendingGoalCheers.set(goal.id, {
+    goal,
+    timer: setTimeout(() => {
+      pendingGoalCheers.delete(goal.id);
+      cheerGoalBuilt(goal);
+    }, GOAL_CHEER_FALLBACK_MS)
+  });
+}
+
+/* ---------------- friendship & birthdays ---------------- */
+
+/** Old saves: milestones that the hearts had already earned arrive together, announced once. */
+export function announceCatchUp(gifts: readonly MilestoneGift[]): void {
+  if (gifts.length === 0) return;
+  const friends = new Set(gifts.map((g) => g.villagerId)).size;
+  const keepsakes = gifts.filter((g) => g.itemId).length;
+  const what = keepsakes === 1 ? 'a keepsake' : `${keepsakes} keepsakes`;
+  const who = friends === 1 ? (findVillager(gifts[0].villagerId)?.name ?? 'A friend') : `${friends} friends`;
+  useUI.getState().toast({
+    text: keepsakes > 0 ? `${who} saved ${what} for you. ${keepsakes === 1 ? 'It is' : 'They are'} in your bag!` : `${who} ${friends === 1 ? 'is' : 'are'} glad you are friends!`,
+    tone: 'reward',
+    ttlMs: 8000,
+    action: { label: 'See friends', run: () => useUI.getState().openPanel('villagerQuests', { tab: 'friends' }) }
+  });
+}
+
+/** The birthday quest was claimed: the island throws a party. */
+function throwParty(villagerId: VillagerId): void {
+  const def = findVillager(villagerId);
+  if (!def) return;
+  const reduced = getSettings().reducedMotion;
+  if (typeof window !== 'undefined') {
+    if (reduced) sparkleAt(window.innerWidth / 2, window.innerHeight * 0.35, 10);
+    else confettiRain(70);
+  }
+  const here = def.islandId === env.currentIsland() && !!villagerRuntime.get(villagerId)?.present;
+  if (!here) {
+    useUI.getState().toast({ text: `${def.name}'s birthday party has started, thanks to you!`, tone: 'reward', ttlMs: 5000 });
+    return;
+  }
+  startPartyHops();
+  for (const id of villagerRuntime.keys()) cheer(id, id === villagerId ? 'heart' : 'note');
+  // In a conversation the birthday villager says it in person; otherwise in a bubble.
+  if (!useVillagers.getState().talkingTo) {
+    const line = env.birthdayLines(villagerId)?.party;
+    if (line) useBubbles.getState().show(villagerId, fillLine(line, baseTokens(def)), 'birthday', 4200);
+  }
 }
 
 const HOME_STAGE_WORDS = ['plot', 'foundation', 'timber frame', 'cozy cottage'] as const;
@@ -48,26 +159,24 @@ export function initVillagers(): void {
   if (initialized) return;
   initialized = true;
 
-  const completedGoals = new Set<string>();
-  bus.on('goal:completed', ({ goal }) => {
-    completedGoals.add(goal.id);
-  });
-
   bus.on('task:completed', ({ task, record }) => {
     handleCompleted(record, task);
-    // Defer so a goal:completed emitted right after this completion can raise the reaction priority.
-    setTimeout(() => {
-      const goalDone = !!record.goalId && completedGoals.has(record.goalId);
-      if (record.goalId) completedGoals.delete(record.goalId);
-      reactToCompletion(record, goalDone);
-    }, 60);
+    // After the celebration has started, so the bubble is not the first thing on screen.
+    setTimeout(() => reactToCompletion(record), 60);
   });
 
   bus.on('task:uncompleted', ({ record }) => handleUncompleted(record));
 
+  // Goals are built by the player's own confirmation, so this arrives on its own (not with a task).
+  bus.on('goal:completed', ({ goal }) => onGoalBuilt(goal));
+  bus.on('celebration:end', ({ kind }) => {
+    if (kind === 'goal' && pendingGoalCheers.size > 0) setTimeout(flushGoalCheers, 250);
+  });
+
   const refresh = () => {
     useVillagers.getState().endTalk();
     useVillagers.getState().refreshDaily();
+    announceCatchUp(catchUpMilestones());
   };
   bus.on('save:loaded', refresh);
   bus.on('save:imported', refresh);
@@ -85,6 +194,11 @@ export function initVillagers(): void {
     if (!fromVillagerId) return;
     const def = findVillager(fromVillagerId);
     if (!def) return;
+    // A friendship keepsake comes with the villager's own words (on its card and in the chat).
+    if (env.isKeepsake(itemId)) {
+      cheer(fromVillagerId, 'heart');
+      return;
+    }
     const item = env.itemName(itemId);
     const rt = villagerRuntime.get(fromVillagerId);
     if (def.islandId === env.currentIsland() && rt?.present) {
@@ -97,6 +211,8 @@ export function initVillagers(): void {
   bus.on('landmark:built', ({ landmark }) => {
     if (landmark.islandId !== env.currentIsland()) return;
     setTimeout(() => {
+      // Built for a goal that was just confirmed: the goal cheer covers it (a second villager admires the landmark).
+      if (cheeredGoals.has(landmark.goalId) || useVillagers.getState().talkingTo) return;
       const id = pickReactor();
       if (id) villagerSays(id, 'landmark');
     }, 400);
@@ -120,4 +236,15 @@ export function initVillagers(): void {
       action: { label: 'Claim', run: () => useUI.getState().openPanel('villagerQuests') }
     });
   });
+
+  useVillagers.subscribe((s, p) => {
+    if (s.party && s.party.key !== p.party?.key) throwParty(s.party.villagerId);
+  });
+}
+
+/** Tests: forget goals whose cheer line is still pending. */
+export function __clearPendingGoalCheers(): void {
+  for (const w of pendingGoalCheers.values()) clearTimeout(w.timer);
+  pendingGoalCheers.clear();
+  cheeredGoals.clear();
 }

@@ -4,6 +4,7 @@
 import type { DayKey, DialogueContext, Season, VillagerQuest } from '../../core/types';
 import type { Rng } from '../../core/rng';
 import { daysBetween, timeOfDayContext } from '../../core/time';
+import { isBirthdayQuest } from './birthdays';
 import type { Tokens } from './lines';
 
 export interface DialogueChoice {
@@ -25,10 +26,18 @@ export interface ConversationInput {
   /** This villager's quest for today that is still in progress, if any (it tracks by itself). */
   active: VillagerQuest | null;
   rng: Rng;
+  /** The villager's own birthday greeting (already filled); the generic birthday line is used without it. */
+  birthdayGreeting?: string | null;
+  /** How the villager introduces their birthday quest (already filled). */
+  birthdayWish?: string | null;
+  /** A friendship milestone reached with this very chat: what the villager says, then what the player got. */
+  milestone?: string[] | null;
+  /** A line only friends get to hear (already filled), said after the opening. */
+  bond?: string | null;
 }
 
 export interface ConversationStep {
-  context: DialogueContext | 'questDetail';
+  context: DialogueContext | 'questDetail' | 'milestone' | 'friendship';
   text: string;
 }
 
@@ -43,11 +52,12 @@ export function rewardText(q: Pick<VillagerQuest, 'reward'>): string {
   const parts: string[] = [];
   if (q.reward.coins > 0) parts.push(`${q.reward.coins} coins`);
   if (q.reward.stars > 0) parts.push(`${q.reward.stars} star${q.reward.stars === 1 ? '' : 's'}`);
+  if (q.reward.items.length > 0) parts.push(q.reward.items.length === 1 ? 'a keepsake' : `${q.reward.items.length} keepsakes`);
   return parts.length ? parts.join(' + ') : 'a thank-you hug';
 }
 
 export function questDetail(q: VillagerQuest): string {
-  return `Bonus quest: ${q.title}. ${q.description} Reward: ${rewardText(q)}.`.replace(/\.\./g, '.');
+  return `${isBirthdayQuest(q) ? 'Birthday quest' : 'Bonus quest'}: ${q.title}. ${q.description} Reward: ${rewardText(q)}.`.replace(/\.\./g, '.');
 }
 
 /** How a quest that is still going is described: it counts on its own, including what is already done today. */
@@ -76,7 +86,9 @@ export function extraContext(input: Pick<ConversationInput, 'lastTalkDay' | 'tod
 export function buildConversation(input: ConversationInput, say: Say): Conversation {
   const steps: ConversationStep[] = [];
   const open = openingContext(input);
-  steps.push({ context: open, text: say(open) });
+  steps.push({ context: open, text: open === 'birthday' && input.birthdayGreeting ? input.birthdayGreeting : say(open) });
+  for (const text of input.milestone ?? []) steps.push({ context: 'milestone', text });
+  if (input.bond) steps.push({ context: 'friendship', text: input.bond });
   const extra = extraContext(input);
   if (extra) steps.push({ context: extra, text: say(extra) });
 
@@ -97,7 +109,8 @@ export function buildConversation(input: ConversationInput, say: Say): Conversat
     const left = Math.max(0, q.target - q.progress);
     if (input.lastTalkDay !== input.today) {
       // First chat of the day: the villager tells the player about the quest. Nothing to accept.
-      steps.push({ context: 'questOffer', text: say('questOffer', { count: String(q.target) }) });
+      const wish = isBirthdayQuest(q) ? input.birthdayWish : null;
+      steps.push({ context: 'questOffer', text: wish || say('questOffer', { count: String(q.target) }) });
       steps.push({ context: 'questDetail', text: `${questDetail(q)} ${trackingNote(q)}` });
     } else {
       steps.push({ context: 'questProgress', text: say('questProgress', { count: String(left) }) });

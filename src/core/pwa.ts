@@ -1,4 +1,8 @@
-/** Service worker registration (offline + installable). OWNER: lead (src/core). */
+/**
+ * Service worker registration (offline + installable). The install prompt, app icon badge and notification
+ * helpers live in ./platform.ts (re-exported here); they are kept apart so they can be imported without the
+ * build-time `virtual:pwa-register` module.
+ */
 import { saveNow } from './save';
 import { useUI } from './ui-store';
 
@@ -30,3 +34,5 @@ export function registerServiceWorker(): void {
     });
   });
 }
+
+export * from './platform';

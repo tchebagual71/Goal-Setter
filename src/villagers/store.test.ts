@@ -13,7 +13,7 @@ import { setFrozenTime } from '../core/time';
 import type { CompletionRecord, Task, VillagerQuest } from '../core/types';
 import { setVillagerEnv } from './env';
 import { FRIENDSHIP_MAX, claimableQuestCount, handleCompleted, handleUncompleted, offerFromNewVillager, sanitizePersisted, selectTrackedQuests, serializeVillagers, useVillagers } from './store';
-import { FIXTURE_GIFTS, FIXTURE_LINES, FIXTURE_TEMPLATES, fixtureRecord, fixtureVillager } from './testFixtures';
+import { FIXTURE_GIFTS, FIXTURE_LINES, FIXTURE_TEMPLATES, fixtureRecord, fixtureSocialEnv, fixtureVillager } from './testFixtures';
 
 const villagers = [fixtureVillager(), fixtureVillager({ id: 'v_two', name: 'Duo', species: 'fox', personality: 'grumpy' })];
 let openTasks: Task[] = [];
@@ -38,7 +38,7 @@ const talkThrough = () => {
 };
 
 function reset() {
-  useVillagers.setState({ quests: [], friendship: {}, lastTalkDay: {}, lastQuestDay: {}, dailyOfferDay: null, talkingTo: null, dialogue: null });
+  useVillagers.setState({ quests: [], friendship: {}, lastTalkDay: {}, lastQuestDay: {}, dailyOfferDay: null, milestones: {}, birthdayQuestDay: {}, party: null, talkingTo: null, dialogue: null });
 }
 
 beforeEach(() => {
@@ -46,6 +46,7 @@ beforeEach(() => {
   openTasks = [];
   completions = [];
   setVillagerEnv({
+    ...fixtureSocialEnv(),
     villagers: () => villagers,
     lines: () => FIXTURE_LINES,
     templates: () => FIXTURE_TEMPLATES,
@@ -176,7 +177,7 @@ describe('villagers store', () => {
     expect(questOf('v_test')?.status).toBe('complete');
 
     // The reward is granted on claim, once.
-    useVillagers.setState({ friendship: { v_test: 95 } });
+    useVillagers.setState({ friendship: { v_test: 95 }, milestones: { v_test: 3 } });
     useVillagers.getState().claimQuest(q.id);
     expect(questOf('v_test')?.status).toBe('claimed');
     expect(useVillagers.getState().friendship.v_test).toBe(FRIENDSHIP_MAX);
@@ -252,7 +253,7 @@ describe('villagers store', () => {
   });
 
   it('handles empty content gracefully', () => {
-    setVillagerEnv({ villagers: () => [], templates: () => [], lines: () => [], completionsOn: () => [], taskById: () => null });
+    setVillagerEnv({ ...fixtureSocialEnv(), villagers: () => [], templates: () => [], lines: () => [], completionsOn: () => [], taskById: () => null });
     useVillagers.getState().refreshDaily();
     useVillagers.getState().startTalk('v_missing');
     expect(useVillagers.getState().dialogue).toBeNull();
@@ -278,7 +279,7 @@ describe('villagers store', () => {
     expect(messy.lastTalkDay).toEqual({ a: '2026-06-15' });
     expect(messy.lastQuestDay).toEqual({});
     expect(messy.dailyOfferDay).toBeNull();
-    expect(sanitizePersisted(undefined)).toEqual({ quests: [], friendship: {}, lastTalkDay: {}, lastQuestDay: {}, dailyOfferDay: null });
+    expect(sanitizePersisted(undefined)).toEqual({ quests: [], friendship: {}, lastTalkDay: {}, lastQuestDay: {}, dailyOfferDay: null, milestones: {}, birthdayQuestDay: {} });
   });
 });
 

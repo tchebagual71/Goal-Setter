@@ -66,3 +66,24 @@ export function zoomFromWheel(distance: number, deltaY: number): number {
 export function zoomFromPinch(startDistance: number, ratio: number): number {
   return clampZoom(startDistance / Math.max(0.2, ratio));
 }
+
+/** The world camera's vertical field of view (degrees). */
+export const CAMERA_FOV = 32;
+
+/**
+ * How far (metres, toward −Z) the camera rig must slide for whatever it frames to move DOWN the screen by
+ * `fraction` of the screen height. Used to stage the avatar below a docked celebration card.
+ */
+export function stageShift(distance: number, pitch: number, fraction: number): number {
+  return (fraction * 2 * distance * Math.tan((CAMERA_FOV * Math.PI) / 360)) / Math.max(0.2, Math.sin(pitch));
+}
+
+/**
+ * Screen fraction to slide the avatar down so it clears a card whose bottom edge is at `cardBottom` px on a
+ * screen `height` px tall (the avatar normally stands at mid-screen). 0 when nothing needs to move; capped so
+ * the avatar never drops into the bottom controls.
+ */
+export function stageFraction(cardBottom: number, height: number): number {
+  if (!(height > 0) || !(cardBottom > 0)) return 0;
+  return Math.min(0.3, Math.max(0, (cardBottom + height * 0.13) / height - 0.5));
+}

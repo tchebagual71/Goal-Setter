@@ -302,7 +302,7 @@ describe('goals', () => {
     expect(q().goals[0]).toMatchObject({ status: 'active', rewardClaimed: false });
   });
 
-  it('a goal with no tasks is never ready; recurring goal steps spawn plain tasks', () => {
+  it('a goal with no tasks is never ready; a recurring goal step keeps its goal when it re-spawns', () => {
     const g = q().addGoal({ title: 'Habit', landmarkId: 'lm', islandId: 'blossom-key' });
     expect(isGoalReady(q(), g.id)).toBe(false);
     expect(q().completeGoal(g.id)).toBe(false);
@@ -310,8 +310,24 @@ describe('goals', () => {
     const t = q().addTask({ title: 'Meditate', goalId: g.id, recurrence: { kind: 'daily', interval: 1 } });
     const rec = q().completeTask(t.id);
     const spawned = q().tasks.find((x) => x.id === rec?.spawnedTaskId);
-    expect(spawned?.goalId).toBeNull();
+    expect(spawned?.goalId).toBe(g.id);
     expect(q().goals[0].status).toBe('active');
+    // The next occurrence is an open step of the goal, so the goal is not ready yet.
+    expect(isGoalReady(q(), g.id)).toBe(false);
+    expect(q().uncompleteTask(t.id)).toBe(true);
+    expect(q().tasks.filter((x) => x.goalId === g.id).map((x) => x.id)).toEqual([t.id]);
+  });
+
+  it('a recurring goal step with an end date lets the goal become ready after its last occurrence', () => {
+    const g = q().addGoal({ title: 'Course', landmarkId: 'lm', islandId: 'blossom-key' });
+    const t = q().addTask({ title: 'Lesson', goalId: g.id, dueDate: DAY, recurrence: { kind: "daily", interval: 1, until: addDays(DAY, 1) } });
+    const first = q().completeTask(t.id);
+    const second = q().tasks.find((x) => x.id === first?.spawnedTaskId);
+    expect(second).toMatchObject({ goalId: g.id, dueDate: addDays(DAY, 1) });
+    expect(isGoalReady(q(), g.id)).toBe(false);
+    const last = q().completeTask(second!.id);
+    expect(last?.spawnedTaskId).toBeNull();
+    expect(q().tasks.filter((x) => x.status === 'open')).toHaveLength(0);
     expect(isGoalReady(q(), g.id)).toBe(true);
   });
 

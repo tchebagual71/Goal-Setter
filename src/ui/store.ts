@@ -9,6 +9,7 @@ import { markDirty, registerSlice } from '../core/save';
 import { isValidDayKey } from '../core/time';
 import { TASK_CATEGORIES, type TaskCategory, type TaskDraft } from '../core/types';
 import { useUI } from '../core/ui-store';
+import { TASK_SORTS, type TaskSort } from '../quests';
 
 export const QUESTLOG_TABS = ['today', 'anytime', 'upcoming', 'all', 'goals', 'done'] as const;
 export type QuestLogTab = (typeof QUESTLOG_TABS)[number];
@@ -20,6 +21,8 @@ export type QuickAddDue = (typeof QUICK_ADD_DUE)[number];
 export interface UIPrefs {
   questLogTab: QuestLogTab;
   categoryFilter: CategoryFilter;
+  /** How open tasks are listed in the quest log (smart = each tab's own order). */
+  questLogSort: TaskSort;
   /** 0 welcome, 1 look, 2 guide, 3 add task, 4 complete it, 5 tips. */
   onboardingStep: number;
   /** Task created during onboarding step 3. */
@@ -36,6 +39,7 @@ export const ONBOARDING_STEPS = 6;
 export const DEFAULT_PREFS: UIPrefs = {
   questLogTab: 'today',
   categoryFilter: 'all',
+  questLogSort: 'smart',
   onboardingStep: 0,
   onboardingTaskId: null,
   quickAddDue: 'none',
@@ -58,6 +62,7 @@ function pickPrefs(s: UIPrefs): UIPrefs {
   return {
     questLogTab: s.questLogTab,
     categoryFilter: s.categoryFilter,
+    questLogSort: s.questLogSort,
     onboardingStep: s.onboardingStep,
     onboardingTaskId: s.onboardingTaskId,
     quickAddDue: s.quickAddDue,
@@ -75,6 +80,7 @@ export function sanitizePrefs(data: unknown): UIPrefs {
   if (typeof d.categoryFilter === 'string' && (d.categoryFilter === 'all' || (TASK_CATEGORIES as readonly string[]).includes(d.categoryFilter))) {
     out.categoryFilter = d.categoryFilter as CategoryFilter;
   }
+  if (typeof d.questLogSort === 'string' && (TASK_SORTS as readonly string[]).includes(d.questLogSort)) out.questLogSort = d.questLogSort as TaskSort;
   if (typeof d.onboardingStep === 'number' && Number.isFinite(d.onboardingStep)) {
     out.onboardingStep = Math.max(0, Math.min(ONBOARDING_STEPS - 1, Math.floor(d.onboardingStep)));
   }

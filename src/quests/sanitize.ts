@@ -19,6 +19,7 @@ import {
   type TaskCategory,
   type TaskSize
 } from '../core/types';
+import { cleanDueTime } from './dueTime';
 import { RARITY_ORDER } from './rewards';
 import { emptyCategoryCounts } from './selectors';
 import { freshStreak } from './streak';
@@ -91,6 +92,7 @@ export function cleanRecurrence(x: unknown): Recurrence | null {
   if (rec.kind === 'monthly' && typeof x.dayOfMonth === 'number' && Number.isInteger(x.dayOfMonth) && x.dayOfMonth >= 1 && x.dayOfMonth <= 31) {
     rec.dayOfMonth = x.dayOfMonth;
   }
+  if (isValidDayKey(x.until)) rec.until = x.until;
   return rec;
 }
 
@@ -118,11 +120,14 @@ export function parseTask(x: unknown): Task | null {
   if (!id || !title) return null;
   const status = x.status === 'done' ? 'done' : 'open';
   const createdAt = num(x.createdAt, 0);
+  const dueDate = cleanDue(x.dueDate);
+  const dueTime = dueDate ? cleanDueTime(x.dueTime) : undefined;
   return {
     id,
     title,
     notes: cleanNotes(x.notes),
-    dueDate: cleanDue(x.dueDate),
+    dueDate,
+    ...(dueTime ? { dueTime } : {}),
     category: isCategory(x.category) ? x.category : DEFAULT_CATEGORY,
     size: isSize(x.size) ? x.size : DEFAULT_SIZE,
     recurrence: cleanRecurrence(x.recurrence),

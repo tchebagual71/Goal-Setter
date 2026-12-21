@@ -1,12 +1,14 @@
 /** Bonus Quests panel: ready to claim, and today's quests with their progress (they track by themselves). */
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { VillagerQuest } from '../core/types';
-import { Button, CoinIcon, Panel, StarIcon } from '../core/ui/kit';
+import { Button, CoinIcon, Panel, StarIcon, Tabs } from '../core/ui/kit';
 import { useUI } from '../core/ui-store';
 import { todayKey } from '../core/time';
 import { env, findVillager } from './env';
+import { FriendsList } from './FriendsList';
+import { isBirthdayQuest } from './logic/birthdays';
 import { claimDaysLeft, itemChanceFor } from './logic/quests';
-import { useVillagers } from './store';
+import { isBestFriend, useVillagers } from './store';
 import { VillagerPortrait } from './VillagerPortrait';
 import './villagers.css';
 
@@ -25,7 +27,12 @@ function RewardChips({ q }: { q: VillagerQuest }) {
           <span className="sr-only"> {q.reward.stars === 1 ? 'star' : 'stars'}</span>
         </span>
       )}
-      {itemChanceFor(q, env.templates()) > 0 && <span className="ti-chip vq-chip-bonus">+ gift chance</span>}
+      {q.reward.items.length > 0 && q.status !== 'claimed' && <span className="ti-chip vq-chip-bonus">+ keepsake</span>}
+      {itemChanceFor(q, env.templates()) > 0 && (
+        <span className="ti-chip vq-chip-bonus" data-testid="vquest-gift-chance">
+          {isBestFriend(q.villagerId) ? '+ better gift chance' : '+ gift chance'}
+        </span>
+      )}
     </div>
   );
 }
@@ -34,11 +41,14 @@ function QuestCard({ q, children, note }: { q: VillagerQuest; children?: ReactNo
   const def = findVillager(q.villagerId);
   const pct = Math.round((Math.min(q.progress, q.target) / q.target) * 100);
   return (
-    <li className="vq-card ti-card" data-testid="vquest-card" data-quest-id={q.id} data-status={q.status}>
+    <li className={`vq-card ti-card ${isBirthdayQuest(q) ? 'vq-card--birthday' : ''}`} data-testid="vquest-card" data-quest-id={q.id} data-status={q.status}>
       <div className="vq-card__head">
         <VillagerPortrait villagerId={q.villagerId} size={46} />
         <div className="vq-card__titles">
-          <span className="vq-card__who">{def ? def.name : 'A neighbor'}</span>
+          <span className="vq-card__who">
+            {def ? def.name : 'A neighbor'}
+            {isBirthdayQuest(q) && <span className="vq-card__bday"> · Birthday</span>}
+          </span>
           <span className="vq-card__title">{q.title}</span>
         </div>
       </div>
@@ -68,9 +78,32 @@ export function VillagerQuestsPanel() {
   const ready = mine.filter((q) => q.status === 'complete');
   const active = mine.filter((q) => q.status === 'active' && q.expiresDay >= today);
   const empty = ready.length + active.length === 0;
+  const startTab = useUI((s) => s.params.tab);
+  const [tab, setTab] = useState<'quests' | 'friends'>(startTab === 'friends' ? 'friends' : 'quests');
+  // The friendship store is read here so the gift-odds chip follows a milestone reached while the panel is open.
+  useVillagers((s) => s.milestones);
 
   return (
     <Panel title="Bonus Quests" testId="vquests-panel">
+      <div className="vq-tabs" data-testid="vquests-tabs" data-tab={tab}>
+        <Tabs
+          label="Bonus quests and friends"
+          value={tab}
+          onChange={setTab}
+          tabs={[
+            { id: 'quests', label: 'Quests' },
+            { id: 'friends', label: 'Friends' }
+          ]}
+        />
+      </div>
+      {tab === 'friends' ? <FriendsList /> : <QuestsTab empty={empty} ready={ready} active={active} today={today} />}
+    </Panel>
+  );
+}
+
+function QuestsTab({ empty, ready, active, today }: { empty: boolean; ready: VillagerQuest[]; active: VillagerQuest[]; today: string }) {
+  return (
+    <>
       <p className="vq-intro">Neighbors' little challenges wrap your real tasks. They count by themselves all day, also the tasks you finished before saying hello. When one is done, claim the extra reward here or from the neighbor!</p>
       {empty && (
         <div className="ti-empty">
@@ -108,6 +141,6 @@ export function VillagerQuestsPanel() {
           </ul>
         </section>
       )}
-    </Panel>
+    </>
   );
 }

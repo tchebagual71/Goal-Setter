@@ -58,13 +58,27 @@ Voice: warm, playful, encouraging, short sentences. Villagers celebrate effort, 
 
 ## 4. Tasks, goals and the quest log
 
-**Task fields:** title, notes, due date (optional), category (home, work, health, learning, social,
+**Task fields:** title, notes, due date (optional) with an optional time of day, category (home, work, health, learning, social,
 errands, creative, self-care), size **S / M / L**, optional recurrence (daily, weekdays, weekly on chosen
-weekdays, monthly; every N), optional subtasks, optional goal, a sticky "Next up" pin, and an optional
+weekdays, monthly; every N; optional end date), optional subtasks, optional goal, a sticky "Next up" pin, and an optional
 "today" pin for one specific day.
 
 **Recurring tasks:** completing one records the completion and creates the next occurrence with the next
-due date (based on the due date, or today if none/overdue). Undo removes the spawned occurrence.
+due date (based on the due date, or today if none/overdue), the same time of day and the same goal. Undo removes
+the spawned occurrence. **Skip this time** (row menu or editor) moves the task to its next occurrence without
+completing it: no reward, and nothing happens to the streak; a toast offers "Put back". A series can have an
+**end date**; after its last occurrence nothing more is created, and nothing says so.
+
+**Due times:** a task can carry a time ("Today · 3:00 pm"). It orders the day and feeds reminders, nothing else:
+a time that has gone by is not "overdue" and is never shown differently. Only a task from an earlier *day* gets
+the gentle "ready when you are".
+
+**Typed dates:** in quick-add and in the editor's name field a date typed at the end (or start) of the name is
+understood: "Call dentist tomorrow 3pm", "Pay rent on the 14th", "Gym Friday", "Dentist Jan 5 at 9am", "in 3 days",
+"next week", "at noon". It is never applied behind the player's back: a chip shows what was understood
+("Tomorrow · 3:00 pm ✕"). Keeping it saves "Call dentist" with that date; removing it keeps the words in the name
+and sets no date. The reader is deliberately cautious, so names like "Read Friday Night Lights" or "Buy May
+flowers" are left alone.
 
 **Goals:** a title, notes, the landmark to build and the island to build it on. Tasks are attached to a goal.
 When a goal has at least one task and all its tasks are done it becomes **ready**: the goal card celebrates
@@ -74,8 +88,15 @@ one-step goal can't be farmed and a goal is never closed before the player has l
 task of a built goal reopens the goal, but the landmark and the one-time reward stay (never punish);
 confirming again doesn't pay twice.
 
-**Quest log tabs:** Today, Anytime, Upcoming, All, Goals, Done (today + history, each with an uncheck/undo).
-Category filter chips. Overdue tasks are shown in soft orange with "ready when you are".
+**Quest log tabs:** Today, Anytime, Upcoming, All, Goals, Done. Category filter chips. Overdue tasks are shown in
+soft orange with "ready when you are".
+
+- **Search:** one field above the tabs looks through names, notes and steps (and the history). It keeps filtering
+  as you switch tabs, every tab shows how many matches it holds, and a tab with none points to the ones that do.
+- **Sort:** open tasks can be listed Smart (each tab's own order, the default), by due date, by size (small first)
+  or newest first. The choice is remembered.
+- **Done is a real history:** everything finished, grouped by day ("Today · 3 done", "Yesterday", "Sat, Dec 19"),
+  newest first, a page at a time with "Show more"; the latest completion of a task keeps its undo.
 
 - **Today** is only what is due today, overdue, or pinned for today. Under it sits a short preview of Anytime
   (5 rows, "See all") so every task stays two taps from done.
@@ -221,8 +242,37 @@ toward celebrations. Day/night: some go home (fade out) late at night, sleepy on
 babble voice per character, tap to advance/skip. Lines chosen by context (time of day, season, recent
 completions, streak, birthday, outfit compliment) with token substitution. 300+ lines total.
 
-**Friendship:** talking (once per day) and completing their quests raise friendship hearts (0–10). Higher
-friendship unlocks extra lines and more generous gift odds.
+**Friendship:** hearts (0–10) grow only from real play: half a heart for the first chat of a day, a whole one
+for claiming that villager's bonus quest. They never shrink, and there is nothing to grind. Three milestones
+per villager:
+
+| Hearts | Milestone | What it gives |
+|---|---|---|
+| 3 | Friends | a keepsake + 3 new lines from that villager |
+| 6 | Close friends | a second keepsake + 3 more lines |
+| 10 | Best friends | a wearable keepsake + a best-friend line in every chat + slightly better gift odds on their bonus quests (+10 points, max 60 %) |
+
+Keepsakes are original items themed to the villager's personality (cheerful: Jar of Saved Confetti, High-Five
+Trophy, Sunshine Necklace; sleepy: Pocket Nap Pillow, Dream Jar Nightlight, Dozy Cloud Scarf; and so on for
+all eight). They cannot be bought, found or received any other way. Villagers of one personality share the
+items, but each hands theirs over in their own words. The moment: the villager says it in the chat, then a
+gift card shows the keepsake with their line. A milestone is given once and never taken back, whatever is
+undone later. A save from before milestones existed gets everything its hearts already earned at once, with
+a single quiet note ("2 friends saved 5 keepsakes for you") instead of a row of cards.
+Wherever hearts are shown (dialogue box, Friends tab) the way to the next milestone is spelled out
+("2 hearts to Close friends") with a small bar; hearts can be half full.
+
+**Birthdays:** on their birthday a villager wears a party hat, greets the player with their own birthday
+line and has a birthday wish instead of the usual bonus quest: finish any 2 tasks today. It counts by itself
+like every bonus quest (earlier tasks of the day included, undo exact). Claiming it starts a little party:
+confetti, everyone nearby hops, the villager cheers, and the player gets 60 coins, 1 star and a party
+keepsake (cake slice, balloons or party hats, changing each year). Missing it costs nothing; it just ends
+with the day. The Friends tab of the Bonus Quests panel lists the next birthdays. A 29 February birthday is
+kept on 28 February in other years.
+
+**Goal built:** when the player builds a finished goal, every villager in view hops with a little star
+emote right away; after the celebration the nearest one cheers by name of the goal and a second one admires
+the new landmark.
 
 **Reactions:** on every completion the nearest villager on the island hops, plays a happy emote, and shows a
 speech bubble line (`taskCompleted`, `bigTaskCompleted` for L, `streak`, `comboHigh`, `overdueCleared`...).
@@ -252,7 +302,9 @@ from under toasts.
   landmark slots, decor area. Gentle animated water around.
 - **Camera:** tilted fixed perspective (~50° pitch, narrow FOV 32°) following the player smoothly. Optional
   pinch/scroll zoom in a small range.
-- **Movement:** virtual joystick (touch, left half), tap-to-walk on ground, WASD/arrows (+Shift run).
+- **Movement:** floating virtual joystick (touch: it appears under the thumb anywhere in the lower corner on
+  the stick's side, with a resting ring as a hint; ~11 % dead zone and an eased response), tap-to-walk on
+  ground, WASD/arrows (+Shift run).
   Collisions with props, buildings, placed decor, landmarks, water edge.
 - **Day/night:** real local time drives sky color, sun direction/intensity, ambient light, lamps & window
   glow at night, fireflies at dusk, stars at night.
@@ -273,16 +325,41 @@ cheer (on completion), wave (on talk), sit. **Wardrobe** panel: owned outfit ite
   counter when ≥ 2 today. **Next-up chip** under it with a checkbox.
 - **Bottom right:** big **+** (quick-add) and **Quest Log** button with today's count badge (Today only:
   due, overdue or pinned; never the Anytime pile).
-- **Bottom left:** virtual joystick on touch devices.
+- **Ready-to-claim chip** in the HUD chip row whenever something waits in the Star Tree ("New island ready!",
+  "Star Blossom ready!", or a generic label; one word on phones). One tap opens the Star Tree.
+- **Bottom left:** virtual joystick on touch devices. A **left-handed** setting mirrors the joystick/zoom and
+  the action/quests/+ dock.
+- **Welcome-back card:** the world never changes while the player is away. On the first open of a new day (not
+  on a brand-new save, not during onboarding) one small card says what is on Today (count and the first
+  three titles), how the streak stands, today's bonus quests and anything ready to claim, with buttons
+  straight to the quest log, the Star Tree and Bonus Quests. Streak wording is always kind: a banked grace day
+  is "looking after" the streak, a streak that is not running is "a fresh start", and nothing is ever a
+  warning. The card is not a modal: tapping anywhere else puts it away and still does what the tap was for,
+  so adding a task stays two taps. Once per day.
 - **Contextual action button** (Talk / Shop / Travel / Use tool) when near something.
 - **Menu** (top-left button): Wardrobe, Shop, Catalog, Decorate, Star Tree, Travel, Bonus Quests, Stats,
   Settings. Badges for available unlocks / claimable quests.
 - **Toasts** for rewards and undo.
 - **Onboarding** (skippable, 5 steps): welcome → name + look → meet the guide villager → add your first
   task (suggestion chips) → complete it → celebration → claim your first star unlock hint.
-- **Settings:** volumes (master/music/sfx/voice), haptics, motion (auto/full/reduced), hemisphere, graphics
-  quality, text speed, export save, import save, restore backup, reset game (confirm).
-- **Stats:** tasks done (today/week/all), best streak, by category, goals completed, level, lifetime stars,
+- **Settings:** volumes (master/music/sfx/voice), controls (vibration, left-handed layout), reminders
+  (opt-in notifications), motion (auto/full/reduced), hemisphere, graphics quality, text speed, export save,
+  import save, restore backup, install help, reset game (confirm).
+- **Reminders (no backend, so with honest limits):** the app icon shows a badge with the number of Today
+  quests still open (where the platform supports it). Notifications are opt-in from Settings, and permission
+  is only requested by that switch: a soft note when a quest's due time arrives, and one good-morning note
+  when the game comes to the front in the morning with things waiting. Wording is an invitation ("ready
+  whenever you are"), never a demand. Tapping a notification opens the quest log. Reminders only work while
+  the game is open or still alive in the background; once it is fully closed nothing can be sent, and
+  Settings says exactly that.
+- **Backup nudge:** at most every 14 days of play, and only once the save has real content, the welcome card
+  carries one line offering to export a backup ("entirely up to you"), with "Not now".
+- **Installed app:** long-pressing the app icon offers "Add a task" and "Quest log"; sharing text to Tidy
+  Isles from another app opens quick-add with the text filled in. Settings → Install offers an install button
+  where the browser provides one and "Share → Add to Home Screen" steps on iPhone and iPad; it is hidden once
+  the game is installed.
+- **Stats:** tasks done (today/week/all), last 7 days, a 12-week calendar of completions (a number in every day,
+  so colour is never the only signal), best streak, by category, goals completed, level, lifetime stars,
   and coins earned from every source (tasks, goals, level-ups; never shown below the wallet balance).
 
 Accessibility: every control is a real button with a label; focus rings; panels trap focus and close on
@@ -302,7 +379,8 @@ Escape; color is never the only signal (icons + text); reduced motion disables s
 - **Babble voices:** per-character pitch/speed, syllable blips per typed letter.
 - **Music:** generative, gentle, per island mood; soft chords + melody + light percussion; changes subtly
   with time of day; ducks during dialogue and celebrations. Starts after first user gesture.
-- **Haptics:** `navigator.vibrate` patterns (light tick, success, big success), respecting settings.
+- **Haptics:** `navigator.vibrate` patterns (light tick, success, big success), respecting settings. Light
+  ticks on adding a task, ticking a checkbox, the action button and each zoom step.
 
 ## 12. Tech
 
@@ -317,4 +395,5 @@ cached, no per-frame React state updates (mutable refs + `useFrame`), geometry c
 ## 13. Content targets
 
 8 islands · 20 villagers · 150+ items (≥ 50 outfit pieces, ≥ 70 furniture/decor/plants/lighting,
-6 tools, ≥ 20 collectibles, 24 Star Blossom exclusives) · 8+ landmarks · 300+ dialogue lines · 16+ villager quest templates.
+6 tools, ≥ 20 collectibles, 24 Star Blossom exclusives, 27 keepsakes from friends and birthdays) · 8+ landmarks ·
+300+ dialogue lines plus 12 friendship lines and 4 birthday lines per villager · 16+ villager quest templates.

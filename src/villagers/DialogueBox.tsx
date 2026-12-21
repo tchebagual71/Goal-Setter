@@ -3,19 +3,18 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { bus } from '../core/events';
 import { inputState } from '../core/input';
 import { useSettings } from '../core/settings';
+import { todayKey } from '../core/time';
 import { useUI } from '../core/ui-store';
 import { duckMusic } from '../juice';
 import { labelInk } from './contrast';
+import { BondLine, Hearts, bondSummary, bondOf } from './Hearts';
 import { findVillager } from './env';
+import { isBirthdayOn } from './logic/birthdays';
 import { useBubbles } from './reactions';
 import { useVillagers, type DialogueChoice } from './store';
 import { useTypewriter } from './typewriter';
 import { VillagerFace } from './VillagerPortrait';
 import './villagers.css';
-
-function hearts(friendship: number): number {
-  return Math.floor(Math.max(0, Math.min(100, friendship)) / 10);
-}
 
 function restoreBlocked(): void {
   const ui = useUI.getState();
@@ -124,7 +123,7 @@ function DialogueInner() {
 
   const accent = def.colors.accent;
   const ink = labelInk(accent);
-  const h = hearts(friendship);
+  const bond = bondOf(friendship);
   const onChoose = (c: DialogueChoice) => {
     bus.emit('ui:sfx', { name: c.action === 'claimQuest' ? 'questComplete' : 'tap' });
     useVillagers.getState().choose(c);
@@ -138,14 +137,13 @@ function DialogueInner() {
             <VillagerFace def={def} size={44} />
           </span>
           <span className="dlg-tag__name">{def.name}</span>
-          <span className="dlg-tag__hearts" role="img" aria-label={`Friendship ${h} of 10 hearts`} title={`Friendship ${h}/10`}>
-            {Array.from({ length: 5 }, (_, i) => (
-              <svg key={i} width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-                <path d="M6 10.5 L1.6 6.2 A2.6 2.6 0 0 1 6 2.8 A2.6 2.6 0 0 1 10.4 6.2 Z" fill={h >= (i + 1) * 2 ? '#e8456f' : h >= i * 2 + 1 ? '#f59ab3' : 'none'} stroke={ink.color} strokeOpacity={0.55} strokeWidth={0.9} strokeLinejoin="round" />
-              </svg>
-            ))}
+          <span className="dlg-tag__hearts" role="img" aria-label={bondSummary(bond)} title={bondSummary(bond)}>
+            <Hearts friendship={friendship} stroke={ink.color} />
           </span>
         </div>
+        <p className="dlg-bond">
+          <BondLine friendship={friendship} testId="dialogue-bond" birthday={isBirthdayOn(def.birthday, todayKey())} />
+        </p>
         {/* The typed line sits outside the button so its half-typed text never fights the button's name. */}
         <div className="dlg-line">
           <p ref={textRef} className="dlg-text" aria-hidden="true" />

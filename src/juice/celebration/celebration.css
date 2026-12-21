@@ -498,3 +498,100 @@
   display: block;
   margin: 2px auto 4px;
 }
+
+/* Hero art (unlock, goal and Star Blossom cards) */
+.cel-hero {
+  display: flex;
+  justify-content: center;
+  align-items: flex-end;
+  min-height: 84px;
+  margin: 10px 0 0;
+  animation: cel-drop-pop 560ms 120ms cubic-bezier(0.2, 1.8, 0.4, 1) both;
+  filter: drop-shadow(0 4px 6px rgba(74, 63, 53, 0.18));
+}
+.cel-art {
+  display: block;
+}
+.cel-art--landmark {
+  display: inline-grid;
+  place-items: center;
+}
+.cel-art__coin {
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+  animation: cel-coin-drop 520ms cubic-bezier(0.2, 1.6, 0.4, 1) both;
+}
+@keyframes cel-coin-drop {
+  0% {
+    opacity: 0;
+    transform: translateY(-34px) scale(0.4);
+  }
+}
+
+/*
+ * Docked (phones held upright, set by the overlay): the card sits in the upper part of the screen, under the
+ * toast stack when there is one, and the world camera slides the avatar into the space below it (CameraRig).
+ */
+.cel-root[data-docked='true'] {
+  align-items: flex-start;
+  padding-top: calc(10px + var(--safe-top));
+  padding-left: calc(12px + var(--safe-left));
+  padding-right: calc(12px + var(--safe-right));
+}
+.cel-root[data-docked='true'] .cel-stage {
+  margin-top: max(0px, calc(var(--cel-dock-top, 0px) - 10px - var(--safe-top)));
+  gap: 6px;
+  transition: margin-top 200ms ease-out;
+}
+.cel-root[data-docked='true'] .cel-card {
+  padding: 14px 16px 12px;
+  border-radius: 24px;
+}
+.cel-root[data-docked='true'] .cel-title {
+  margin: 8px 0 4px;
+  font-size: 19px;
+}
+.cel-root[data-docked='true'] .cel-sub {
+  margin-bottom: 4px;
+  font-size: 14px;
+}
+.cel-root[data-docked='true'] .cel-lines {
+  margin: 6px 0 2px;
+  gap: 4px;
+}
+.cel-root[data-docked='true'] .cel-line {
+  padding: 4px 10px;
+}
+.cel-root[data-docked='true'] .cel-totals {
+  margin: 6px 0 0;
+}
+.cel-root[data-docked='true'] .cel-total {
+  font-size: 22px;
+}
+.cel-root[data-docked='true'] .cel-drop {
+  margin-top: 8px;
+  min-height: 76px;
+}
+.cel-root[data-docked='true'] .cel-hero {
+  min-height: 0;
+  margin-top: 6px;
+}
+.cel-root[data-docked='true'] .cel-hero svg,
+.cel-root[data-docked='true'] .cel-home {
+  max-height: 96px;
+  width: auto;
+}
+.cel-root[data-docked='true'] .cel-level {
+  width: 76px;
+  height: 76px;
+  margin: 8px auto 2px;
+}
+.cel-root[data-docked='true'] .cel-level span {
+  width: 60px;
+  height: 60px;
+  font-size: 30px;
+}
+/* The backdrop glow follows the card up, so the world below it stays bright and readable. */
+body:has(.cel-root[data-docked='true']) .cel-backdrop {
+  background: radial-gradient(ellipse at 50% 24%, rgba(255, 246, 220, 0.5), rgba(74, 63, 53, 0.16) 62%, rgba(74, 63, 53, 0.1));
+}

@@ -9,7 +9,7 @@ const babble = vi.fn();
 const duck = vi.fn();
 vi.mock('../juice', () => ({ playBabble: (...a: unknown[]) => babble(...a), duckMusic: (on: boolean) => duck(on) }));
 
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { SPECIES, AVATAR_STYLES, type CompletionRecord } from '../core/types';
 import { inputState } from '../core/input';
 import { useSettings } from '../core/settings';
@@ -21,7 +21,7 @@ import { DialogueBox } from './DialogueBox';
 import { VillagerQuestsPanel } from './VillagerQuestsPanel';
 import { VillagerFace } from './VillagerPortrait';
 import { SPECIES_SPECS, hatParts } from './model/parts';
-import { FIXTURE_GIFTS, FIXTURE_LINES, FIXTURE_TEMPLATES, fixtureRecord, fixtureVillager } from './testFixtures';
+import { FIXTURE_GIFTS, FIXTURE_LINES, FIXTURE_TEMPLATES, fixtureRecord, fixtureSocialEnv, fixtureVillager } from './testFixtures';
 import { BonusQuestSummary } from './BonusQuestSummary';
 import { SpeechBubble } from './SpeechBubble';
 import { MIN_LABEL_CONTRAST, contrastRatio, labelInk } from './contrast';
@@ -35,6 +35,7 @@ beforeEach(() => {
   records = [];
   setFrozenTime(new Date(2026, 5, 15, 10).getTime());
   setVillagerEnv({
+    ...fixtureSocialEnv(),
     villagers: () => villagers,
     lines: () => FIXTURE_LINES,
     templates: () => FIXTURE_TEMPLATES,
@@ -50,7 +51,7 @@ beforeEach(() => {
     season: () => 'summer',
     random: mulberry32(5)
   });
-  useVillagers.setState({ quests: [], friendship: {}, lastTalkDay: {}, lastQuestDay: {}, dailyOfferDay: null, talkingTo: null, dialogue: null });
+  useVillagers.setState({ quests: [], friendship: {}, lastTalkDay: {}, lastQuestDay: {}, dailyOfferDay: null, milestones: {}, birthdayQuestDay: {}, party: null, talkingTo: null, dialogue: null });
   useSettings.getState().update({ textSpeed: 'instant' });
 });
 
@@ -100,7 +101,7 @@ describe('DialogueBox', () => {
     for (const accent of ['#ffffff', '#fdf6e9', '#4a4f55']) {
       cleanup();
       const def = fixtureVillager({ colors: { body: '#c99a6b', accent, eyes: '#3a2a22' } });
-      setVillagerEnv({ villagers: () => [def], lines: () => FIXTURE_LINES, templates: () => [], completionsOn: () => [], taskById: () => null, isUnlocked: () => true, openTasks: () => [], tasksToday: () => 0, streak: () => 1, playerName: () => 'Ada', hour: () => 10, season: () => 'summer', random: mulberry32(5) });
+      setVillagerEnv({ ...fixtureSocialEnv(), villagers: () => [def], lines: () => FIXTURE_LINES, templates: () => [], completionsOn: () => [], taskById: () => null, isUnlocked: () => true, openTasks: () => [], tasksToday: () => 0, streak: () => 1, playerName: () => 'Ada', hour: () => 10, season: () => 'summer', random: mulberry32(5) });
       render(<DialogueBox />);
       act(() => useVillagers.getState().startTalk('v_test'));
       const tag = screen.getByTestId('dialogue-box').querySelector('.dlg-tag') as HTMLElement;
@@ -201,5 +202,62 @@ describe('models & portraits', () => {
       if (style === 'none') expect(parts).toHaveLength(0);
       else expect(parts.length).toBeGreaterThan(0);
     }
+  });
+});
+
+describe('friendship in the UI', () => {
+  it('the dialogue shows the hearts and how far the next milestone is', () => {
+    useVillagers.setState({ friendship: { v_test: 40 }, milestones: { v_test: 1 }, dailyOfferDay: '2026-06-15', lastTalkDay: { v_test: '2026-06-15' } });
+    render(<DialogueBox />);
+    act(() => useVillagers.getState().startTalk('v_test'));
+    const bond = screen.getByTestId('dialogue-bond');
+    expect(bond.textContent).toBe('Friends · 2 hearts to Close friends');
+    expect(bond.getAttribute('data-tier')).toBe('1');
+    expect(within(bond).getByRole('progressbar').getAttribute('aria-valuenow')).toBe('33');
+    expect(screen.getByRole('img', { name: 'Friendship 4 of 10 hearts. Friends. 2 hearts to Close friends.' })).toBeTruthy();
+    act(() => useVillagers.getState().endTalk());
+  });
+
+  it('the Friends tab lists neighbors with progress, keepsakes and the birthdays coming up', () => {
+    const others = [
+      fixtureVillager({ id: 'v_soon', name: 'Soony', birthday: { month: 6, day: 15 } }),
+      fixtureVillager({ id: 'v_later', name: 'Latera', birthday: { month: 6, day: 20 } }),
+      fixtureVillager({ id: 'v_locked', name: 'Locky', birthday: { month: 6, day: 16 } })
+    ];
+    setVillagerEnv({ ...fixtureSocialEnv(), villagers: () => [...villagers, ...others], lines: () => FIXTURE_LINES, templates: () => [], completionsOn: () => [], taskById: () => null, isUnlocked: (id) => id !== 'v_locked', openTasks: () => [], tasksToday: () => 0, streak: () => 1, playerName: () => 'Ada', hour: () => 10, season: () => 'summer', random: mulberry32(5) });
+    useVillagers.setState({ friendship: { v_later: 100, v_test: 15 }, milestones: { v_later: 3 }, dailyOfferDay: '2026-06-15' });
+    render(<VillagerQuestsPanel />);
+    expect(screen.queryByTestId('vfriends')).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: 'Friends' }));
+    // Soonest first; a villager who has not moved in is not listed; next year's birthday wraps round.
+    const bdays = screen.getAllByTestId('vbirthday-row');
+    expect(bdays.map((r) => r.getAttribute('data-villager-id'))).toEqual(['v_soon', 'v_later', 'v_test']);
+    expect(bdays[0].textContent).toContain('Today! Say hello');
+    expect(bdays[1].textContent).toContain('Jun 20');
+    expect(bdays[1].textContent).toContain('In 5 days');
+    expect(bdays[2].textContent).toContain('In 201 days');
+    const rows = screen.getAllByTestId('vfriend-row');
+    expect(rows.map((r) => r.getAttribute('data-villager-id'))).toEqual(['v_later', 'v_test', 'v_soon']);
+    expect(within(rows[0]).getByTestId('vfriend-next').textContent).toBe('Best friends · Every milestone reached');
+    expect(within(rows[0]).getByTestId('vfriend-keepsakes').textContent).toBe('3 of 3 keepsakes');
+    expect(within(rows[1]).getByTestId('vfriend-next').textContent).toBe('1½ hearts to Friends');
+    expect(within(rows[2]).getByTestId('vfriend-next').textContent).toBe('3 hearts to Friends');
+  });
+
+  it('opens on the Friends tab when asked to, and marks a birthday quest and better gift odds', () => {
+    const bday = fixtureVillager({ id: 'v_bday', name: 'Candle', birthday: { month: 6, day: 15 } });
+    setVillagerEnv({ ...fixtureSocialEnv(), villagers: () => [bday], lines: () => FIXTURE_LINES, templates: () => FIXTURE_TEMPLATES, giftTable: () => FIXTURE_GIFTS, completionsOn: () => [], taskById: () => null, isUnlocked: () => true, openTasks: () => [], tasksToday: () => 0, streak: () => 1, playerName: () => 'Ada', hour: () => 10, season: () => 'summer', random: mulberry32(5) });
+    act(() => useVillagers.getState().refreshDaily());
+    useUI.setState({ panel: 'villagerQuests', params: { tab: 'friends' } });
+    const first = render(<VillagerQuestsPanel />);
+    expect(screen.getByTestId('vfriends')).toBeTruthy();
+    first.unmount();
+    useUI.setState({ panel: 'villagerQuests', params: {} });
+    render(<VillagerQuestsPanel />);
+    const card = screen.getByTestId('vquest-card');
+    expect(card.textContent).toContain('Candle · Birthday');
+    expect(card.textContent).toContain('+ keepsake');
+    expect(card.className).toContain('vq-card--birthday');
+    useUI.setState({ panel: null, params: {} });
   });
 });

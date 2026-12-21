@@ -2,10 +2,9 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { bus } from '../core/events';
 import { getSettings } from '../core/settings';
-import { relativeDayLabel } from '../core/time';
 import type { Task } from '../core/types';
 import { useUI } from '../core/ui-store';
-import { describeRecurrence, isOverdue, isPinnedToday, snoozePatch, useQuests, type SnoozeAction } from '../quests';
+import { describeRecurrence, dueLabel, hasNextOccurrence, isOverdue, isPinnedToday, snoozePatch, useQuests, type SnoozeAction } from '../quests';
 import { CATEGORY_LABEL, SIZE_LABEL } from './hooks';
 import { CATEGORY_ICON, Icon, type IconName } from './icons';
 
@@ -206,9 +205,9 @@ export function TaskRow({ task, today, reorder, hideGoal }: TaskRowProps) {
               {task.size}
             </span>
             {task.dueDate && (
-              <span className={`ql-chip${overdue ? ' ql-chip--overdue' : ''}`}>
+              <span className={`ql-chip${overdue ? ' ql-chip--overdue' : ''}`} data-testid="task-due">
                 <Icon name={overdue ? 'clock' : 'calendar'} size={14} />
-                {overdue ? 'Ready when you are' : relativeDayLabel(task.dueDate, today)}
+                {overdue ? 'Ready when you are' : dueLabel(task.dueDate, task.dueTime, today)}
               </span>
             )}
             <span className="ql-chip ql-chip--cat" style={{ ['--cat' as string]: `var(--cat-${task.category})` }}>
@@ -300,7 +299,7 @@ export function TaskRow({ task, today, reorder, hideGoal }: TaskRowProps) {
   );
 }
 
-type MenuItemId = 'today' | 'tomorrow' | 'nextweek' | 'clear' | 'edit';
+type MenuItemId = 'today' | 'tomorrow' | 'nextweek' | 'clear' | 'skip' | 'edit';
 
 /** What a quick scheduling move did, in a few friendly words (shown in a toast with "Put back"). */
 const MOVED_COPY: Record<SnoozeAction, string> = {
@@ -313,7 +312,7 @@ const MOVED_COPY: Record<SnoozeAction, string> = {
 
 /** Apply a quick scheduling move and offer to put the task back exactly as it was. */
 export function snoozeTask(task: Task, action: SnoozeAction, today: string): void {
-  const before = { dueDate: task.dueDate, pinned: task.pinned, pinnedDay: task.pinnedDay ?? null };
+  const before = { dueDate: task.dueDate, dueTime: task.dueTime ?? null, pinned: task.pinned, pinnedDay: task.pinnedDay ?? null };
   useQuests.getState().updateTask(task.id, snoozePatch(action, today));
   useUI.getState().toast({
     text: `“${task.title}” ${MOVED_COPY[action]}.`,
@@ -324,7 +323,25 @@ export function snoozeTask(task: Task, action: SnoozeAction, today: string): voi
 }
 
 /**
- * The quick menu under a task row: pin for today, snooze, clear the date, or open the editor.
+ * "Skip this time" on a recurring task: it moves to its next occurrence. Nothing is recorded, so there is no
+ * reward and nothing happens to the streak; the toast offers to put it back exactly as it was.
+ */
+export function skipTask(task: Task, today: string): boolean {
+  const before = useQuests.getState().skipOccurrence(task.id);
+  if (!before) return false;
+  const next = useQuests.getState().tasks.find((t) => t.id === task.id);
+  const when = next?.dueDate ? dueLabel(next.dueDate, next.dueTime, today) : '';
+  useUI.getState().toast({
+    text: `Skipped “${task.title}” this time.${when ? ` Next: ${when}.` : ''}`,
+    tone: 'info',
+    ttlMs: 5000,
+    action: { label: 'Put back', run: () => useQuests.getState().restoreTask(before) }
+  });
+  return true;
+}
+
+/**
+ * The quick menu under a task row: pin for today, snooze, clear the date, skip an occurrence, or open the editor.
  * Arrow keys / Home / End move between items, Escape closes it and returns focus to the "more" button.
  */
 function TaskRowMenu({ task, today, onClose }: { task: Task; today: string; onClose: (refocus: boolean) => void }) {
@@ -350,6 +367,21 @@ function TaskRowMenu({ task, today, onClose }: { task: Task; today: string; onCl
     { id: 'tomorrow', label: 'Tomorrow', hint: 'Move to tomorrow', icon: 'sun', run: () => move('tomorrow') },
     { id: 'nextweek', label: 'Next week', hint: 'Move to next week', icon: 'calendar', run: () => move('nextWeek') },
     { id: 'clear', label: 'Clear date', hint: 'Remove the date', icon: 'close', disabled: !hasDate, run: () => move('clearDate') },
+    ...(task.recurrence && hasNextOccurrence(task, today)
+      ? [
+          {
+            id: 'skip' as const,
+            label: 'Skip',
+            hint: 'Skip this time, on to the next one for',
+            icon: 'repeat' as const,
+            run: () => {
+              bus.emit('ui:sfx', { name: 'toggle' });
+              skipTask(task, today);
+              onClose(true);
+            }
+          }
+        ]
+      : []),
     {
       id: 'edit',
       label: 'Edit',

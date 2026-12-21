@@ -32,12 +32,15 @@ Controls:
 
 | Action | Touch | Keyboard / mouse |
 |--------|-------|------------------|
-| Move | joystick (bottom-left) or tap the ground | WASD / arrow keys (Shift to run), click the ground |
+| Move | joystick (it appears under your thumb in the lower-left corner) or tap the ground | WASD / arrow keys (Shift to run), click the ground |
 | Interact (talk, shop, travel, use tool) | action button | E or Space, or click the object |
 | Quick-add a task | **+** button | `N` or `+` |
 | Quest log | list button | `Q` |
 | Close panel | ✕ or tap outside | Esc |
-| Zoom | pinch | mouse wheel |
+| Zoom | pinch or the zoom button | mouse wheel or `Z` |
+
+Left-handed? **Settings → Controls → Left-handed layout** moves the joystick and zoom to the right and the action,
+quests and + buttons to the left. Vibration can be switched off in the same place.
 
 ## Building
 
@@ -59,6 +62,10 @@ adds a task, completes it, sees the celebration, undoes and redoes it, spends co
 Star Tree unlocks and sails to every island. It then reloads to verify persistence and exports and re-imports
 the save.
 
+New specs: `e2e/welcome-back.spec.ts` (welcome-back card, HUD claim chip layout at 360 / 390 / desktop) and
+`e2e/launch-shortcuts.spec.ts` (app-icon shortcuts, share target, manifest, reminders/install settings, left-handed
+layout, floating joystick).
+
 If your environment ships its own Chromium, set `PW_CHROMIUM_PATH` to that binary. While iterating, `npx playwright test -c e2e/local.config.ts` serves a private build on port 4199.
 
 ## Deploying
@@ -76,12 +83,45 @@ After the first visit the service worker caches the app, so it works offline and
 "Add to Home Screen" on mobile or the install icon in desktop Chrome or Edge. Updates install automatically
 on the next visit.
 
+## Installing
+
+Tidy Isles is a PWA: once installed it opens full screen from its own icon and works offline.
+
+- **Android / desktop Chrome or Edge:** open **Settings → Install → Install app** in the game (the button appears
+  when the browser offers installation), or use the browser's own install icon or menu entry.
+- **iPhone / iPad (Safari):** tap **Share**, then **Add to Home Screen**, then **Add**. The same steps are shown in
+  Settings → Install.
+- The Install section disappears once the game is running as an installed app.
+
+Installed, the app icon gets two shortcuts (long-press or right-click it): **Add a task** and **Quest log**. On
+platforms with a share sheet for installed web apps (Android), you can share text or a link to Tidy Isles and it
+opens quick-add with the text filled in.
+
+## Reminders and their limits
+
+There is no server and no account, so the game can only remind you from your own device:
+
+- **Welcome-back card:** the first time you open the game on a new day, one card shows what is on Today, how your
+  streak stands, today's bonus quests and anything ready to claim. Tap anywhere to put it away.
+- **App icon badge:** where the browser has the Badging API (typically the installed app on desktop Chrome/Edge, and
+  recent iOS once notifications are allowed; Android launchers generally do not show a number), the icon shows how
+  many Today quests are still open and clears at zero.
+- **Notifications (opt-in):** switch on **Settings → Reminders → Gentle notifications**; the browser asks for
+  permission only then. You get a soft note when a quest's due time arrives, and one good-morning note when you
+  bring the game to the front in the morning and things are waiting. Tapping a notification opens the quest log.
+  On iPhone and iPad, notifications are only available after the game was added to the Home Screen.
+- **The limit:** reminders are sent by the game itself, so they only arrive while it is open, or in the background
+  and not yet put to sleep by the phone or browser. **Once the app is fully closed, nothing can be sent.** Phones
+  suspend background pages after a while (often within minutes), so treat due-time notifications as a bonus while
+  you have the game around, not as an alarm clock.
+
 ## Saves
 
 Progress autosaves to IndexedDB within a fraction of a second of every change, and anything still pending
 when the page closes is journaled to localStorage and recovered on the next launch. To back up or move your
 progress, go to **Settings → Export save**, which downloads a `.json` file. To restore it, use
-**Settings → Import save**; a damaged file is rejected whole and changes nothing.
+**Settings → Import save**; a damaged file is rejected whole and changes nothing. Settings shows when you last
+exported, and after every 14 days of play the welcome card offers, once and without pressure, to export a backup.
 
 The game also keeps its own backups: one per day you play (the last three), and one before every import, reset
 or restore (the last five). **Settings → Restore backup** shows the date of the newest one and asks before

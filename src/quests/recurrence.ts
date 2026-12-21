@@ -80,6 +80,8 @@ export function nextOccurrenceDue(task: Pick<Task, 'recurrence' | 'dueDate'>, to
   // Safety net: guarantees strictly-after-today even for odd inputs.
   let guard = 0;
   while (daysBetween(today, next) <= 0 && guard++ < 400) next = nextDueDate(rec, next);
+  // An end date closes the series: nothing is due after it.
+  if (rec.until && daysBetween(rec.until, next) > 0) return null;
   return next;
 }
 
@@ -99,8 +101,20 @@ export function anchoredRecurrence(rec: Recurrence, anchor: DayKey): Recurrence 
   return { ...rec, dayOfMonth: Number(anchor.split('-')[2]) };
 }
 
-/** Short human description, e.g. "Every 2 weeks on Mon, Thu". */
+/** True if completing or skipping the task on `today` leads to another occurrence (false once the end date is reached). */
+export function hasNextOccurrence(task: Pick<Task, 'recurrence' | 'dueDate'>, today: DayKey): boolean {
+  return nextOccurrenceDue(task, today) !== null;
+}
+
+/** Short human description, e.g. "Every 2 weeks on Mon, Thu" or "Every day until Jan 5". */
 export function describeRecurrence(rec: Recurrence): string {
+  const base = describeRule(rec);
+  if (!rec.until) return base;
+  const [y, m, d] = rec.until.split('-').map(Number);
+  return `${base} until ${new Date(y, m - 1, d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
+}
+
+function describeRule(rec: Recurrence): string {
   const n = cleanInterval(rec.interval);
   const names = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   switch (rec.kind) {

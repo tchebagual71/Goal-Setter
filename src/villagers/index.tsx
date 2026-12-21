@@ -7,8 +7,11 @@ import type { DialogueContext, VillagerId } from '../core/types';
 import { findVillager } from './env';
 import { lineFor, useVillagers } from './store';
 
-export { useVillagers, claimableQuestCount, selectTrackedQuests, FRIENDSHIP_MAX } from './store';
-export type { VillagersState, DialogueChoice, DialogueState } from './store';
+export { useVillagers, claimableQuestCount, selectTrackedQuests, isBestFriend, FRIENDSHIP_MAX } from './store';
+export type { VillagersState, DialogueChoice, DialogueState, MilestoneGift } from './store';
+// Friendship milestones and birthdays (pure helpers, for any surface that shows hearts or dates).
+export { bondProgress, bondText, heartsOf, type BondProgress } from './logic/friendship';
+export { isBirthdayOn, isBirthdayQuest, nextBirthday, upcomingBirthdays, birthdayLabel, type UpcomingBirthday } from './logic/birthdays';
 export { Villagers, TALK_RADIUS } from './Villagers';
 export { VillagerModel } from './model/VillagerModel';
 export type { VillagerModelProps } from './model/VillagerModel';

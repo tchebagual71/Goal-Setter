@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { mulberry32 } from '../../core/rng';
 import { getSettings } from '../../core/settings';
-import { toonMaterial } from '../../core/three/toon';
+import { toonMaterial, toonUniforms } from '../../core/three/toon';
 import type { IslandId, Season } from '../../core/types';
 import { dampFactor } from '../camera';
 import { getClock, useGameClock } from '../clock';
@@ -32,6 +32,9 @@ function indoorLighting(out: LightingState): LightingState {
     sunDir: [0.3, 0.86, 0.42]
   };
 }
+
+/** Ambient floor added to characters at deep night, as a fraction of their own colour. */
+const CHARACTER_NIGHT_LIFT = 0.24;
 
 export function Lights() {
   const hemi = useRef<THREE.HemisphereLight>(null);
@@ -66,9 +69,13 @@ export function Lights() {
     };
   }, [scene, target, cols]);
 
-  useFrame((_, dt) => {
+  useFrame((state, dt) => {
     timer.current -= dt;
     const inside = useWorld.getState().location === 'home';
+    // Shared shader clock and levels (foliage sway, critters, character night floor): one write per frame.
+    toonUniforms.uTime.value = state.clock.elapsedTime;
+    toonUniforms.uSway.value = getSettings().reducedMotion ? 0 : 1;
+    toonUniforms.uCharLift.value = worldRuntime.night * (inside ? 0.06 : CHARACTER_NIGHT_LIFT);
     if (inside !== indoors.current) {
       // Stepping through the door: switch the light at once (the door fade covers it).
       indoors.current = inside;
@@ -210,8 +217,10 @@ export function Fireflies({ islandId }: { islandId: IslandId }) {
     const vis = allowed ? Math.max(0, (worldRuntime.night - 0.3) / 0.5) : 0;
     m.visible = vis > 0.01;
     if (!m.visible) return;
-    const t = state.clock.elapsedTime;
-    const count = Math.max(6, Math.round(MAX_FLIES * worldRuntime.particleScale));
+    // Reduced motion: the fireflies hang almost still and glow steadily instead of drifting and blinking.
+    const reduced = getSettings().reducedMotion;
+    const t = state.clock.elapsedTime * (reduced ? 0.12 : 1);
+    const count = Math.max(6, Math.round(MAX_FLIES * worldRuntime.particleScale * (reduced ? 0.5 : 1)));
     m.count = count;
     for (let i = 0; i < count; i++) {
       const f = flies[i];

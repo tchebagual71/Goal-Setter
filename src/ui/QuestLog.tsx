@@ -1,16 +1,37 @@
 /** The Quest Log panel: your real to-do list, organized into tabs. */
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { bus } from '../core/events';
 import { relativeDayLabel } from '../core/time';
 import { TASK_CATEGORIES, type CompletionRecord, type Task } from '../core/types';
 import { Button, CoinIcon, Panel, StarIcon, Tabs } from '../core/ui/kit';
 import { useUI } from '../core/ui-store';
-import { selectAnytimeTasks, selectOpenTasks, selectReadyGoals, selectTodayTasks, selectUpcomingTasks, snoozePatch, useQuests, type QuestsState } from '../quests';
+import {
+  formatDueTime,
+  groupCompletionsByDay,
+  pageHistory,
+  searchCompletions,
+  searchGoals,
+  searchTasks,
+  searchTerms,
+  selectAnytimeTasks,
+  selectOpenTasks,
+  selectReadyGoals,
+  selectTodayTasks,
+  selectUpcomingTasks,
+  snoozePatch,
+  sortTasks,
+  TASK_SORTS,
+  undoableCompletionIds,
+  useQuests,
+  type QuestsState,
+  type TaskSort
+} from '../quests';
 import { BonusQuestSummary } from '../villagers';
 import { GoalsView } from './Goals';
 import { CATEGORY_LABEL, pluralize, useToday } from './hooks';
+import { formatExact } from './hudFormat';
 import { CATEGORY_ICON, Icon } from './icons';
-import { useUIPrefs, type CategoryFilter, type QuestLogTab } from './store';
+import { typingHandlers, useUIPrefs, type CategoryFilter, type QuestLogTab } from './store';
 import { TaskRow } from './TaskRow';
 
 const TAB_LABEL: Record<QuestLogTab, string> = { today: 'Today', anytime: 'Anytime', upcoming: 'Upcoming', all: 'All', goals: 'Goals', done: 'Done' };
@@ -43,30 +64,80 @@ export function tasksForTab(s: QuestsState, tab: QuestLogTab, today: string): Ta
   return [];
 }
 
+const SORT_LABEL: Record<TaskSort, string> = { smart: 'Smart', due: 'Due date', size: 'Size (small first)', newest: 'Newest' };
+/** Typing pauses this long before the lists are filtered. */
+export const SEARCH_DEBOUNCE_MS = 180;
+const SEARCH_MAX = 80;
+
+/** A value that follows `value` after `ms` of quiet; clearing it (empty) is immediate. */
+function useDebounced(value: string, ms: number): string {
+  const [out, setOut] = useState(value);
+  useEffect(() => {
+    if (value === '') {
+      setOut('');
+      return;
+    }
+    const t = setTimeout(() => setOut(value), ms);
+    return () => clearTimeout(t);
+  }, [value, ms]);
+  return out;
+}
+
 export function QuestLogPanel() {
   const qs = useQuests();
   const today = useToday();
   const tab = useUIPrefs((s) => s.questLogTab);
   const filter = useUIPrefs((s) => s.categoryFilter);
+  const sort = useUIPrefs((s) => s.questLogSort);
   const setPrefs = useUIPrefs((s) => s.setPrefs);
   const setQuickAdd = useUI((s) => s.setQuickAdd);
+  // The search lives with the panel, so it keeps filtering while you move between tabs.
+  const [searchText, setSearchText] = useState('');
+  const query = useDebounced(searchText.trim(), SEARCH_DEBOUNCE_MS);
+  const searching = searchTerms(query).length > 0;
 
   const todayCount = useMemo(() => selectTodayTasks(qs, today).length, [qs, today]);
   const readyGoals = useMemo(() => selectReadyGoals(qs).length, [qs]);
-  const list = useMemo(() => tasksForTab(qs, tab, today), [qs, tab, today]);
+  const list = useMemo(() => sortTasks(searchTasks(tasksForTab(qs, tab, today), query), sort), [qs, tab, today, query, sort]);
   const filtered = filter === 'all' ? list : list.filter((t) => t.category === filter);
+
+  /** While searching, every tab shows how many matches it holds, so it is clear where to look. */
+  const matches = useMemo<Record<QuestLogTab, number> | null>(() => {
+    if (!searching) return null;
+    const count = (t: QuestLogTab) => searchTasks(tasksForTab(qs, t, today), query).length;
+    const taskById = new Map(qs.tasks.map((t) => [t.id, t]));
+    const anytime = count('anytime');
+    return {
+      // The Today tab also lists Anytime matches under today's, so its count covers both.
+      today: count('today') + anytime,
+      anytime,
+      upcoming: count('upcoming'),
+      all: count('all'),
+      goals: searchGoals(qs.goals, qs.tasks, query).length,
+      done: searchCompletions(qs.completions, query, taskById).length
+    };
+  }, [qs, today, query, searching]);
 
   const tabs = (Object.keys(TAB_LABEL) as QuestLogTab[]).map((id) => ({
     id,
     label: (
       <span data-testid={`questlog-tab-${id}`} className="ql-tablabel">
         {TAB_LABEL[id]}
-        {id === 'today' && todayCount > 0 && <span className="ql-tabcount">{todayCount}</span>}
-        {id === 'goals' && readyGoals > 0 && (
-          <span className="ql-tabcount ql-tabcount--ready" data-testid="questlog-goals-ready">
-            <Icon name="sparkle" size={12} />
-            <span className="sr-only">{pluralize(readyGoals, 'goal')} ready to build</span>
+        {matches ? (
+          <span className={`ql-tabcount ql-tabcount--match${matches[id] === 0 ? ' is-zero' : ''}`} data-testid={`questlog-match-${id}`}>
+            {matches[id] > 99 ? '99+' : matches[id]}
+            <span className="sr-only"> {matches[id] === 1 ? 'match' : 'matches'}</span>
           </span>
+        ) : (
+          <>
+            {id === 'today' && todayCount > 0 && <span className="ql-tabcount">{todayCount}</span>}
+            {id === 'goals' && readyGoals > 0 && (
+              <span className="ql-tabcount ql-tabcount--ready" data-testid="questlog-goals-ready">
+                <Icon name="sparkle" size={12} />
+                <span className="sr-only">{pluralize(readyGoals, 'goal')} ready to build</span>
+              </span>
+            )}
+          </>
         )}
       </span>
     )
@@ -74,6 +145,16 @@ export function QuestLogPanel() {
 
   const showFilter = tab !== 'goals' && tab !== 'done';
   const showList = showFilter && tab !== 'today';
+  const clearSearch = () => setSearchText('');
+  const elsewhere = matches ? (Object.keys(TAB_LABEL) as QuestLogTab[]).filter((t) => t !== tab && matches[t] > 0) : [];
+  const noMatch = (
+    <NoMatches
+      query={query}
+      tabs={elsewhere.map((t) => ({ id: t, label: TAB_LABEL[t], count: matches?.[t] ?? 0 }))}
+      onTab={(t) => setPrefs({ questLogTab: t })}
+      onClear={clearSearch}
+    />
+  );
 
   return (
     <Panel
@@ -91,6 +172,59 @@ export function QuestLogPanel() {
         </Button>
       }
     >
+      <div className="ql-tools" role="search">
+        <div className="ql-search">
+          <SearchGlyph />
+          <label htmlFor="ql-search" className="sr-only">
+            Search your quests
+          </label>
+          <input
+            id="ql-search"
+            type="search"
+            data-testid="questlog-search"
+            className="ti-input ql-search__input"
+            placeholder="Search quests"
+            value={searchText}
+            maxLength={SEARCH_MAX}
+            autoComplete="off"
+            enterKeyHint="search"
+            onChange={(e) => setSearchText(e.target.value)}
+            onKeyDown={(e) => {
+              // Escape clears a search first; a second Escape closes the panel as usual.
+              if (e.key === 'Escape' && searchText) {
+                e.stopPropagation();
+                e.nativeEvent.stopImmediatePropagation();
+                clearSearch();
+              }
+            }}
+            {...typingHandlers}
+          />
+          {searchText && (
+            <button type="button" className="ql-search__clear" data-testid="questlog-search-clear" aria-label="Clear search" onClick={clearSearch}>
+              <Icon name="close" size={16} />
+            </button>
+          )}
+        </div>
+        {showFilter && (
+          <div className="ql-sort">
+            <label htmlFor="ql-sort" className="ql-sort__label">
+              <SortGlyph />
+              <span className="sr-only">Sort open quests by</span>
+            </label>
+            <select id="ql-sort" data-testid="questlog-sort" className="ti-input ql-sort__select" value={sort} onChange={(e) => setPrefs({ questLogSort: e.target.value as TaskSort })}>
+              {TASK_SORTS.map((id) => (
+                <option key={id} value={id}>
+                  {SORT_LABEL[id]}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+      </div>
+      <p className="sr-only" role="status" data-testid="questlog-search-status">
+        {matches ? `${pluralize(matches[tab], 'match', 'matches')} in ${TAB_LABEL[tab]} for “${query}”` : ''}
+      </p>
+
       <Tabs label="Quest log sections" tabs={tabs} value={tab} onChange={(id) => setPrefs({ questLogTab: id })} />
 
       {showFilter && (
@@ -102,17 +236,21 @@ export function QuestLogPanel() {
         </div>
       )}
 
-      {tab === 'goals' && <GoalsView />}
-      {tab === 'done' && <DoneList today={today} />}
+      {tab === 'goals' && (searching && matches?.goals === 0 ? noMatch : <GoalsView query={query} />)}
+      {tab === 'done' && (searching && matches?.done === 0 ? noMatch : <DoneList today={today} query={query} />)}
       {tab === 'today' && (
         <>
-          <BonusQuestSummary />
-          <TodayView today={today} filter={filter} />
+          {!searching && <BonusQuestSummary />}
+          <TodayView today={today} filter={filter} query={query} sort={sort} noMatch={noMatch} />
         </>
       )}
       {showList &&
         (filtered.length === 0 ? (
-          <EmptyState tab={tab} filtered={filter !== 'all' && list.length > 0} filter={filter} />
+          searching && list.length === 0 ? (
+            noMatch
+          ) : (
+            <EmptyState tab={tab} filtered={filter !== 'all' && list.length > 0} filter={filter} />
+          )
         ) : (
           <ul className="ql-list" aria-label={`${TAB_LABEL[tab]} tasks`}>
             {filtered.map((t, i) => (
@@ -121,7 +259,7 @@ export function QuestLogPanel() {
                 task={t}
                 today={today}
                 reorder={
-                  tab === 'all' && filter === 'all'
+                  tab === 'all' && filter === 'all' && sort === 'smart' && !searching
                     ? {
                         canUp: i > 0,
                         canDown: i < filtered.length - 1,
@@ -144,6 +282,45 @@ export function QuestLogPanel() {
   );
 }
 
+const GLYPH = { fill: 'none', stroke: 'currentColor', strokeWidth: 2.4, strokeLinecap: 'round', strokeLinejoin: 'round' } as const;
+function SearchGlyph() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" className="ql-search__icon" aria-hidden="true" focusable="false">
+      <circle cx="10.5" cy="10.5" r="6" {...GLYPH} />
+      <path d="M15.2 15.2L20 20" {...GLYPH} />
+    </svg>
+  );
+}
+function SortGlyph() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <path d="M4 7h16M7 12h10M10 17h4" {...GLYPH} />
+    </svg>
+  );
+}
+
+/** Nothing matched in this tab: say so kindly and point at the tabs that do have matches. */
+function NoMatches({ query, tabs, onTab, onClear }: { query: string; tabs: { id: QuestLogTab; label: string; count: number }[]; onTab: (t: QuestLogTab) => void; onClear: () => void }) {
+  return (
+    <div className="ti-empty ql-empty ql-nomatch" data-testid="questlog-nomatch">
+      <p className="ql-empty__title">Nothing here matches “{query}”</p>
+      {tabs.length > 0 ? <p className="ql-empty__body">It turns up in:</p> : <p className="ql-empty__body">Check the spelling, or try fewer words.</p>}
+      {tabs.length > 0 && (
+        <div className="ql-nomatch__tabs">
+          {tabs.map((t) => (
+            <Button key={t.id} variant="secondary" small data-testid={`questlog-nomatch-${t.id}`} onClick={() => onTab(t.id)}>
+              {t.label} · {t.count}
+            </Button>
+          ))}
+        </div>
+      )}
+      <Button variant="ghost" small onClick={onClear}>
+        <Icon name="close" size={14} /> Clear search
+      </Button>
+    </div>
+  );
+}
+
 function EmptyState({ tab, filtered, filter }: { tab: Exclude<QuestLogTab, 'goals'>; filtered: boolean; filter: CategoryFilter }) {
   const setQuickAdd = useUI((s) => s.setQuickAdd);
   return (
@@ -162,19 +339,24 @@ function EmptyState({ tab, filtered, filter }: { tab: Exclude<QuestLogTab, 'goal
  * The Today tab: what is due or pinned for today, then a short preview of Anytime (so any task can still be
  * checked off in two taps). On a day with nothing set for today it offers the gentle "Pick up to 3" card once.
  */
-function TodayView({ today, filter }: { today: string; filter: CategoryFilter }) {
+function TodayView({ today, filter, query, sort, noMatch }: { today: string; filter: CategoryFilter; query: string; sort: TaskSort; noMatch: ReactNode }) {
   const qs = useQuests();
   const handledDay = useUIPrefs((s) => s.pickTodayHandledDay);
   const setPrefs = useUIPrefs((s) => s.setPrefs);
   const [picking, setPicking] = useState(false);
 
-  const todayAll = useMemo(() => selectTodayTasks(qs, today), [qs, today]);
-  const anytimeAll = useMemo(() => selectAnytimeTasks(qs, today), [qs, today]);
+  const searching = searchTerms(query).length > 0;
+  const todayAll = useMemo(() => sortTasks(searchTasks(selectTodayTasks(qs, today), query), sort), [qs, today, query, sort]);
+  const anytimeAll = useMemo(() => sortTasks(searchTasks(selectAnytimeTasks(qs, today), query), sort), [qs, today, query, sort]);
   const match = (t: Task) => filter === 'all' || t.category === filter;
   const todays = todayAll.filter(match);
   const anytime = anytimeAll.filter(match);
-  const offerPick = todayAll.length === 0 && anytimeAll.length > 0 && handledDay !== today;
+  // The pick card is an invitation for a quiet moment, not a search result.
+  const offerPick = !searching && todayAll.length === 0 && anytimeAll.length > 0 && handledDay !== today;
+  // A search shows every Anytime match, not just the preview.
+  const preview = searching ? anytime.length : ANYTIME_PREVIEW;
 
+  if (searching && todayAll.length === 0 && anytimeAll.length === 0) return <>{noMatch}</>;
   if (todayAll.length === 0 && anytimeAll.length === 0) return <EmptyState tab="today" filtered={false} filter={filter} />;
   if (todays.length === 0 && anytime.length === 0) return <EmptyState tab="today" filtered filter={filter} />;
 
@@ -203,7 +385,7 @@ function TodayView({ today, filter }: { today: string; filter: CategoryFilter })
         !offerPick && (
           <p className="ql-today__clear" data-testid="today-clear">
             <Icon name="sparkle" size={16} />
-            {todayAll.length === 0 ? 'Nothing set for today. Pick from Anytime whenever you like.' : `No ${filter === 'all' ? '' : `${CATEGORY_LABEL[filter]} `}quests for today.`}
+            {searching ? 'No matches set for today.' : todayAll.length === 0 ? 'Nothing set for today. Pick from Anytime whenever you like.' : `No ${filter === 'all' ? '' : `${CATEGORY_LABEL[filter]} `}quests for today.`}
           </p>
         )
       )}
@@ -214,11 +396,11 @@ function TodayView({ today, filter }: { today: string; filter: CategoryFilter })
             <span className="ql-section__hint">no date, no rush</span>
           </h3>
           <ul className="ql-list" aria-label="Anytime tasks">
-            {anytime.slice(0, ANYTIME_PREVIEW).map((t) => (
+            {anytime.slice(0, preview).map((t) => (
               <TaskRow key={t.id} task={t} today={today} />
             ))}
           </ul>
-          {anytime.length > ANYTIME_PREVIEW && (
+          {anytime.length > preview && (
             <Button variant="ghost" small className="ql-anytime__all" data-testid="today-anytime-all" onClick={() => setPrefs({ questLogTab: 'anytime' })}>
               See all {anytime.length} in Anytime <Icon name="right" size={14} />
             </Button>
@@ -342,27 +524,37 @@ function FilterChip({ value, current, onPick }: { value: CategoryFilter; current
   );
 }
 
-const DONE_LIMIT = 80;
+/** History rows rendered at first, and added by each "Show more" (the history itself has no limit). */
+export const HISTORY_PAGE = 60;
 
-function DoneList({ today }: { today: string }) {
+function historyDayLabel(day: string, today: string): string {
+  const rel = relativeDayLabel(day, today);
+  if (rel === 'Today' || rel === 'Yesterday') return rel;
+  const [y, m, d] = day.split('-').map(Number);
+  const sameYear = day.slice(0, 4) === today.slice(0, 4);
+  return new Date(y, m - 1, d).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', ...(sameYear ? {} : { year: 'numeric' }) });
+}
+
+/**
+ * The Done tab: every recorded completion, grouped by day, newest first. Only a page of rows is in the DOM at a
+ * time ("Show more" adds the next page), so years of history stay quick to open and scroll.
+ */
+function DoneList({ today, query }: { today: string; query: string }) {
   const completions = useQuests((s) => s.completions);
   const tasks = useQuests((s) => s.tasks);
+  const [limit, setLimit] = useState(HISTORY_PAGE);
 
-  const { todays, earlier, undoable } = useMemo(() => {
-    const recent = completions.slice(-DONE_LIMIT).reverse();
-    // Only the latest completion of a still-done task can be undone.
-    const latestByTask = new Map<string, string>();
-    for (let i = completions.length - 1; i >= 0; i--) {
-      const c = completions[i];
-      if (!latestByTask.has(c.taskId)) latestByTask.set(c.taskId, c.id);
-    }
-    const doneIds = new Set(tasks.filter((t) => t.status === 'done').map((t) => t.id));
-    const can = new Set<string>();
-    for (const c of recent) if (doneIds.has(c.taskId) && latestByTask.get(c.taskId) === c.id) can.add(c.id);
-    return { todays: recent.filter((c) => c.dayKey === today), earlier: recent.filter((c) => c.dayKey !== today), undoable: can };
-  }, [completions, tasks, today]);
+  // A new search starts from the first page again.
+  useEffect(() => setLimit(HISTORY_PAGE), [query]);
 
-  if (todays.length === 0 && earlier.length === 0) {
+  const undoable = useMemo(() => undoableCompletionIds(completions, tasks), [completions, tasks]);
+  const days = useMemo(() => {
+    const found = searchTerms(query).length > 0 ? searchCompletions(completions, query, new Map(tasks.map((t) => [t.id, t]))) : completions;
+    return groupCompletionsByDay(found);
+  }, [completions, tasks, query]);
+  const page = useMemo(() => pageHistory(days, limit), [days, limit]);
+
+  if (page.total === 0) {
     return (
       <div className="ti-empty ql-empty">
         <EmptyIsland />
@@ -372,33 +564,45 @@ function DoneList({ today }: { today: string }) {
     );
   }
 
+  const left = page.total - page.shown;
   return (
-    <div className="ql-done">
-      {todays.length > 0 && (
-        <>
-          <h3 className="ql-section">Today · {todays.length} done</h3>
-          <ul className="ql-list">
-            {todays.map((c) => (
-              <DoneRow key={c.id} record={c} canUndo={undoable.has(c.id)} today={today} />
-            ))}
-          </ul>
-        </>
-      )}
-      {earlier.length > 0 && (
-        <>
-          <h3 className="ql-section">Earlier</h3>
-          <ul className="ql-list">
-            {earlier.map((c) => (
-              <DoneRow key={c.id} record={c} canUndo={undoable.has(c.id)} today={today} />
-            ))}
-          </ul>
-        </>
+    <div className="ql-done" data-testid="questlog-history" data-total={page.total} data-shown={page.shown}>
+      {page.days.map((d) => {
+        const label = historyDayLabel(d.day, today);
+        return (
+          <section key={d.day} className="ql-day" data-testid="history-day" data-day={d.day} aria-label={`${label}: ${d.total} done`}>
+            <h3 className="ql-section ql-day__head">
+              {label} · {d.total} done
+            </h3>
+            <ul className="ql-list">
+              {d.records.map((c) => (
+                <DoneRow key={c.id} record={c} canUndo={undoable.has(c.id)} />
+              ))}
+            </ul>
+          </section>
+        );
+      })}
+      {left > 0 ? (
+        <div className="ql-more-history">
+          <Button variant="secondary" data-testid="history-more" onClick={() => setLimit((n) => n + HISTORY_PAGE)}>
+            <Icon name="down" size={16} /> Show {formatExact(Math.min(HISTORY_PAGE, left))} more
+          </Button>
+          <span className="ql-more-history__count" aria-live="polite">
+            Showing {formatExact(page.shown)} of {formatExact(page.total)}
+          </span>
+        </div>
+      ) : (
+        page.total > HISTORY_PAGE && (
+          <p className="ql-more-history__count ql-more-history__end" aria-live="polite">
+            That’s all {formatExact(page.total)}. Look at everything you’ve done!
+          </p>
+        )
       )}
     </div>
   );
 }
 
-function DoneRow({ record, canUndo, today }: { record: CompletionRecord; canUndo: boolean; today: string }) {
+function DoneRow({ record, canUndo }: { record: CompletionRecord; canUndo: boolean }) {
   return (
     <li className="ql-row ql-row--done" data-testid="task-row" data-task-id={record.taskId}>
       <div className="ql-row__main">
@@ -410,7 +614,7 @@ function DoneRow({ record, canUndo, today }: { record: CompletionRecord; canUndo
         <div className="ql-row__body ql-row__body--static">
           <span className="ql-row__title">{record.taskTitle}</span>
           <span className="ql-row__chips">
-            <span className="ql-chip">{record.dayKey === today ? 'Today' : relativeDayLabel(record.dayKey, today)}</span>
+            <span className="ql-chip">{formatDueTime(clockOf(record.at))}</span>
             <span className="ql-chip ql-chip--reward">
               <CoinIcon size={14} />+{record.reward.coins}
             </span>
@@ -436,6 +640,12 @@ function DoneRow({ record, canUndo, today }: { record: CompletionRecord; canUndo
       </div>
     </li>
   );
+}
+
+/** "HH:MM" local clock time of a moment. */
+function clockOf(ms: number): string {
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
 /** Tiny decorative island used by empty states. */

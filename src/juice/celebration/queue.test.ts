@@ -148,4 +148,9 @@ describe('celebration queue', () => {
     expect(cardDuration(withDrop, 0)).toBeGreaterThan(cardDuration(plain, 0));
     expect(cardDuration(plain, 3)).toBeLessThan(cardDuration(plain, 0));
   });
+
+  it('a Star Blossom coin bundle becomes a gift card carrying its coins', () => {
+    const q = enqueueBatch(EMPTY_QUEUE, [{ type: 'blossomCoins', index: 3, coins: 180 }]);
+    expect(q.current).toMatchObject({ kind: 'gift', itemId: null, coins: 180, blossomIndex: 3, fromVillagerId: null });
+  });
 });

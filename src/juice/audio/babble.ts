@@ -4,6 +4,7 @@
  * word has a little melody. Voice-limited and throttled so fast text never turns into a buzz.
  */
 import { getEngine } from './engine';
+import { BABBLE_TRIM } from './mix';
 
 /** Formant pairs (Hz) for a few soft vowels. */
 export const FORMANTS = {
@@ -87,7 +88,7 @@ export function playBabble(char: string, voice: { pitch: number; speed: number }
     dry.connect(g);
     g.connect(e.voice);
     g.gain.setValueAtTime(0.0001, t);
-    g.gain.linearRampToValueAtTime(note.gain * 2.2, t + 0.008);
+    g.gain.linearRampToValueAtTime(note.gain * 2.2 * BABBLE_TRIM, t + 0.008);
     g.gain.exponentialRampToValueAtTime(0.0001, t + note.dur);
     activeVoices++;
     osc.onended = () => {

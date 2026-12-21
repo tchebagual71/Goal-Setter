@@ -28,7 +28,7 @@ export const MOODS: Record<MusicMood, MoodSpec> = {
     perc: 'shaker',
     density: 0.7,
     pentatonic: true,
-    level: 1
+    level: 1.08
   },
   /** Blossom Key: bouncy marimba orchard. */
   sunny: {
@@ -51,7 +51,7 @@ export const MOODS: Record<MusicMood, MoodSpec> = {
     perc: 'softKit',
     density: 0.8,
     pentatonic: true,
-    level: 0.95
+    level: 1.07
   },
   /** Pebble Shoals: laid-back e-piano by the tide pools. */
   mellow: {
@@ -74,7 +74,8 @@ export const MOODS: Record<MusicMood, MoodSpec> = {
     perc: 'brush',
     density: 0.55,
     pentatonic: true,
-    level: 1
+    level: 1.24,
+    leads: { dawn: 'musicbox', dusk: 'kalimba' }
   },
   /** Mossy Hollow: hushed kalimba in dorian, no drums. */
   mysterious: {
@@ -97,7 +98,7 @@ export const MOODS: Record<MusicMood, MoodSpec> = {
     perc: 'none',
     density: 0.45,
     pentatonic: false,
-    level: 0.95
+    level: 1.23
   },
   /** Lantern Bay: cheerful harbor festival with a flute-ish lead. */
   festive: {
@@ -120,7 +121,7 @@ export const MOODS: Record<MusicMood, MoodSpec> = {
     perc: 'softKit',
     density: 0.85,
     pentatonic: false,
-    level: 0.9
+    level: 1.1
   },
   /** Frostberry Isle: a slow music-box waltz. */
   snowy: {
@@ -143,7 +144,7 @@ export const MOODS: Record<MusicMood, MoodSpec> = {
     perc: 'none',
     density: 0.6,
     pentatonic: true,
-    level: 0.95
+    level: 1.22
   },
   /** Ember Mesa: warm, swung guitar-like plucks under a desert sun. */
   warm: {
@@ -166,7 +167,8 @@ export const MOODS: Record<MusicMood, MoodSpec> = {
     perc: 'shaker',
     density: 0.65,
     pentatonic: true,
-    level: 0.95
+    level: 1.05,
+    motifSalt: 1
   },
   /** Starfall Atoll: floating lydian bells and pads. */
   dreamy: {
@@ -189,7 +191,7 @@ export const MOODS: Record<MusicMood, MoodSpec> = {
     perc: 'none',
     density: 0.45,
     pentatonic: false,
-    level: 0.9
+    level: 1.32
   }
 };
 

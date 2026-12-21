@@ -2,6 +2,9 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { bus } from '../../core/events';
 import type { CompletionRecord } from '../../core/types';
+import { CONTENT } from '../../content';
+import { useProgress } from '../../progression';
+import { stopBlossomWatch } from './blossomWatch';
 import { CelebrationOverlay } from './CelebrationOverlay';
 import { startCelebrationController } from './controller';
 import { pushCelebration, resetCelebrations, useCelebration } from './store';
@@ -95,5 +98,58 @@ describe('CelebrationOverlay', () => {
       vi.advanceTimersByTime(5000);
     });
     expect(screen.queryByTestId('celebration')).toBeNull();
+  });
+
+  it('unlock and goal cards carry hero art; ids and kinds are unchanged', async () => {
+    render(<CelebrationOverlay />);
+    const island = CONTENT.islands[1];
+    const lm = CONTENT.landmarks[0];
+    await act(async () => {
+      pushCelebration({ type: 'unlock', node: { id: `island:${island.id}`, kind: 'island', targetId: island.id, title: island.name, starCost: 10 } as never });
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('celebration').getAttribute('data-kind')).toBe('unlock');
+    expect(screen.getByTestId('celebration-hero').querySelector('svg.cel-art--island')).not.toBeNull();
+    act(() => {
+      fireEvent.click(screen.getByTestId('celebration-dismiss'));
+    });
+    await act(async () => {
+      pushCelebration({ type: 'goal', goalId: 'g1', goalTitle: 'Run 5k', landmarkId: lm.id, reward: { coins: 100, stars: 5, xp: 50, items: [] } });
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('celebration').getAttribute('data-kind')).toBe('goal');
+    expect(screen.getByTestId('celebration-hero').querySelector('svg.cel-art--model')).not.toBeNull();
+  });
+
+  it('a Star Blossom coin bundle gets its own card (gift kind), once, and never on a save load', async () => {
+    stopBlossomWatch();
+    startCelebrationController();
+    render(<CelebrationOverlay />);
+    const before = useProgress.getState().blossoms;
+    const pick = { index: 1, reward: { kind: 'coins' as const, coins: 120 } };
+    // What progression's claim does: add the pick, then play the coin sound.
+    await act(async () => {
+      useProgress.setState({ blossoms: { ...before, picks: [...before.picks, pick] } });
+      bus.emit('ui:sfx', { name: 'coin' });
+      await Promise.resolve();
+    });
+    const root = screen.getByTestId('celebration');
+    expect(root.getAttribute('data-kind')).toBe('gift');
+    expect(screen.getByText('A bundle of coins')).toBeTruthy();
+    expect(screen.getAllByText(/120 coins/).length).toBeGreaterThan(0);
+    act(() => {
+      fireEvent.click(screen.getByTestId('celebration-dismiss'));
+    });
+    expect(screen.queryByTestId('celebration')).toBeNull();
+    // A later coin sound alone, or a wholesale replacement of the picks (import / load), celebrates nothing.
+    await act(async () => {
+      bus.emit('ui:sfx', { name: 'coin' });
+      useProgress.setState({ blossoms: { ...before, picks: [pick, { index: 2, reward: { kind: 'coins' as const, coins: 90 } }].map((p) => ({ ...p })) } });
+      await Promise.resolve();
+      bus.emit('ui:sfx', { name: 'coin' });
+      await Promise.resolve();
+    });
+    expect(screen.queryByTestId('celebration')).toBeNull();
+    act(() => useProgress.setState({ blossoms: before }));
   });
 });

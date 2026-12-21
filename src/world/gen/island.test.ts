@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { getIsland } from '../../content';
 import { ISLAND_IDS, type Vec2 } from '../../core/types';
-import { decorWorldRect, generateIsland, getIslandData } from './island';
+import { crowdsShop, decorWorldRect, generateIsland, getIslandData, SHOP_CLEARANCE } from './island';
 import { baseHeight, groundWalkable, rectDist, terrainHeight } from './shape';
 
 const near = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.z - b.z);
@@ -21,6 +21,16 @@ describe('island generation', () => {
   it('islands differ from each other', () => {
     const sigs = new Set(ISLAND_IDS.map((id) => JSON.stringify(getIslandData(id).layout.landmarkSlots[0])));
     expect(sigs.size).toBe(ISLAND_IDS.length);
+  });
+
+  it('keeps every landmark slot clear of the shop stall', () => {
+    for (const id of ISLAND_IDS) {
+      const d = getIslandData(id);
+      for (const s of d.layout.landmarkSlots) {
+        expect(crowdsShop(s, d.layout.shop), `${id} slot ${JSON.stringify(s)}`).toBe(false);
+        expect(near(s, d.layout.shop)).toBeGreaterThanOrEqual(SHOP_CLEARANCE);
+      }
+    }
   });
 
   for (const id of ISLAND_IDS) {

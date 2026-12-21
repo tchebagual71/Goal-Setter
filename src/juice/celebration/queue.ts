@@ -40,9 +40,14 @@ export interface QuestCard {
 export interface GiftCard {
   kind: 'gift';
   key: number;
-  itemId: ItemId;
+  /** The item revealed, or null for a gift of coins (a Star Blossom coin bundle). */
+  itemId: ItemId | null;
   fromVillagerId: VillagerId | null;
   message: string;
+  /** Coins paid by this gift (coin bundles only). */
+  coins?: number;
+  /** Which Star Blossom opened, when the gift came from one. */
+  blossomIndex?: number;
 }
 /** The player's home reached a new construction stage (built by finishing tasks). */
 export interface HomeCard {
@@ -61,6 +66,8 @@ export type CelebrationInput =
   | { type: 'unlock'; node: UnlockNode }
   | { type: 'questClaim'; quest: VillagerQuest }
   | { type: 'gift'; itemId: ItemId; fromVillagerId: VillagerId | null; message: string }
+  /** A Star Blossom was claimed for its coin bundle (shown as a gift card with a coin count-up). */
+  | { type: 'blossomCoins'; index: number; coins: number }
   | { type: 'home'; stage: HomeStage };
 
 export interface QueueState {
@@ -190,6 +197,8 @@ export function enqueueBatch(state: QueueState, inputs: CelebrationInput[]): Que
     if (i.type === 'unlock') queue = insertSorted(queue, { kind: 'unlock', key: nextKey++, node: i.node });
     else if (i.type === 'questClaim') queue = insertSorted(queue, { kind: 'questClaim', key: nextKey++, quest: i.quest });
     else if (i.type === 'gift') queue = insertSorted(queue, { kind: 'gift', key: nextKey++, itemId: i.itemId, fromVillagerId: i.fromVillagerId, message: i.message });
+    else if (i.type === 'blossomCoins')
+      queue = insertSorted(queue, { kind: 'gift', key: nextKey++, itemId: null, fromVillagerId: null, message: `Star Blossom ${i.index} burst into coins.`, coins: i.coins, blossomIndex: i.index });
   }
 
   if (!current && queue.length > 0) {

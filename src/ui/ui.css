@@ -2106,6 +2106,319 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* ---------- quests: typed dates, due times, search, sort, history, heat-map ---------- */
+/* typed-date chip (quick-add and the editor name field) */
+.td-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+}
+.td-chip {
+  appearance: none;
+  border: 2px solid var(--c-mint-deep);
+  background: #e3f5f1;
+  color: #1d5148;
+  min-height: var(--tap);
+  padding: 0 6px 0 12px;
+  border-radius: 999px;
+  font: inherit;
+  font-weight: 800;
+  font-size: 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  max-width: 100%;
+}
+.td-chip__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.td-chip__x {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: rgba(47, 138, 123, 0.16);
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+}
+.td-chip:hover .td-chip__x {
+  background: rgba(47, 138, 123, 0.3);
+}
+.td-hint {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--c-ink-soft);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* editor: date + time side by side, optional end date */
+.te-when {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-top: 8px;
+}
+.te-when__field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.te-when__label,
+.te-until > label {
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--c-ink-soft);
+}
+.te-when__opt {
+  font-weight: 700;
+  opacity: 0.85;
+}
+.te-when__time {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.te-time {
+  width: 138px;
+}
+.te-when .te-date,
+.te-until .te-date {
+  width: 168px;
+  max-width: 100%;
+}
+.te-until {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  margin-top: 10px;
+}
+.te-skip {
+  margin-top: 10px;
+}
+
+/* quest log: search + sort row */
+.ql-tools {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+.ql-search {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+.ql-search__icon {
+  position: absolute;
+  left: 12px;
+  color: var(--c-ink-soft);
+  pointer-events: none;
+}
+.ql-search__input {
+  width: 100%;
+  min-height: var(--tap);
+  padding-left: 38px;
+  padding-right: 46px;
+  border-radius: 999px;
+  font-weight: 700;
+}
+.ql-search__input::-webkit-search-cancel-button {
+  display: none;
+}
+.ql-search__clear {
+  appearance: none;
+  position: absolute;
+  right: 0;
+  width: var(--tap);
+  height: var(--tap);
+  border: none;
+  background: none;
+  color: var(--c-ink-soft);
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.ql-search__clear:hover {
+  color: var(--c-ink);
+}
+.ql-sort {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+}
+.ql-sort__label {
+  position: absolute;
+  left: 12px;
+  display: inline-flex;
+  color: var(--c-ink-soft);
+  pointer-events: none;
+}
+.ql-sort__select {
+  min-height: var(--tap);
+  padding-left: 34px;
+  border-radius: 999px;
+  font-weight: 800;
+  font-size: 14px;
+  max-width: 150px;
+  text-overflow: ellipsis;
+}
+.ql-tabcount--match {
+  background: var(--c-lemon);
+  color: #5d4708;
+}
+.ql-tabcount--match.is-zero {
+  background: var(--c-panel-2);
+  color: var(--c-ink-soft);
+}
+.ql-nomatch__tabs {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+
+/* Done tab: history by day */
+.ql-day + .ql-day {
+  margin-top: 6px;
+}
+.ql-day__head {
+  margin-top: 14px;
+}
+.ql-day:first-child .ql-day__head {
+  margin-top: 4px;
+}
+.ql-more-history {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin: 14px 0 6px;
+}
+.ql-more-history__count {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--c-ink-soft);
+}
+.ql-more-history__end {
+  text-align: center;
+  margin: 14px 0 6px;
+}
+
+/* stats: 12-week calendar heat-map (the number is the signal; the shade repeats it) */
+.sx-heat__sum {
+  margin: 0 2px 8px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--c-ink-soft);
+}
+.sx-heat__table {
+  width: 100%;
+  max-width: 460px;
+  border-collapse: separate;
+  border-spacing: 3px;
+  table-layout: fixed;
+}
+.sx-heat__corner,
+.sx-heat__week {
+  width: 58px;
+  text-align: left;
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--c-ink-soft);
+  white-space: nowrap;
+  padding: 0;
+}
+.sx-heat__wd {
+  font-size: 14px;
+  font-weight: 900;
+  color: var(--c-ink-soft);
+  padding: 0 0 2px;
+  text-align: center;
+}
+.sx-heat__td {
+  padding: 0;
+}
+.sx-heat__cell {
+  display: grid;
+  place-items: center;
+  height: 32px;
+  border-radius: 9px;
+  border: 2px solid transparent;
+  font-size: 14px;
+  font-weight: 900;
+  line-height: 1;
+  background: var(--c-panel-2);
+  color: #8a7a66;
+}
+.sx-heat__cell--1 {
+  background: #d3efe8;
+  color: #1f4f47;
+}
+.sx-heat__cell--2 {
+  background: #a5dcd0;
+  color: #17433b;
+}
+.sx-heat__cell--3 {
+  background: #5fb8a8;
+  color: #0c2e28;
+}
+.sx-heat__cell--4 {
+  background: #2f8a7b;
+  color: #fff;
+}
+.sx-heat__cell.is-today {
+  border-color: var(--c-ink);
+}
+.sx-heat__cell.is-future {
+  background: none;
+  border: 2px dashed var(--c-line);
+}
+.sx-heat__legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 8px 2px 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--c-ink-soft);
+}
+.sx-heat__swatch {
+  width: 18px;
+  height: 18px;
+  border-radius: 6px;
+  display: inline-block;
+}
+.sx-heat__legend-today {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 10px;
+}
+@media (max-width: 400px) {
+  .ql-sort__select {
+    max-width: 118px;
+  }
+  .sx-heat__corner,
+  .sx-heat__week {
+    width: 52px;
+  }
+}
+
 /* ---------- menu ---------- */
 .mn-grid {
   list-style: none;
@@ -2503,4 +2816,299 @@ body:has(.ti-backdrop) .ui-toast:not(:last-child) {
 .hud-home:focus-visible .hud-home__chip {
   outline: 3px solid var(--c-ink);
   outline-offset: 2px;
+}
+
+/* ---------- HUD: "ready to claim" chip (a quiet chip inside a 44 px tap target, like the home hint) ---------- */
+.hud-claim {
+  appearance: none;
+  border: 0;
+  background: none;
+  padding: 0;
+  margin: -6px 0;
+  min-width: 44px;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+  pointer-events: auto;
+}
+.hud-claim__chip {
+  background: var(--c-lemon);
+  color: #5a4210;
+  animation: ui-slidein 0.3s ease;
+}
+.hud-claim:active .hud-claim__chip {
+  transform: scale(0.95);
+}
+.hud-claim:focus-visible {
+  outline: none;
+}
+.hud-claim:focus-visible .hud-claim__chip {
+  outline: 3px solid var(--c-ink);
+  outline-offset: 2px;
+}
+.hud-claim__short {
+  display: none;
+}
+.hud-claim__count {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #fff;
+  color: #5a4210;
+  font-size: 12px;
+  font-weight: 900;
+  display: inline-grid;
+  place-items: center;
+}
+/* Phones: one word, so claim + combo + home + streak share a single 360 px row. */
+@media (max-width: 430px) {
+  .hud-claim__long {
+    display: none;
+  }
+  .hud-claim__short {
+    display: inline;
+  }
+  /* The count stays in the accessible name; the row has no room for it. */
+  .hud-claim__count {
+    display: none;
+  }
+}
+
+/* ---------- welcome-back card (prefix wb-): non-modal, no backdrop, taps elsewhere pass through ---------- */
+.wb-card {
+  position: fixed;
+  z-index: 20;
+  /* --wb-top is measured from the HUD's real bottom edge (WelcomeBack.tsx); the fallback suits a one-row HUD. */
+  top: var(--wb-top, calc(var(--safe-top) + 156px));
+  left: calc(var(--safe-left) + 10px);
+  right: calc(var(--safe-right) + 10px);
+  max-width: 420px;
+  margin: 0 auto;
+  max-height: calc(100dvh - var(--wb-top, calc(var(--safe-top) + 156px)) - var(--safe-bottom) - 158px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 22px;
+  background: var(--c-panel);
+  border: 3px solid #fff;
+  box-shadow: var(--shadow);
+  pointer-events: auto;
+  animation: wb-in 0.32s cubic-bezier(0.2, 1.3, 0.4, 1);
+}
+/* Focus lands on the card only so screen readers announce it; it is not a tab stop, so no ring. */
+.wb-card:focus,
+.wb-card:focus-visible {
+  outline: none;
+}
+@keyframes wb-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.97);
+  }
+}
+.wb-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px 8px 6px 16px;
+}
+.wb-head__text {
+  flex: 1;
+  min-width: 0;
+}
+.wb-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 900;
+  color: var(--c-mint-ink);
+}
+.wb-sub {
+  margin: 2px 0 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--c-ink-soft);
+}
+.wb-close {
+  flex: none;
+}
+.wb-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 2px 14px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.wb-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+.wb-row__icon {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--c-mint);
+  color: #24433d;
+}
+.wb-row__icon--streak {
+  background: #ffe3cf;
+  color: #b9531f;
+}
+.wb-row__icon--streak.is-grace {
+  background: #fbd9e5;
+  color: #a3365f;
+}
+.wb-row__icon--bonus {
+  background: var(--c-pink);
+  color: #6b2440;
+}
+.wb-row__icon--claim {
+  background: var(--c-lemon);
+  color: #5a4210;
+}
+.wb-row__icon--backup {
+  background: var(--c-sky);
+  color: #1f4a63;
+}
+.wb-row__text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 4px;
+}
+.wb-row__text strong {
+  font-weight: 900;
+}
+.wb-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--c-ink-soft);
+  font-size: 14px;
+}
+.wb-list li {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wb-list li::before {
+  content: '· ';
+  font-weight: 900;
+}
+.wb-list__more::before {
+  content: '' !important;
+}
+.wb-row--nudge {
+  padding: 8px;
+  margin: 0 -4px;
+  border-radius: 14px;
+  background: #eef7fb;
+}
+.wb-nudge__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+.wb-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 14px 14px;
+}
+.wb-actions .ti-btn {
+  flex: 1 1 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 14px;
+  white-space: nowrap;
+}
+@media (min-width: 760px) {
+  .wb-card {
+    max-height: calc(100dvh - var(--wb-top, 156px) - 40px);
+  }
+}
+@media (max-height: 480px) and (orientation: landscape) {
+  /* Short landscape: sit in the middle, between the joystick and the dock, over the (short) HUD row. */
+  .wb-card {
+    top: calc(var(--safe-top) + 60px);
+    max-width: min(420px, calc(100% - 320px));
+    max-height: calc(100dvh - var(--safe-top) - var(--safe-bottom) - 68px);
+  }
+}
+.reduced-motion .wb-card,
+.reduced-motion .hud-claim__chip {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .wb-card,
+  .hud-claim__chip {
+    animation: none;
+  }
+}
+
+/* ---------- floating joystick ---------- */
+.ctl-stick.is-floating {
+  will-change: transform;
+}
+.ctl-stick.is-active .ctl-stick__ring {
+  border-color: #fff;
+}
+
+/* ---------- left-handed layout: html[data-hand='left'] mirrors joystick / zoom and the dock ---------- */
+html[data-hand='left'] .ctl-stick,
+html[data-hand='left'] .ctl-zoom {
+  left: auto;
+  right: calc(var(--safe-right) + 14px);
+}
+html[data-hand='left'] .ctl-dock {
+  right: auto;
+  left: calc(var(--safe-left) + 14px);
+  align-items: flex-start;
+}
+html[data-hand='left'] .ctl-dock__row {
+  flex-direction: row-reverse;
+}
+@media (min-width: 760px) {
+  html[data-hand='left'] .ctl-dock {
+    left: calc(var(--safe-left) + 24px);
+  }
+  html[data-hand='left'] .ctl-zoom:not(.ctl-zoom--touch) {
+    left: auto;
+    right: calc(var(--safe-right) + 24px);
+  }
+}
+
+/* ---------- settings: reminders, install ---------- */
+.st-note--soft {
+  font-size: 13px;
+  margin-top: -2px;
+}
+.st-steps {
+  margin: 0 0 10px;
+  padding-left: 22px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--c-ink);
+  line-height: 1.7;
+}
+.st-steps svg {
+  vertical-align: -3px;
 }

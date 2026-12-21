@@ -4,6 +4,7 @@
  */
 import { SFX_NAMES, type SfxName } from '../../core/events';
 import { getEngine } from './engine';
+import { SFX_TRIM } from './mix';
 import { fmBell, marimba, noise, pluck, semi, tone } from './synth';
 
 export interface SfxCtx {
@@ -351,7 +352,7 @@ export function playSfx(name: SfxName, opts: { pitch?: number; volume?: number; 
   const v = Math.min(1.5, Math.max(0, opts.volume ?? 1));
   if (v === 0) return;
   try {
-    recipe.play({ ctx: e.ctx, out: e.sfx, noiseBuf: e.noise, t, p, v });
+    recipe.play({ ctx: e.ctx, out: e.sfx, noiseBuf: e.noise, t, p, v: v * SFX_TRIM[name] });
   } catch {
     /* a failed sound must never break gameplay */
   }

@@ -15,6 +15,7 @@ import { defaultRng, type Rng } from '../core/rng';
 import { persistStore, registerSlice } from '../core/save';
 import { isValidDayKey, now, todayKey } from '../core/time';
 import type { CompletionRecord, DayKey, Goal, GoalDraft, RewardBundle, Subtask, Task, TaskDraft } from '../core/types';
+import { cleanDueTime } from './dueTime';
 import { nextOccurrenceDue, spawnRecurrence } from './recurrence';
 import { computeReward, emptyBundle, GOAL_COMPLETE_REWARD } from './rewards';
 import {
@@ -68,15 +69,19 @@ function bumpCount<K extends string>(counts: Record<K, number>, key: K, delta: n
   return next;
 }
 
-/** The next occurrence of a recurring task completed on `day` (goal steps repeat as plain tasks). */
-export function buildSpawn(task: Task, day: DayKey, at: number): Task {
+/**
+ * The next occurrence of a recurring task completed on `day`, or null when the series has ended (`recurrence.until`).
+ * It keeps everything the player set: goal link, time of day, category, size, notes; subtasks start unchecked.
+ */
+export function buildSpawn(task: Task, day: DayKey, at: number): Task | null {
+  const dueDate = nextOccurrenceDue(task, day);
+  if (!task.recurrence || !dueDate) return null;
   const spawn: Task = {
     ...task,
     id: uid('task'),
-    dueDate: nextOccurrenceDue(task, day),
+    dueDate,
     recurrence: spawnRecurrence(task, day),
     subtasks: task.subtasks.map((st) => ({ id: uid('sub'), title: st.title, done: false })),
-    goalId: null,
     status: 'open',
     createdAt: at,
     completedAt: null
@@ -90,20 +95,24 @@ export function buildSpawn(task: Task, day: DayKey, at: number): Task {
 /** Editable-field fingerprint of a task (used to detect player edits to a spawned recurrence). */
 export function taskFingerprint(t: Task): string {
   const parts: unknown[] = [t.status, t.title, t.notes, t.dueDate, t.category, t.size, t.goalId, t.pinned, t.recurrence, t.subtasks.map((st) => [st.title, st.done])];
-  // Appended only when set, so fingerprints stored before day pins existed still match.
+  // Appended only when set, so fingerprints stored before day pins / due times existed still match.
   if (t.pinnedDay) parts.push(t.pinnedDay);
+  if (t.dueTime) parts.push(`@${t.dueTime}`);
   return JSON.stringify(parts);
 }
 
-function isUntouchedSpawn(spawned: Task, template: Task): boolean {
+function isUntouchedSpawn(spawned: Task, template: Task | null): boolean {
   return (
+    template !== null &&
     spawned.status === 'open' &&
     spawned.title === template.title &&
     spawned.notes === template.notes &&
     spawned.dueDate === template.dueDate &&
     spawned.category === template.category &&
     spawned.size === template.size &&
-    spawned.goalId === template.goalId &&
+    // Occurrences spawned before goal links were kept have no goal.
+    (spawned.goalId === template.goalId || spawned.goalId === null) &&
+    (spawned.dueTime ?? null) === (template.dueTime ?? null) &&
     spawned.pinned === template.pinned &&
     !spawned.pinnedDay &&
     JSON.stringify(spawned.recurrence) === JSON.stringify(template.recurrence) &&
@@ -130,11 +139,14 @@ export const useQuests = create<QuestsState>()((set, get) => {
       const title = cleanTitle(draft.title);
       if (!title) throw new Error('A task needs a title.');
       const goalId = draft.goalId && get().goals.some((g) => g.id === draft.goalId) ? draft.goalId : null;
+      const dueDate = cleanDue(draft.dueDate);
+      const dueTime = dueDate ? cleanDueTime(draft.dueTime) : undefined;
       const task: Task = {
         id: uid('task'),
         title,
         notes: cleanNotes(draft.notes),
-        dueDate: cleanDue(draft.dueDate),
+        dueDate,
+        ...(dueTime ? { dueTime } : {}),
         category: isCategory(draft.category) ? draft.category : DEFAULT_CATEGORY,
         size: isSize(draft.size) ? draft.size : DEFAULT_SIZE,
         recurrence: cleanRecurrence(draft.recurrence),
@@ -162,6 +174,13 @@ export const useQuests = create<QuestsState>()((set, get) => {
       }
       if (patch.notes !== undefined) next.notes = cleanNotes(patch.notes);
       if (patch.dueDate !== undefined) next.dueDate = cleanDue(patch.dueDate);
+      if (patch.dueTime !== undefined) {
+        const time = cleanDueTime(patch.dueTime);
+        if (time) next.dueTime = time;
+        else delete next.dueTime;
+      }
+      // A time of day only means something on a day.
+      if (next.dueDate === null) delete next.dueTime;
       if (patch.category !== undefined && isCategory(patch.category)) next.category = patch.category;
       if (patch.size !== undefined && isSize(patch.size)) next.size = patch.size;
       if (patch.recurrence !== undefined) next.recurrence = cleanRecurrence(patch.recurrence);
@@ -294,6 +313,34 @@ export const useQuests = create<QuestsState>()((set, get) => {
       bus.emit('task:uncompleted', { task: reopened, record });
       bus.emit('streak:changed', { current: streak.current, best: streak.best, usedGrace: streak.usedGraceToday });
       if (reopenedGoal) bus.emit('goal:reopened', { goal: reopenedGoal });
+      return true;
+    },
+
+    skipOccurrence: (id) => {
+      const cur = get().tasks.find((t) => t.id === id);
+      if (!cur || cur.status !== 'open' || !cur.recurrence) return null;
+      const today = todayKey();
+      const dueDate = nextOccurrenceDue(cur, today);
+      if (!dueDate) return null;
+      const next: Task = {
+        ...cur,
+        dueDate,
+        recurrence: spawnRecurrence(cur, today),
+        subtasks: cur.subtasks.map((st) => (st.done ? { ...st, done: false } : st))
+      };
+      delete next.pinnedDay;
+      set((s) => ({ tasks: s.tasks.map((t) => (t.id === id ? next : t)) }));
+      bus.emit('task:updated', { task: next });
+      return cur;
+    },
+
+    restoreTask: (snapshot) => {
+      const cur = get().tasks.find((t) => t.id === snapshot.id);
+      if (!cur || cur.status !== 'open' || snapshot.status !== 'open') return false;
+      const goalId = snapshot.goalId && get().goals.some((g) => g.id === snapshot.goalId) ? snapshot.goalId : null;
+      const next: Task = { ...snapshot, goalId, order: cur.order };
+      set((s) => ({ tasks: s.tasks.map((t) => (t.id === next.id ? next : t)) }));
+      bus.emit('task:updated', { task: next });
       return true;
     },
 

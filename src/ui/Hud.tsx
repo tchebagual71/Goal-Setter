@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { bus } from '../core/events';
 import { CoinIcon, StarIcon } from '../core/ui/kit';
 import { useUI } from '../core/ui-store';
-import { homeHintText, homeProgress, homeProgressText, levelForXp, useProgress } from '../progression';
+import { availableUnlocks, homeHintText, homeProgress, homeProgressText, levelForXp, useProgress } from '../progression';
 import { comboMultiplier, selectNextUp, tasksCompletedOn, useQuests } from '../quests';
 import { useGameClock } from '../world';
 import { formatHour, useAnimatedNumber, useToday } from './hooks';
@@ -12,6 +12,7 @@ import { Icon, SEASON_ICON } from './icons';
 import { useMenuBadges } from './Menu';
 import { useUILocal } from './store';
 import { TaskCheckbox, completeWithFlourish } from './TaskRow';
+import { claimSummary } from './welcome';
 
 function MenuButton() {
   const setMenu = useUILocal((s) => s.setMenu);
@@ -181,6 +182,46 @@ function HomeChip() {
   );
 }
 
+/**
+ * "Ready to claim" chip: something is waiting in the Star Tree (a new island, a Star Blossom, any unlock).
+ * One tap opens the Star Tree. On phones it shows a one-word label so the chip row still fits 360 px.
+ */
+export function ClaimChip() {
+  // Re-read the tree whenever the wallet, the claimed set or the blossom track changes.
+  useProgress((s) => s.stars);
+  useProgress((s) => s.claimedUnlocks);
+  useProgress((s) => s.blossoms);
+  const info = claimSummary(availableUnlocks());
+  if (!info) return null;
+  return (
+    <button
+      type="button"
+      className="hud-claim"
+      data-testid="hud-claim"
+      data-kind={info.kind}
+      data-count={info.count}
+      aria-label={info.aria}
+      title={info.label}
+      onClick={() => useUI.getState().openPanel('starTree')}
+    >
+      <span className="hud-chip hud-claim__chip">
+        <Icon name={info.kind === 'island' ? 'boat' : info.kind === 'blossom' ? 'flower' : 'sparkle'} size={16} />
+        <span className="hud-claim__long" aria-hidden="true">
+          {info.label}
+        </span>
+        <span className="hud-claim__short" aria-hidden="true">
+          {info.short}
+        </span>
+        {info.count > 1 && (
+          <span className="hud-claim__count" aria-hidden="true">
+            {formatCompact(info.count)}
+          </span>
+        )}
+      </span>
+    </button>
+  );
+}
+
 function NextUp() {
   const qs = useQuests();
   const today = useToday();
@@ -234,6 +275,7 @@ export function Hud() {
         </div>
         <ClockChip />
         <div className="hud-chips">
+          <ClaimChip />
           <ComboChip />
           <HomeChip />
           <StreakChip />

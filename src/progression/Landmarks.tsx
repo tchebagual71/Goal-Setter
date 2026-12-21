@@ -1,13 +1,14 @@
 /** r3f: built landmarks on the current island with plaques; fresh ones rise from the ground with sparkles. */
 import { useFrame, type ThreeEvent } from '@react-three/fiber';
-import { memo, useMemo, useRef } from 'react';
+import { memo, useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { bus } from '../core/events';
 import { getSettings } from '../core/settings';
-import { PrimitiveModel } from '../core/three/PrimitiveModel';
+import { OcclusionFader, occludes, type Pillar, type Point3 } from '../core/three/occlusionFade';
+import { mergedModel, PrimitiveModel } from '../core/three/PrimitiveModel';
 import { toonMaterial } from '../core/three/toon';
 import type { BuiltLandmark, ModelSpec } from '../core/types';
-import { heightAt, useWorld } from '../world';
+import { heightAt, playerRuntime, useWorld } from '../world';
 import { landmarkById } from './content-source';
 import { freshLandmarks, LANDMARK_SCALE, landmarkPosition, useProgress } from './store';
 
@@ -49,6 +50,18 @@ function modelHeight(spec: ModelSpec): number {
   return top;
 }
 
+/** How far the model reaches sideways from its centre (sails and balconies overhang the footprint). */
+function modelReach(spec: ModelSpec): number {
+  const g = mergedModel(spec).all;
+  if (!g.boundingBox) g.computeBoundingBox();
+  const b = g.boundingBox;
+  if (!b) return Math.max(spec.footprint[0], spec.footprint[1]) / 2;
+  return Math.max(Math.abs(b.min.x), Math.abs(b.max.x), Math.abs(b.min.z) * 0.6, Math.abs(b.max.z) * 0.6);
+}
+
+/** The player's chest: the point that must stay visible. Reused every frame. */
+const _sight: Point3 = { x: 0, y: 0, z: 0 };
+
 const LandmarkModel = memo(function LandmarkModel({ lm }: { lm: BuiltLandmark }) {
   const def = landmarkById(lm.landmarkId);
   const spec = def?.model ?? FALLBACK_SPEC;
@@ -63,7 +76,16 @@ const LandmarkModel = memo(function LandmarkModel({ lm }: { lm: BuiltLandmark })
   const anim = useRef<{ t: number; active: boolean; reduced: boolean }>({ t: 0, active: freshLandmarks.has(lm.goalId), reduced: getSettings().reducedMotion });
   const sparkleMat = toonMaterial('#fff4b0', { emissive: '#ffd166', emissiveIntensity: 1.2 });
 
-  useFrame((_, dt) => {
+  // A landmark standing between the camera and the player turns see-through instead of hiding them.
+  const pillar = useMemo<Pillar>(() => ({ x: pos.x, y: pos.y, z: pos.z, radius: modelReach(spec) * LANDMARK_SCALE, height }), [pos, spec, height]);
+  const fader = useMemo(() => new OcclusionFader(), []);
+  useEffect(() => () => fader.dispose(), [fader]);
+
+  useFrame((state, dt) => {
+    _sight.x = playerRuntime.x;
+    _sight.y = playerRuntime.y + 0.7;
+    _sight.z = playerRuntime.z;
+    fader.update(riseRef.current, occludes(state.camera.position, _sight, pillar), 1 - Math.exp(-Math.min(dt, 0.1) * 9));
     const a = anim.current;
     if (!a.active) return;
     a.t += Math.min(dt, 0.1);

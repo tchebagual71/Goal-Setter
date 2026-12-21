@@ -6,10 +6,12 @@ import { addDays, isValidDayKey, todayKey, weekdayOf } from '../core/time';
 import { TASK_CATEGORIES, type Recurrence, type RecurrenceKind, type Task, type TaskCategory, type TaskSize } from '../core/types';
 import { Button, CoinIcon, Panel, StarIcon } from '../core/ui/kit';
 import { useUI } from '../core/ui-store';
-import { BASE_REWARD, useQuests } from '../quests';
+import { BASE_REWARD, cleanDueTime, hasNextOccurrence, useQuests } from '../quests';
 import { CATEGORY_LABEL, SIZE_LABEL, WEEKDAY_LONG, WEEKDAY_SHORT } from './hooks';
 import { CATEGORY_ICON, Icon } from './icons';
 import { typingHandlers, useUILocal } from './store';
+import { skipTask } from './TaskRow';
+import { TypedDueChip, useTypedDue } from './TypedDue';
 
 const MAX_TITLE = 120;
 const MAX_NOTES = 2000;
@@ -37,18 +39,25 @@ interface SubDraft {
 export interface EditorErrors {
   title?: string;
   dueDate?: string;
+  dueTime?: string;
+  until?: string;
   interval?: string;
   notes?: string;
 }
 
 /** Pure validation for the editor fields (exported for tests). */
-export function validateEditor(v: { title: string; notes: string; dueDate: string; recKind: RecKind; interval: string }): EditorErrors {
+export function validateEditor(v: { title: string; notes: string; dueDate: string; recKind: RecKind; interval: string; dueTime?: string; until?: string }): EditorErrors {
   const e: EditorErrors = {};
   const t = v.title.trim();
   if (!t) e.title = 'Every quest needs a name.';
   else if (t.length > MAX_TITLE) e.title = `Keep the name under ${MAX_TITLE} characters.`;
   if (v.notes.length > MAX_NOTES) e.notes = `Notes can be up to ${MAX_NOTES} characters.`;
   if (v.dueDate && !isValidDayKey(v.dueDate)) e.dueDate = 'That date doesn’t look right.';
+  if (v.dueTime && !cleanDueTime(v.dueTime)) e.dueTime = 'That time doesn’t look right.';
+  if (v.recKind !== 'none' && v.until) {
+    if (!isValidDayKey(v.until)) e.until = 'That end date doesn’t look right.';
+    else if (v.dueDate && isValidDayKey(v.dueDate) && v.until < v.dueDate) e.until = 'The end date is before the due date.';
+  }
   if (v.recKind !== 'none' && v.recKind !== 'weekdays') {
     const n = Number(v.interval);
     if (!Number.isInteger(n) || n < 1 || n > 99) e.interval = 'Pick a number from 1 to 99.';
@@ -71,7 +80,9 @@ export function TaskEditorPanel() {
 
   const [title, setTitle] = useState(init.title);
   const [notes, setNotes] = useState(init.notes);
-  const [dueDate, setDueDate] = useState(init.dueDate);
+  const [dueDateRaw, setDueDateRaw] = useState(init.dueDate);
+  const [dueTimeRaw, setDueTimeRaw] = useState(init.dueTime);
+  const [until, setUntil] = useState(init.until);
   const [category, setCategory] = useState<TaskCategory>(init.category);
   const [size, setSize] = useState<TaskSize>(init.size);
   const [recKind, setRecKind] = useState<RecKind>(init.recKind);
@@ -84,6 +95,27 @@ export function TaskEditorPanel() {
   const [errors, setErrors] = useState<EditorErrors>({});
   const [confirmDelete, setConfirmDelete] = useState(false);
 
+  // A date typed into the name is offered as a chip. For an existing quest only once the name was changed, so a
+  // quest that is simply called "Pizza Friday" is never touched by opening and saving it.
+  const typed = useTypedDue(title, !existing || title !== init.title);
+  const dueDate = typed.parsed ? typed.parsed.dueDate : dueDateRaw;
+  const dueTime = typed.parsed ? (typed.parsed.dueTime ?? dueTimeRaw) : dueTimeRaw;
+  /** Picking a date or time by hand takes over from the typed chip (its words then stay in the name). */
+  const setDueDate = (v: string) => {
+    if (typed.parsed) {
+      setDueTimeRaw(dueTime);
+      typed.dismiss();
+    }
+    setDueDateRaw(v);
+    if (!v) setDueTimeRaw('');
+  };
+  const setDueTime = (v: string) => {
+    if (typed.parsed) typed.dismiss();
+    setDueTimeRaw(v);
+    // A time needs a day: default to today.
+    setDueDateRaw(v && !dueDate ? todayKey() : dueDate);
+  };
+
   const editing = !!params.taskId;
   const missing = editing && !existing;
   const activeGoals = useMemo(() => goals.filter((g) => g.status === 'active' || g.id === goalId), [goals, goalId]);
@@ -91,7 +123,8 @@ export function TaskEditorPanel() {
   const reward = BASE_REWARD[size];
 
   const save = () => {
-    const errs = validateEditor({ title, notes, dueDate, recKind, interval });
+    const finalTitle = (typed.parsed ? typed.parsed.title : title).trim();
+    const errs = validateEditor({ title: finalTitle, notes, dueDate, recKind, interval, dueTime, until });
     setErrors(errs);
     if (Object.keys(errs).length > 0) {
       bus.emit('ui:sfx', { name: 'error' });
@@ -111,13 +144,16 @@ export function TaskEditorPanel() {
                 ? { dayOfMonth: existing.recurrence.dayOfMonth }
                 : {})
             };
+    if (recurrence && until) recurrence.until = until;
+    const time = dueDate ? (cleanDueTime(dueTime) ?? null) : null;
     const cleanSubs = subs.map((s) => ({ ...s, title: s.title.trim() })).filter((s) => s.title.length > 0);
     const q = useQuests.getState();
     if (existing) {
       q.updateTask(existing.id, {
-        title: title.trim(),
+        title: finalTitle,
         notes,
         dueDate: dueDate || null,
+        dueTime: time,
         category,
         size,
         recurrence,
@@ -127,9 +163,10 @@ export function TaskEditorPanel() {
       });
     } else {
       q.addTask({
-        title: title.trim(),
+        title: finalTitle,
         notes,
         dueDate: dueDate || null,
+        dueTime: time,
         category,
         size,
         recurrence,
@@ -228,6 +265,7 @@ export function TaskEditorPanel() {
               {errors.title}
             </span>
           )}
+          {typed.parsed && <TypedDueChip parsed={typed.parsed} testId="task-editor-typed-due" onRemove={typed.dismiss} />}
         </div>
 
         <div className="ti-field">
@@ -257,21 +295,53 @@ export function TaskEditorPanel() {
               </button>
             ))}
           </div>
-          <label htmlFor="te-due" className="sr-only">
-            Pick a date
-          </label>
-          <input
-            id="te-due"
-            type="date"
-            className="ti-input te-date"
-            value={dueDate}
-            aria-invalid={errors.dueDate ? true : undefined}
-            onChange={(e) => setDueDate(e.target.value)}
-            {...typingHandlers}
-          />
+          <div className="te-when">
+            <span className="te-when__field">
+              <label htmlFor="te-due" className="te-when__label">
+                Date
+              </label>
+              <input
+                id="te-due"
+                type="date"
+                data-testid="task-editor-date"
+                className="ti-input te-date"
+                value={dueDate}
+                aria-invalid={errors.dueDate ? true : undefined}
+                onChange={(e) => setDueDate(e.target.value)}
+                {...typingHandlers}
+              />
+            </span>
+            <span className="te-when__field">
+              <label htmlFor="te-time" className="te-when__label">
+                Time <span className="te-when__opt">(optional)</span>
+              </label>
+              <span className="te-when__time">
+                <input
+                  id="te-time"
+                  type="time"
+                  data-testid="task-editor-time"
+                  className="ti-input te-time"
+                  value={dueTime}
+                  aria-invalid={errors.dueTime ? true : undefined}
+                  onChange={(e) => setDueTime(e.target.value)}
+                  {...typingHandlers}
+                />
+                {dueTime && (
+                  <button type="button" className="te-iconbtn" data-testid="task-editor-time-clear" aria-label="Remove the time" title="Remove the time" onClick={() => setDueTime('')}>
+                    <Icon name="close" size={16} />
+                  </button>
+                )}
+              </span>
+            </span>
+          </div>
           {errors.dueDate && (
             <span className="te-error" role="alert">
               {errors.dueDate}
+            </span>
+          )}
+          {errors.dueTime && (
+            <span className="te-error" role="alert">
+              {errors.dueTime}
             </span>
           )}
         </fieldset>
@@ -359,8 +429,56 @@ export function TaskEditorPanel() {
                   {d}
                 </button>
               ))}
-              {days.length === 0 && <span className="te-hint">Same weekday as the due date{dueDate ? ` (${WEEKDAY_LONG[weekdayOf(dueDate)]})` : ''}</span>}
+              {days.length === 0 && <span className="te-hint">Same weekday as the due date{dueDate && isValidDayKey(dueDate) ? ` (${WEEKDAY_LONG[weekdayOf(dueDate)]})` : ''}</span>}
             </div>
+          )}
+          {recKind !== 'none' && (
+            <div className="te-until">
+              <label htmlFor="te-until">
+                Ends <span className="te-when__opt">(optional)</span>
+              </label>
+              <span className="te-when__time">
+                <input
+                  id="te-until"
+                  type="date"
+                  data-testid="task-editor-until"
+                  className="ti-input te-date"
+                  value={until}
+                  min={dueDate || today}
+                  aria-invalid={errors.until ? true : undefined}
+                  aria-describedby="te-until-hint"
+                  onChange={(e) => setUntil(e.target.value)}
+                  {...typingHandlers}
+                />
+                {until && (
+                  <button type="button" className="te-iconbtn" aria-label="Remove the end date" title="Remove the end date" onClick={() => setUntil('')}>
+                    <Icon name="close" size={16} />
+                  </button>
+                )}
+              </span>
+              <span id="te-until-hint" className="te-hint">
+                {until ? 'Repeats up to and including this day.' : 'Repeats until you stop it.'}
+              </span>
+            </div>
+          )}
+          {errors.until && (
+            <span className="te-error" role="alert">
+              {errors.until}
+            </span>
+          )}
+          {existing && existing.status === 'open' && existing.recurrence && hasNextOccurrence(existing, today) && (
+            <Button
+              variant="secondary"
+              small
+              sfx="toggle"
+              data-testid="task-editor-skip"
+              className="te-skip"
+              onClick={() => {
+                if (skipTask(existing, today)) closePanel();
+              }}
+            >
+              <Icon name="repeat" size={16} /> Skip this time
+            </Button>
           )}
         </fieldset>
 
@@ -455,6 +573,8 @@ function initialValues(t: Task | undefined, draft: ReturnType<typeof useUILocal.
       title: t.title,
       notes: t.notes,
       dueDate: t.dueDate ?? '',
+      dueTime: t.dueTime ?? '',
+      until: t.recurrence?.until ?? '',
       category: t.category,
       size: t.size,
       recKind: (t.recurrence?.kind ?? 'none') as RecKind,
@@ -469,6 +589,8 @@ function initialValues(t: Task | undefined, draft: ReturnType<typeof useUILocal.
     title: draft?.title ?? '',
     notes: draft?.notes ?? '',
     dueDate: draft?.dueDate ?? '',
+    dueTime: draft?.dueTime ?? '',
+    until: draft?.recurrence?.until ?? '',
     category: draft?.category ?? ('home' as TaskCategory),
     size: draft?.size ?? ('S' as TaskSize),
     recKind: (draft?.recurrence?.kind ?? 'none') as RecKind,

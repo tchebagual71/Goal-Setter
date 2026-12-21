@@ -2,12 +2,14 @@
  * Villagers store: quests, friendship, talk state and dialogue. Persisted as the 'villagers' slice.
  */
 import { create } from 'zustand';
-import type { CompletionRecord, DayKey, DialogueContext, Task, VillagerDef, VillagerId, VillagerQuest } from '../core/types';
+import type { CompletionRecord, DayKey, DialogueContext, ItemId, Task, VillagerDef, VillagerId, VillagerQuest } from '../core/types';
 import { bus } from '../core/events';
 import { markDirty, registerSlice } from '../core/save';
-import { isValidDayKey, now, todayKey } from '../core/time';
+import { isValidDayKey, todayKey } from '../core/time';
 import { env, findVillager } from './env';
-import { chooseLine, isBirthday, type Tokens } from './logic/lines';
+import { chooseLine, fillLine, type Tokens } from './logic/lines';
+import { birthdayKeepsakeFor, isBirthdayOn, isBirthdayQuest, makeBirthdayQuest } from './logic/birthdays';
+import { FRIENDSHIP_MAX, clampFriendship, friendItemChance, owedTiers, pickBondLine } from './logic/friendship';
 import { buildConversation, type DialogueChoice } from './logic/conversation';
 import {
   MAX_ACTIVE_QUESTS,
@@ -28,7 +30,7 @@ import {
 
 export type { DialogueChoice } from './logic/conversation';
 
-export const FRIENDSHIP_MAX = 100;
+export { FRIENDSHIP_MAX, clampFriendship };
 export const FRIENDSHIP_TALK = 5;
 export const FRIENDSHIP_QUEST = 10;
 
@@ -39,6 +41,18 @@ export interface DialogueState {
   choices?: DialogueChoice[];
 }
 
+/** A friendship milestone that was just reached: the keepsake and what the villager says while giving it. */
+export interface MilestoneGift {
+  villagerId: VillagerId;
+  /** 0-based index into the friendship tiers. */
+  tier: number;
+  itemId: ItemId | null;
+  message: string;
+}
+
+/** Friends hear a line of their own in about this share of chats (best friends: every chat). */
+export const BOND_LINE_CHANCE = 0.6;
+
 export interface VillagersPersisted {
   quests: VillagerQuest[];
   friendship: Record<VillagerId, number>;
@@ -46,11 +60,17 @@ export interface VillagersPersisted {
   lastQuestDay: Record<VillagerId, DayKey>;
   /** Day the automatic daily quests were last generated. */
   dailyOfferDay: DayKey | null;
+  /** Friendship tiers already celebrated per villager (count, 0..3). Granted once, never taken back. */
+  milestones: Record<VillagerId, number>;
+  /** Day a villager's birthday quest was last started (one per birthday). */
+  birthdayQuestDay: Record<VillagerId, DayKey>;
 }
 
 export interface VillagersState extends VillagersPersisted {
   talkingTo: VillagerId | null;
   dialogue: DialogueState | null;
+  /** A birthday party that just started (the birthday quest was claimed); `key` changes with each party. */
+  party: { villagerId: VillagerId; key: number } | null;
   /** Hand over the reward of a finished quest (the only step the player takes: tracking is automatic). */
   claimQuest: (id: string) => void;
   startTalk: (id: VillagerId) => void;
@@ -64,11 +84,7 @@ export interface VillagersState extends VillagersPersisted {
   syncQuests: () => void;
 }
 
-const EMPTY: VillagersPersisted = { quests: [], friendship: {}, lastTalkDay: {}, lastQuestDay: {}, dailyOfferDay: null };
-
-export function clampFriendship(n: number): number {
-  return Math.max(0, Math.min(FRIENDSHIP_MAX, Math.round(n)));
-}
+const EMPTY: VillagersPersisted = { quests: [], friendship: {}, lastTalkDay: {}, lastQuestDay: {}, dailyOfferDay: null, milestones: {}, birthdayQuestDay: {} };
 
 /** Base tokens for a villager's lines. */
 export function baseTokens(def: VillagerDef): Tokens {
@@ -101,6 +117,116 @@ function taskOf(record: CompletionRecord): Task | null {
   return env.taskById(record.taskId);
 }
 
+/* ---------------- friendship milestones ---------------- */
+
+const NO_COINS = { coins: 0, stars: 0, xp: 0 } as const;
+
+function tierCount(id: VillagerId): number {
+  return useVillagers.getState().milestones[id] ?? 0;
+}
+
+/** True once every friendship tier with this villager has been reached. */
+export function isBestFriend(id: VillagerId): boolean {
+  const tiers = env.tiers();
+  return tiers.length > 0 && tierCount(id) >= tiers.length;
+}
+
+function describeGift(def: VillagerDef, tier: number): MilestoneGift {
+  const itemId = env.friendshipKeepsake(def, tier) ?? null;
+  const item = itemId ? env.itemName(itemId) : 'a little keepsake';
+  const template = env.friendshipLines(def.id)?.gifts[tier];
+  const message = template ? fillLine(template, { ...baseTokens(def), item }) : `This is for you, ${env.playerName()}: ${item}.`;
+  return { villagerId: def.id, tier, itemId, message };
+}
+
+/** What the player is told after the villager's own words: the new standing and where the keepsake went. */
+export function milestoneNote(gift: MilestoneGift): string {
+  const def = findVillager(gift.villagerId);
+  const tiers = env.tiers();
+  const tier = tiers[gift.tier];
+  const who = def?.name ?? 'your neighbor';
+  const where = gift.itemId ? ` ${env.itemName(gift.itemId)} is in your ${env.isOutfit(gift.itemId) ? 'wardrobe' : 'bag'}` : '';
+  const perk = gift.tier === tiers.length - 1 ? `${where ? ',' : ''} and their bonus quests have better gift odds` : '';
+  return `You and ${who} are now ${tier?.name ?? 'friends'}!${where}${perk}${where || perk ? '.' : ''}`;
+}
+
+/**
+ * Grant every milestone this villager's hearts have reached but that was not celebrated yet: the tier is
+ * recorded and the keepsake goes to the player straight away (so nothing is lost if the game closes).
+ * Returns what was granted so the caller can present it.
+ */
+function grantMilestones(id: VillagerId): MilestoneGift[] {
+  const def = findVillager(id);
+  if (!def) return [];
+  const s = useVillagers.getState();
+  const owed = owedTiers(s.friendship[id] ?? 0, s.milestones[id] ?? 0, env.tiers());
+  if (owed.length === 0) return [];
+  useVillagers.setState({ milestones: { ...s.milestones, [id]: owed[owed.length - 1] + 1 } });
+  const gifts = owed.map((tier) => describeGift(def, tier));
+  const items = gifts.map((g) => g.itemId).filter((x): x is ItemId => !!x);
+  if (items.length > 0) bus.emit('reward:grant', { source: 'gift', reward: { ...NO_COINS, items }, label: `A keepsake from ${def.name}` });
+  return gifts;
+}
+
+/** Milestone cards wait here while a conversation is going on, so the villager gets to say it first. */
+let pendingCards: MilestoneGift[] = [];
+
+function showCard(g: MilestoneGift): void {
+  if (g.itemId) bus.emit('gift:received', { itemId: g.itemId, fromVillagerId: g.villagerId, message: g.message });
+}
+
+function presentGifts(gifts: readonly MilestoneGift[], talking: boolean): void {
+  if (gifts.length === 0) return;
+  if (talking) pendingCards.push(...gifts);
+  else gifts.forEach(showCard);
+}
+
+/**
+ * Old saves (and imported ones) can hold hearts whose milestones were never celebrated. Grant them all in
+ * one go: every keepsake in a single reward, no cards. The caller tells the player once.
+ */
+export function catchUpMilestones(): MilestoneGift[] {
+  const s = useVillagers.getState();
+  const tiers = env.tiers();
+  const milestones = { ...s.milestones };
+  const gifts: MilestoneGift[] = [];
+  for (const def of env.villagers()) {
+    const owed = owedTiers(s.friendship[def.id] ?? 0, milestones[def.id] ?? 0, tiers);
+    if (owed.length === 0) continue;
+    milestones[def.id] = owed[owed.length - 1] + 1;
+    for (const tier of owed) gifts.push(describeGift(def, tier));
+  }
+  if (gifts.length === 0) return [];
+  useVillagers.setState({ milestones });
+  const items = gifts.map((g) => g.itemId).filter((x): x is ItemId => !!x);
+  if (items.length > 0) bus.emit('reward:grant', { source: 'gift', reward: { ...NO_COINS, items }, label: 'Friendship keepsakes' });
+  return gifts;
+}
+
+/** On a villager's birthday their quest of the day is the birthday quest (one per birthday, tracked at once). */
+function ensureBirthdayQuests(today: DayKey, quietFor?: VillagerId): void {
+  const year = Number(today.slice(0, 4));
+  for (const def of env.villagers()) {
+    if (!isBirthdayOn(def.birthday, today) || !env.isUnlocked(def.id)) continue;
+    const s = useVillagers.getState();
+    if (s.birthdayQuestDay[def.id] === today) continue;
+    const fresh = makeBirthdayQuest(def, today, birthdayKeepsakeFor(def.id, year, env.birthdayKeepsakes()));
+    const mark = { birthdayQuestDay: { ...s.birthdayQuestDay, [def.id]: today }, lastQuestDay: { ...s.lastQuestDay, [def.id]: today } };
+    if (s.quests.some((x) => x.id === fresh.id)) {
+      useVillagers.setState(mark);
+      continue;
+    }
+    const q = syncDay([fresh], today, env.completionsOn(today), taskOf).quests[0];
+    useVillagers.setState({ quests: [...s.quests, q], ...mark });
+    bus.emit('villagerQuest:offered', { quest: q });
+    if (q.status === 'complete' && def.id !== quietFor) bus.emit('villagerQuest:completed', { quest: q });
+  }
+}
+
+/** The friendship line said last per villager, so the next chat brings a different one. */
+const lastBondLine = new Map<VillagerId, string>();
+let partyKey = 0;
+
 export const useVillagers = create<VillagersState>((set, get) => {
   /**
    * Start a villager's quest for today if they can have one. It is tracked from this moment and is
@@ -119,16 +245,35 @@ export const useVillagers = create<VillagersState>((set, get) => {
     return q;
   };
 
-  const addFriendship = (id: VillagerId, amount: number) => {
+  /** Friendship only ever comes from here: a first chat of the day or a claimed bonus quest. */
+  const addFriendship = (id: VillagerId, amount: number): MilestoneGift[] => {
     const f = get().friendship;
     set({ friendship: { ...f, [id]: clampFriendship((f[id] ?? 0) + amount) } });
+    return grantMilestones(id);
   };
 
-  const farewellDialogue = (villagerId: VillagerId, prefix?: string): DialogueState | null => {
+  const farewellDialogue = (villagerId: VillagerId, prefix: readonly string[] = []): DialogueState | null => {
     const def = findVillager(villagerId);
     if (!def) return null;
-    const lines = prefix ? [prefix, lineFor(def, 'farewell')] : [lineFor(def, 'farewell')];
-    return { villagerId, lines, index: 0 };
+    return { villagerId, lines: [...prefix, lineFor(def, 'farewell')], index: 0 };
+  };
+
+  /** Claim a finished quest. Returns the claimed quest and any friendship milestone it tipped over. */
+  const claim = (id: string): { quest: VillagerQuest; gifts: MilestoneGift[] } | null => {
+    const q = get().quests.find((x) => x.id === id);
+    if (!q || q.status !== 'complete') return null;
+    const chance = friendItemChance(itemChanceFor(q, env.templates()), isBestFriend(q.villagerId));
+    const itemId = rollQuestItem(chance, env.giftTable(), env.random);
+    const reward = { ...q.reward, items: itemId ? [...q.reward.items, itemId] : [...q.reward.items] };
+    const claimed: VillagerQuest = { ...q, status: 'claimed', reward };
+    set({ quests: trimHistory(get().quests.map((x) => (x.id === id ? claimed : x))) });
+    const def = findVillager(q.villagerId);
+    bus.emit('villagerQuest:claimed', { quest: claimed });
+    bus.emit('reward:grant', { source: 'villagerQuest', reward, label: def ? `${def.name}'s quest: ${q.title}` : q.title });
+    const gifts = addFriendship(q.villagerId, FRIENDSHIP_QUEST);
+    presentGifts(gifts, get().talkingTo !== null);
+    if (isBirthdayQuest(claimed)) set({ party: { villagerId: q.villagerId, key: ++partyKey } });
+    return { quest: claimed, gifts };
   };
 
   /** `quietFor`: the villager the player is talking to right now, who will say "it is done" in person. */
@@ -137,6 +282,7 @@ export const useVillagers = create<VillagersState>((set, get) => {
     const { quests, expired } = expireQuests(get().quests, today);
     if (expired.length > 0 || quests.length !== get().quests.length) set({ quests });
     get().syncQuests();
+    ensureBirthdayQuests(today, quietFor);
     if (get().dailyOfferDay === today) return;
     set({ dailyOfferDay: today });
     const s = get();
@@ -155,6 +301,7 @@ export const useVillagers = create<VillagersState>((set, get) => {
     ...EMPTY,
     talkingTo: null,
     dialogue: null,
+    party: null,
 
     syncQuests: () => {
       const today = todayKey();
@@ -167,16 +314,7 @@ export const useVillagers = create<VillagersState>((set, get) => {
     refreshDaily: () => refresh(),
 
     claimQuest: (id) => {
-      const q = get().quests.find((x) => x.id === id);
-      if (!q || q.status !== 'complete') return;
-      const itemId = rollQuestItem(itemChanceFor(q, env.templates()), env.giftTable(), env.random);
-      const reward = { ...q.reward, items: itemId ? [...q.reward.items, itemId] : [...q.reward.items] };
-      const claimed: VillagerQuest = { ...q, status: 'claimed', reward };
-      set({ quests: trimHistory(get().quests.map((x) => (x.id === id ? claimed : x))) });
-      addFriendship(q.villagerId, FRIENDSHIP_QUEST);
-      const def = findVillager(q.villagerId);
-      bus.emit('villagerQuest:claimed', { quest: claimed });
-      bus.emit('reward:grant', { source: 'villagerQuest', reward, label: def ? `${def.name}'s quest: ${q.title}` : q.title });
+      claim(id);
     },
 
     startTalk: (id) => {
@@ -186,23 +324,45 @@ export const useVillagers = create<VillagersState>((set, get) => {
       const today = todayKey();
       refresh(id);
       if (activeCount(get().quests) < MAX_ACTIVE_QUESTS) offerFor(def, today, true);
+      const lastTalkDay = get().lastTalkDay[id] ?? null;
+      // The first chat of a day is worth half a heart; it may tip a friendship milestone over.
+      const gifts = lastTalkDay !== today ? addFriendship(id, FRIENDSHIP_TALK) : [];
+      pendingCards.push(...gifts);
       const s = get();
       const mine = s.quests.filter((q) => q.villagerId === id);
+      const ready = mine.filter((q) => q.status === 'complete');
+      const going = mine.filter((q) => q.status === 'active' && q.expiresDay >= today);
+      const birthday = isBirthdayOn(def.birthday, today);
+      const wishes = birthday ? env.birthdayLines(id) : undefined;
+      const tokens = baseTokens(def);
+      // A line only friends hear (not on top of a milestone: that moment has its own words).
+      let bond: string | null = null;
+      const tier = s.milestones[id] ?? 0;
+      if (gifts.length === 0 && tier > 0 && (isBestFriend(id) || env.random() < BOND_LINE_CHANCE)) {
+        const picked = pickBondLine(env.friendshipLines(id), tier, env.tiers(), env.random, lastBondLine.get(id));
+        if (picked) {
+          lastBondLine.set(id, picked);
+          bond = fillLine(picked, tokens);
+        }
+      }
       const conv = buildConversation(
         {
           today,
           hour: env.hour(),
           season: env.season(),
-          birthday: isBirthday(def, now()),
+          birthday,
           openTaskCount: env.openTasks().length,
-          lastTalkDay: s.lastTalkDay[id] ?? null,
-          complete: mine.find((q) => q.status === 'complete') ?? null,
-          active: mine.find((q) => q.status === 'active' && q.expiresDay >= today) ?? null,
-          rng: env.random
+          lastTalkDay,
+          complete: ready.find(isBirthdayQuest) ?? ready[0] ?? null,
+          active: going.find(isBirthdayQuest) ?? going[0] ?? null,
+          rng: env.random,
+          birthdayGreeting: wishes ? fillLine(wishes.greeting, tokens) : null,
+          birthdayWish: wishes ? fillLine(wishes.wish, tokens) : null,
+          milestone: gifts.flatMap((g) => [g.message, milestoneNote(g)]),
+          bond
         },
         (ctx, extra) => lineFor(def, ctx, extra)
       );
-      if (s.lastTalkDay[id] !== today) addFriendship(id, FRIENDSHIP_TALK);
       set({
         lastTalkDay: { ...get().lastTalkDay, [id]: today },
         talkingTo: id,
@@ -227,10 +387,22 @@ export const useVillagers = create<VillagersState>((set, get) => {
       if (!d) return;
       switch (choice.action) {
         case 'claimQuest': {
-          if (choice.questId) get().claimQuest(choice.questId);
-          const claimed = get().quests.some((q) => q.id === choice.questId && q.status === 'claimed');
-          const thanks = claimed ? `Thank you so much, ${env.playerName()}! Enjoy your reward.` : undefined;
-          set({ dialogue: farewellDialogue(d.villagerId, thanks) });
+          const res = choice.questId ? claim(choice.questId) : null;
+          const lines: string[] = [];
+          const def = findVillager(d.villagerId);
+          if (res) {
+            const party = def && isBirthdayQuest(res.quest) ? env.birthdayLines(def.id) : undefined;
+            if (def && party) {
+              const tokens = baseTokens(def);
+              const keepsake = res.quest.reward.items[0];
+              lines.push(fillLine(party.party, tokens));
+              if (keepsake) lines.push(fillLine(party.keepsake, { ...tokens, item: env.itemName(keepsake) }));
+            } else {
+              lines.push(`Thank you so much, ${env.playerName()}! Enjoy your reward.`);
+            }
+            for (const g of res.gifts) lines.push(g.message, milestoneNote(g));
+          }
+          set({ dialogue: farewellDialogue(d.villagerId, lines) });
           break;
         }
         case 'more':
@@ -248,6 +420,10 @@ export const useVillagers = create<VillagersState>((set, get) => {
       const id = get().talkingTo ?? get().dialogue?.villagerId ?? null;
       set({ talkingTo: null, dialogue: null });
       if (id) bus.emit('villager:talkEnd', { villagerId: id });
+      // Keepsakes handed over during the chat are already in the bag; now they get their card.
+      const cards = pendingCards;
+      pendingCards = [];
+      cards.forEach(showCard);
     }
   };
 });
@@ -272,8 +448,10 @@ export function handleUncompleted(record: CompletionRecord): void {
 export function offerFromNewVillager(id: VillagerId): void {
   const def = findVillager(id);
   if (!def) return;
-  const s = useVillagers.getState();
   const today = todayKey();
+  // On their birthday they arrive with the birthday quest instead.
+  ensureBirthdayQuests(today);
+  const s = useVillagers.getState();
   if (activeCount(s.quests) >= MAX_ACTIVE_QUESTS || !canOffer(id, s.quests, s.lastQuestDay, today)) return;
   const fresh = generateQuest(def, env.templates(), today);
   if (!fresh || s.quests.some((x) => x.id === fresh.id)) return;
@@ -371,31 +549,53 @@ export function sanitizePersisted(data: unknown): VillagersPersisted {
       }
     }
   }
+  const milestones: Record<string, number> = {};
+  if (isRecord(d.milestones)) {
+    for (const [k, v] of Object.entries(d.milestones)) {
+      if (typeof v === 'number' && Number.isFinite(v) && v > 0) milestones[k] = Math.min(10, Math.floor(v));
+    }
+  }
   return {
     quests,
     friendship,
     lastTalkDay: dayMap(d.lastTalkDay),
     lastQuestDay: dayMap(d.lastQuestDay),
-    dailyOfferDay: isValidDayKey(d.dailyOfferDay) ? d.dailyOfferDay : null
+    dailyOfferDay: isValidDayKey(d.dailyOfferDay) ? d.dailyOfferDay : null,
+    milestones,
+    birthdayQuestDay: dayMap(d.birthdayQuestDay)
   };
 }
 
 export function serializeVillagers(): VillagersPersisted {
   const s = useVillagers.getState();
-  return { quests: s.quests, friendship: s.friendship, lastTalkDay: s.lastTalkDay, lastQuestDay: s.lastQuestDay, dailyOfferDay: s.dailyOfferDay };
+  return {
+    quests: s.quests,
+    friendship: s.friendship,
+    lastTalkDay: s.lastTalkDay,
+    lastQuestDay: s.lastQuestDay,
+    dailyOfferDay: s.dailyOfferDay,
+    milestones: s.milestones,
+    birthdayQuestDay: s.birthdayQuestDay
+  };
 }
 
 registerSlice<VillagersPersisted>({
   key: 'villagers',
   version: 1,
   serialize: serializeVillagers,
-  hydrate: (data) => useVillagers.setState({ ...sanitizePersisted(data), talkingTo: null, dialogue: null }),
-  reset: () => useVillagers.setState({ ...EMPTY, talkingTo: null, dialogue: null }),
+  hydrate: (data) => {
+    pendingCards = [];
+    useVillagers.setState({ ...sanitizePersisted(data), talkingTo: null, dialogue: null, party: null });
+  },
+  reset: () => {
+    pendingCards = [];
+    useVillagers.setState({ ...EMPTY, talkingTo: null, dialogue: null, party: null });
+  },
   validate: (d) => isRecord(d)
 });
 
 useVillagers.subscribe((s, p) => {
-  if (s.quests !== p.quests || s.friendship !== p.friendship || s.lastTalkDay !== p.lastTalkDay || s.lastQuestDay !== p.lastQuestDay || s.dailyOfferDay !== p.dailyOfferDay) {
+  if (s.quests !== p.quests || s.friendship !== p.friendship || s.lastTalkDay !== p.lastTalkDay || s.lastQuestDay !== p.lastQuestDay || s.dailyOfferDay !== p.dailyOfferDay || s.milestones !== p.milestones || s.birthdayQuestDay !== p.birthdayQuestDay) {
     markDirty();
   }
 });

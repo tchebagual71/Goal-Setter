@@ -5,7 +5,7 @@ import { bus, type GameEvents } from '../core/events';
 import { getIsland } from '../content';
 import { getClock, useWorld } from '../world';
 import { unlockAudio } from './audio/engine';
-import { duckMusic, initMusic, setMusicMood, setNightProvider } from './audio/music';
+import { duckMusic, initMusic, setMusicInterior, setMusicMood, setMusicPhaseProvider } from './audio/music';
 import { playSfx } from './audio/sfx';
 import { captureOrigin, purchaseFeedback, startCelebrationController } from './celebration/controller';
 import { hasPendingTask, pushCelebration, resetCelebrations, useCelebration } from './celebration/store';
@@ -39,11 +39,11 @@ export function initJuice(): void {
   initialized = true;
 
   attachGestureUnlock();
-  setNightProvider(() => {
+  setMusicPhaseProvider(() => {
     try {
-      return getClock().phase === 'night';
+      return getClock().phase;
     } catch {
-      return false;
+      return 'day';
     }
   });
   initMusic();
@@ -98,9 +98,16 @@ export function initJuice(): void {
     if (from !== null && from !== to) playSfx('travel');
     setMusicMood(moodFor(to));
   });
-  on('save:loaded', () => setMusicMood(moodFor(useWorld.getState().currentIsland)));
+  // indoors the music moves "next door": filtered, warmer, fewer voices
+  on('world:locationChanged', ({ location }) => setMusicInterior(location === 'home'));
+  const syncMusicToWorld = () => {
+    const w = useWorld.getState();
+    setMusicMood(moodFor(w.currentIsland));
+    setMusicInterior(w.location === 'home');
+  };
+  on('save:loaded', syncMusicToWorld);
   on('save:reset', () => resetCelebrations());
-  on('save:imported', () => setMusicMood(moodFor(useWorld.getState().currentIsland)));
+  on('save:imported', syncMusicToWorld);
 
   on('villager:talkStart', () => duckMusic(true, 'dialogue'));
   on('villager:talkEnd', () => duckMusic(false, 'dialogue'));

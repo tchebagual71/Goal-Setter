@@ -213,7 +213,7 @@ export function WorldEffects() {
   });
 
   return (
-    <group>
+    <group name="world-fx">
       <instancedMesh ref={sparkRef} count={0} args={[g.sparkGeo, mats.spark, SPARKS]} />
       <instancedMesh ref={coinRef} count={0} args={[g.coinGeo, mats.coin, COINS]} />
       <instancedMesh ref={dustRef} count={0} args={[g.dustGeo, mats.dust, DUST]} />

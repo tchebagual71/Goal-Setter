@@ -3,6 +3,8 @@
  */
 import type { CompletionRecord, DialogueContext, DialogueLine, Personality, VillagerDef, VillagerId } from '../../core/types';
 import type { Rng } from '../../core/rng';
+import { dayKeyOf } from '../../core/time';
+import { isBirthdayOn } from './birthdays';
 import { FALLBACK_LINES } from './fallbackLines';
 
 export type Tokens = Record<string, string>;
@@ -102,9 +104,16 @@ const TOKEN_DEFAULTS: Tokens = {
   stage: 'new home'
 };
 
-/** Reaction context for a task completion, by priority. */
-export function reactionContext(record: Pick<CompletionRecord, 'size' | 'wasOverdue' | 'reward'>, goalCompleted: boolean): DialogueContext {
-  if (goalCompleted) return 'goalCompleted';
+/** Fill a line that is not picked from the dialogue tables (friendship, birthday): same defaults and tidy-up. */
+export function fillLine(text: string, tokens: Tokens): string {
+  return fill(text, { ...TOKEN_DEFAULTS, ...tokens }).replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Reaction context for a task completion, by priority. A goal is built by the player's own confirmation,
+ * later and on its own: villagers cheer that separately (`goalCompleted`, see init).
+ */
+export function reactionContext(record: Pick<CompletionRecord, 'size' | 'wasOverdue' | 'reward'>): DialogueContext {
   if (record.size === 'L') return 'bigTaskCompleted';
   if (record.wasOverdue) return 'overdueCleared';
   if (record.reward.tasksToday >= 4) return 'comboHigh';
@@ -113,8 +122,7 @@ export function reactionContext(record: Pick<CompletionRecord, 'size' | 'wasOver
   return 'taskCompleted';
 }
 
-/** True when today (month/day of `ms`) is the villager's birthday. Months are 1..12. */
+/** True when the local day of `ms` is the villager's birthday (29 Feb is kept on 28 Feb in other years). */
 export function isBirthday(def: Pick<VillagerDef, 'birthday'>, ms: number): boolean {
-  const d = new Date(ms);
-  return d.getMonth() + 1 === def.birthday.month && d.getDate() === def.birthday.day;
+  return isBirthdayOn(def.birthday, dayKeyOf(ms));
 }

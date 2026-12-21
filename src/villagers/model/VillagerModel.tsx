@@ -19,6 +19,18 @@ export interface VillagerModelProps {
   controller?: { anim: VillagerAnim; hop: number };
   /** Draw a soft blob shadow under the feet. */
   shadow?: boolean;
+  /** Birthday: a striped party hat replaces the usual hat for the day. */
+  party?: boolean;
+}
+
+/** Party hat in head space (same convention as `hatParts`). */
+export function partyHatParts(headY: number): Part[] {
+  return [
+    { g: 'cone', c: '#f28bb0', p: [0.02, headY + 0.13, 0], s: [0.13, 0.34, 0.13], r: [0, 0, -0.1] },
+    { g: 'torus', c: 'white', p: [0, headY - 0.03, 0], s: [0.12, 0.12, 0.1], r: [Math.PI / 2, 0, 0] },
+    { g: 'torus', c: 'gold', p: [0.012, headY + 0.1, 0], s: [0.066, 0.066, 0.06], r: [Math.PI / 2, 0, -0.1] },
+    { g: 'sphere', c: 'gold', p: [0.037, headY + 0.31, 0], s: [0.04, 0.04, 0.04] }
+  ];
 }
 
 function resolveColor(c: Part['c'], def: VillagerDef): string {
@@ -76,10 +88,13 @@ function ZGlyph({ mat }: { mat: THREE.Material }) {
 
 const HEAD_Y = 0.68;
 
-export const VillagerModel = memo(function VillagerModel({ def, anim = 'idle', controller, shadow = true }: VillagerModelProps) {
+export const VillagerModel = memo(function VillagerModel({ def, anim = 'idle', controller, shadow = true, party = false }: VillagerModelProps) {
   const spec = SPECIES_SPECS[def.species] ?? SPECIES_SPECS.cat;
   const phase = useMemo(() => (hashString(def.id) % 1000) / 160, [def.id]);
-  const hat = useMemo(() => hatParts(def.outfit.hat, spec.hatY ?? spec.head[1]), [def.outfit.hat, spec]);
+  const hat = useMemo(() => {
+    const y = spec.hatY ?? spec.head[1];
+    return party ? partyHatParts(y) : hatParts(def.outfit.hat, y);
+  }, [def.outfit.hat, spec, party]);
 
   const root = useRef<THREE.Group>(null);
   const torso = useRef<THREE.Group>(null);

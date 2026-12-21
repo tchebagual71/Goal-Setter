@@ -84,3 +84,58 @@ export const useBubbles = create<BubbleStore>((set, get) => ({
     set({ bubbles: next });
   }
 }));
+
+/* ---------------- emotes: a small glyph above a villager who cheers without saying anything ---------------- */
+
+export type EmoteKind = 'star' | 'heart' | 'note';
+
+export interface Emote {
+  kind: EmoteKind;
+  key: number;
+}
+
+interface EmoteStore {
+  emotes: Record<VillagerId, Emote>;
+  show: (id: VillagerId, kind: EmoteKind, ttlMs?: number) => void;
+}
+
+let emoteKey = 0;
+
+export const useEmotes = create<EmoteStore>((set, get) => ({
+  emotes: {},
+  show: (id, kind, ttlMs = 2600) => {
+    const key = ++emoteKey;
+    set({ emotes: { ...get().emotes, [id]: { kind, key } } });
+    setTimeout(() => {
+      if (get().emotes[id]?.key !== key) return;
+      const next = { ...get().emotes };
+      delete next[id];
+      set({ emotes: next });
+    }, ttlMs);
+  }
+}));
+
+/** Hop, look at the player and show an emote. */
+export function cheer(id: VillagerId, kind: EmoteKind = 'star'): void {
+  excite(id);
+  useEmotes.getState().show(id, kind);
+}
+
+/** Present villagers within `radius` of a point, nearest first. */
+export function villagersNear(x: number, z: number, radius: number): VillagerId[] {
+  const out: { id: VillagerId; dist: number }[] = [];
+  for (const r of villagerRuntime.values()) {
+    if (!r.present || r.appear < 0.5) continue;
+    const d = Math.hypot(r.x - x, r.z - z);
+    if (d <= radius) out.push({ id: r.id, dist: d });
+  }
+  return out.sort((a, b) => a.dist - b.dist || (a.id < b.id ? -1 : 1)).map((o) => o.id);
+}
+
+/** A birthday party: everyone on the island keeps hopping until this clock time (seconds). */
+export const partyRuntime = { until: 0 };
+export const PARTY_SECONDS = 7;
+
+export function startPartyHops(seconds = PARTY_SECONDS): void {
+  partyRuntime.until = clockSeconds() + seconds;
+}

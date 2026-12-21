@@ -145,19 +145,33 @@ function terrainHeightNoPier(data: IslandData, x: number, z: number): number {
 }
 
 export const WATER_INNER_R = 36;
+/** Outer edge of the sea (beyond the camera's far reach at any zoom). */
+export const WATER_FAR_R = 320;
+/** Opacity of the animated inner sea; the far sea is opaque. */
+const WATER_ALPHA = 0.86;
 
-/** Polar water disc with denser rings near the shore. Vertex colors: shallow tint where the floor is high. */
-export function buildWater(data: IslandData): { geo: THREE.BufferGeometry; baseY: Float32Array; amp: Float32Array } {
+/**
+ * The whole sea in one geometry: a polar disc with denser rings near the shore, plus one far ring out to the
+ * horizon (it used to be a second mesh).
+ * Attributes read by the water shader (materials.ts):
+ *  - color (RGBA): shallow tint where the floor is high, deep further out; alpha 1 on the far ring.
+ *  - aAmp: wave amplitude factor (fades to 0 toward the far ring, which stays flat).
+ *  - aShore: metres seaward of the waterline (≤ 0 over land and ponds) for the shore band and second foam line.
+ */
+export function buildWater(data: IslandData): { geo: THREE.BufferGeometry } {
   const radii: number[] = [0, 5, 9, 12];
   for (let r = 13.5; r <= WATER_INNER_R + 1e-6; r += 1.1) radii.push(Math.min(r, WATER_INNER_R));
   if (radii[radii.length - 1] < WATER_INNER_R) radii.push(WATER_INNER_R);
+  radii.push(WATER_FAR_R);
   const seg = 72;
   const pal = data.def.palette;
   const deep = new THREE.Color(pal.water).multiplyScalar(0.82);
+  const far = new THREE.Color(pal.water).multiplyScalar(0.8);
   const shallow = new THREE.Color(pal.water).lerp(tmp.set('#d8fff6'), 0.45);
   const positions: number[] = [];
   const colors: number[] = [];
   const amp: number[] = [];
+  const shore: number[] = [];
   for (let ri = 0; ri < radii.length; ri++) {
     const r = radii[ri];
     const count = ri === 0 ? 1 : seg;
@@ -165,11 +179,13 @@ export function buildWater(data: IslandData): { geo: THREE.BufferGeometry; baseY
       const a = (s / seg) * Math.PI * 2;
       const x = Math.cos(a) * r;
       const z = Math.sin(a) * r;
-      positions.push(x, 0, z);
-      const floor = terrainHeight(data, x, z);
-      c.copy(deep).lerp(shallow, smoothstep(-2.4, -0.2, floor));
-      colors.push(c.r, c.g, c.b);
-      amp.push(r >= WATER_INNER_R - 0.01 ? 0 : 1 - smoothstep(WATER_INNER_R - 6, WATER_INNER_R, r));
+      const outer = r >= WATER_INNER_R - 0.01;
+      positions.push(x, r > WATER_INNER_R ? -0.01 : 0, z);
+      if (r > WATER_INNER_R) c.copy(far);
+      else c.copy(deep).lerp(shallow, smoothstep(-2.4, -0.2, terrainHeight(data, x, z)));
+      colors.push(c.r, c.g, c.b, outer ? 1 : WATER_ALPHA);
+      amp.push(outer ? 0 : 1 - smoothstep(WATER_INNER_R - 6, WATER_INNER_R, r));
+      shore.push(r - waterlineAt(data, a));
     }
   }
   const idx: number[] = [];
@@ -185,14 +201,15 @@ export function buildWater(data: IslandData): { geo: THREE.BufferGeometry; baseY
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(positions), 3));
-  geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(colors), 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(colors), 4));
+  geo.setAttribute('aAmp', new THREE.BufferAttribute(new Float32Array(amp), 1));
+  geo.setAttribute('aShore', new THREE.BufferAttribute(new Float32Array(shore), 1));
   const normals = new Float32Array(positions.length);
   for (let i = 1; i < normals.length; i += 3) normals[i] = 1;
   geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
   geo.setIndex(idx);
   geo.computeBoundingSphere();
-  if (geo.boundingSphere) geo.boundingSphere.radius += 1;
-  return { geo, baseY: new Float32Array(positions.length / 3), amp: new Float32Array(amp) };
+  return { geo };
 }
 
 /** Foam ribbon along the shoreline (+ pond rim). */
