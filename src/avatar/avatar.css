@@ -1,0 +1,309 @@
+/* Avatar module styles (wd- prefix). OWNER: avatar. */
+
+.wd-preview {
+  position: relative;
+  flex: none;
+  border-radius: 50%;
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  background: radial-gradient(circle at 50% 42%, #ffffff 0%, #fdf0dc 48%, #f6dfc4 70%, rgba(246, 223, 196, 0) 71%);
+  display: grid;
+  place-items: center;
+}
+.wd-preview::after {
+  content: '';
+  position: absolute;
+  inset: 8%;
+  border-radius: 50%;
+  border: 3px dashed rgba(231, 216, 189, 0.9);
+  pointer-events: none;
+}
+.wd-preview:active {
+  cursor: grabbing;
+}
+.wd-preview canvas {
+  position: relative;
+  z-index: 1;
+  display: block;
+}
+
+/* ---- groups & radios ---- */
+.wd-pickers {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.wd-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.wd-radios {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.wd-radio {
+  appearance: none;
+  border: 3px solid transparent;
+  background: var(--c-panel-2);
+  border-radius: 999px;
+  min-width: var(--tap);
+  min-height: var(--tap);
+  padding: 0;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.12s ease, background 0.12s ease;
+}
+.wd-radio:active {
+  transform: scale(0.94);
+}
+.wd-radio[aria-checked='true'] {
+  border-color: var(--c-mint-deep);
+  background: #fff;
+}
+.wd-dot {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  box-shadow: inset 0 -3px 0 rgba(0, 0, 0, 0.14), 0 0 0 2px #fff;
+}
+.wd-dot__check {
+  opacity: 0;
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.45));
+  transition: opacity 0.12s ease;
+}
+.wd-radio[aria-checked='true'] .wd-dot__check {
+  opacity: 1;
+}
+.wd-radios--hair {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
+}
+.wd-radios--hair .wd-radio {
+  border-radius: var(--radius-sm);
+  padding: 4px 2px 6px;
+}
+.wd-hair-opt {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+.wd-hair-opt__label {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--c-ink-soft);
+}
+.wd-radio[aria-checked='true'] .wd-hair-opt__label {
+  color: var(--c-ink);
+}
+
+/* ---- switch ---- */
+.wd-switch-row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+.wd-switch {
+  appearance: none;
+  border: none;
+  min-height: var(--tap);
+  min-width: 92px;
+  border-radius: 999px;
+  background: var(--c-panel-2);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 14px 0 6px;
+  cursor: pointer;
+  font-weight: 800;
+  color: var(--c-ink-soft);
+  box-shadow: var(--shadow-sm);
+}
+.wd-switch__knob {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 2px 0 rgba(120, 90, 60, 0.2);
+  transition: transform 0.16s ease, background 0.16s ease;
+}
+.wd-switch[aria-checked='true'] {
+  background: var(--c-pink);
+  color: #6b2440;
+}
+.wd-switch[aria-checked='true'] .wd-switch__knob {
+  background: #fff4f8;
+}
+
+/* ---- name ---- */
+.wd-name {
+  margin-bottom: 4px;
+}
+.wd-hint {
+  font-size: 14px;
+  color: var(--c-ink-soft);
+}
+.wd-hint--warn {
+  color: #a5462f;
+  font-weight: 800;
+}
+
+/* ---- creator ---- */
+.wd-creator {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  max-width: 560px;
+  margin: 0 auto;
+}
+.wd-creator__stage {
+  display: flex;
+  justify-content: center;
+}
+.wd-creator__controls {
+  background: var(--c-panel);
+  border-radius: var(--radius);
+  padding: 14px;
+  box-shadow: var(--shadow-sm);
+}
+.wd-creator__foot {
+  display: flex;
+  justify-content: center;
+  padding-bottom: 4px;
+}
+.wd-creator__foot .ti-btn {
+  min-width: 200px;
+  font-size: 18px;
+}
+@media (min-width: 760px) {
+  .wd-creator {
+    display: grid;
+    grid-template-columns: 220px 1fr;
+    max-width: 760px;
+    align-items: start;
+  }
+  .wd-creator__stage {
+    position: sticky;
+    top: 0;
+  }
+  .wd-creator__foot {
+    grid-column: 1 / -1;
+  }
+}
+
+/* ---- wardrobe ---- */
+.wd-top {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 10px;
+}
+.wd-top__info {
+  min-width: 0;
+}
+.wd-top__name {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 900;
+  overflow-wrap: anywhere;
+}
+.wd-top__sub {
+  margin: 2px 0 6px;
+  font-weight: 800;
+  color: var(--c-mint-deep);
+}
+.wd-top__tip {
+  margin: 0;
+  font-size: 14px;
+  color: var(--c-ink-soft);
+}
+.wd-grid {
+  list-style: none;
+  margin: 0;
+  padding: 2px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  gap: 10px;
+}
+.wd-item {
+  appearance: none;
+  width: 100%;
+  min-height: 128px;
+  position: relative;
+  border: 3px solid var(--rarity-common);
+  border-radius: var(--radius-sm);
+  background: #fff;
+  box-shadow: var(--shadow-sm);
+  padding: 8px 6px 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  cursor: pointer;
+  transition: transform 0.12s ease, background 0.12s ease;
+}
+.wd-item:active {
+  transform: scale(0.96);
+}
+.wd-item--worn {
+  background: #effaf7;
+}
+.wd-item__icon {
+  display: grid;
+  place-items: center;
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  background: var(--c-bg);
+}
+.wd-item__name {
+  font-weight: 800;
+  font-size: 14px;
+  line-height: 1.2;
+  text-align: center;
+}
+.wd-item__rarity {
+  font-size: 12px;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  filter: brightness(0.78);
+}
+.wd-item__worn {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--c-mint-deep);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 900;
+}
+.wd-empty p {
+  margin: 8px 0 0;
+}
+.wd-empty__sub {
+  font-weight: 600;
+  font-size: 14px;
+  max-width: 340px;
+  margin-left: auto !important;
+  margin-right: auto !important;
+}
+.wd-look {
+  padding-top: 4px;
+}
+.wd-icon {
+  display: block;
+}

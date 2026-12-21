@@ -1,0 +1,209 @@
+/** Low-poly faceted terrain mesh + water/foam geometry for an island. */
+import * as THREE from 'three';
+import type { IslandData } from '../gen/island';
+import { smoothstep } from '../gen/noise';
+import { baseHeight, innerAt, SEA_FLOOR, segDist, terrainHeight, waterlineAt } from '../gen/shape';
+
+const STEP = 1.15;
+
+const c = new THREE.Color();
+const tmp = new THREE.Color();
+
+export function buildTerrain(data: IslandData, snowy: boolean): THREE.BufferGeometry {
+  const pal = data.def.palette;
+  const extent = Math.ceil((data.maxR + 9) / STEP) * STEP;
+  const n = Math.round((extent * 2) / STEP);
+  const side = n + 1;
+  const vx = new Float32Array(side * side);
+  const vz = new Float32Array(side * side);
+  const vy = new Float32Array(side * side);
+  const jitter = data.noise;
+  for (let j = 0; j < side; j++) {
+    for (let i = 0; i < side; i++) {
+      const k = j * side + i;
+      let x = -extent + i * STEP;
+      let z = -extent + j * STEP;
+      if (i > 0 && i < n && j > 0 && j < n) {
+        x += (jitter(x * 0.9 + 11.3, z * 0.9) - 0.5) * 0.55;
+        z += (jitter(x * 0.9, z * 0.9 + 37.1) - 0.5) * 0.55;
+      }
+      vx[k] = x;
+      vz[k] = z;
+      vy[k] = terrainHeightNoPier(data, x, z);
+    }
+  }
+
+  const grass = new THREE.Color(pal.grass);
+  const grassAlt = new THREE.Color(pal.grassAlt);
+  const sand = new THREE.Color(pal.sand);
+  const rock = new THREE.Color(pal.rock);
+  const deep = new THREE.Color(pal.water).multiplyScalar(0.55);
+  const path = new THREE.Color(pal.sand).lerp(tmp.set('#c9a27a'), 0.4);
+  const paving = new THREE.Color(pal.sand).lerp(tmp.set('#ffffff'), 0.35);
+  const pavingAlt = new THREE.Color(pal.sand).lerp(tmp.set('#d8c3a0'), 0.35);
+  const snow = new THREE.Color('#f4f8fb');
+  const patch = (x: number, z: number) => jitter(x * 0.11 + 100, z * 0.11 - 50);
+
+  const pos: number[] = [];
+  const col: number[] = [];
+  const deepLimit = SEA_FLOOR + 0.05;
+  const plaza = data.layout.plaza;
+
+  const face = (a: number, b: number, d: number) => {
+    const ya = vy[a];
+    const yb = vy[b];
+    const yd = vy[d];
+    const cx = (vx[a] + vx[b] + vx[d]) / 3;
+    const cz = (vz[a] + vz[b] + vz[d]) / 3;
+    const dist = Math.hypot(cx, cz);
+    if (ya < deepLimit && yb < deepLimit && yd < deepLimit && dist > data.maxR + 5) return;
+    const h = (ya + yb + yd) / 3;
+    const slope = (Math.max(ya, yb, yd) - Math.min(ya, yb, yd)) / STEP;
+    const theta = Math.atan2(cz, cx);
+    const inner = innerAt(data, theta);
+    const pondD = data.pond ? Math.hypot(cx - data.pond.x, cz - data.pond.z) - data.pond.r : 99;
+    if (h < -0.04) {
+      c.copy(sand).lerp(deep, smoothstep(-0.05, -2.0, h));
+    } else if (slope > 0.62) {
+      c.copy(rock).offsetHSL(0, 0, (patch(cx * 3, cz * 3) - 0.5) * 0.08);
+    } else if ((dist > inner - 0.4 && h < 0.75) || pondD < 0.7) {
+      c.copy(sand).offsetHSL(0, 0, (patch(cx * 4, cz * 4) - 0.5) * 0.05);
+      if (snowy) c.lerp(snow, 0.45);
+    } else {
+      const pd = Math.hypot(cx - plaza.x, cz - plaza.z);
+      let onPath = false;
+      for (const p of data.paths) {
+        if (segDist(p, cx, cz) < 0.75 + (patch(cx * 2, cz * 2) - 0.5) * 0.5) {
+          onPath = true;
+          break;
+        }
+      }
+      if (pd < 4.3) {
+        c.copy(Math.floor(pd / 1.3) % 2 === 0 ? paving : pavingAlt);
+        if (snowy) c.lerp(snow, 0.35);
+      } else if (onPath) {
+        c.copy(path);
+        if (snowy) c.lerp(snow, 0.4);
+      } else {
+        const p = patch(cx, cz);
+        c.copy(p > 0.55 ? grassAlt : grass).lerp(grassAlt, smoothstep(0.45, 0.65, p) * 0.5);
+        c.offsetHSL(0, 0, (jitter(cx * 2.3, cz * 2.3) - 0.5) * 0.025);
+        if (snowy) c.lerp(snow, data.rules.alwaysSnow ? 0.3 : 0.82);
+      }
+    }
+    for (const k of [a, b, d]) {
+      pos.push(vx[k], vy[k], vz[k]);
+      col.push(c.r, c.g, c.b);
+    }
+  };
+
+  for (let j = 0; j < n; j++) {
+    for (let i = 0; i < n; i++) {
+      const a = j * side + i;
+      const b = a + 1;
+      const d = a + side;
+      const e = d + 1;
+      if ((i + j) % 2 === 0) {
+        face(a, d, b);
+        face(b, d, e);
+      } else {
+        face(a, d, e);
+        face(a, e, b);
+      }
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
+  g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(col), 3));
+  g.computeVertexNormals();
+  g.computeBoundingSphere();
+  return g;
+}
+
+/** Terrain without the pier (the pier is its own model). */
+function terrainHeightNoPier(data: IslandData, x: number, z: number): number {
+  return baseHeight(data, x, z);
+}
+
+export const WATER_INNER_R = 36;
+
+/** Polar water disc with denser rings near the shore. Vertex colors: shallow tint where the floor is high. */
+export function buildWater(data: IslandData): { geo: THREE.BufferGeometry; baseY: Float32Array; amp: Float32Array } {
+  const radii: number[] = [0, 5, 9, 12];
+  for (let r = 13.5; r <= WATER_INNER_R + 1e-6; r += 1.1) radii.push(Math.min(r, WATER_INNER_R));
+  if (radii[radii.length - 1] < WATER_INNER_R) radii.push(WATER_INNER_R);
+  const seg = 72;
+  const pal = data.def.palette;
+  const deep = new THREE.Color(pal.water).multiplyScalar(0.82);
+  const shallow = new THREE.Color(pal.water).lerp(tmp.set('#d8fff6'), 0.45);
+  const positions: number[] = [];
+  const colors: number[] = [];
+  const amp: number[] = [];
+  for (let ri = 0; ri < radii.length; ri++) {
+    const r = radii[ri];
+    const count = ri === 0 ? 1 : seg;
+    for (let s = 0; s < count; s++) {
+      const a = (s / seg) * Math.PI * 2;
+      const x = Math.cos(a) * r;
+      const z = Math.sin(a) * r;
+      positions.push(x, 0, z);
+      const floor = terrainHeight(data, x, z);
+      c.copy(deep).lerp(shallow, smoothstep(-2.4, -0.2, floor));
+      colors.push(c.r, c.g, c.b);
+      amp.push(r >= WATER_INNER_R - 0.01 ? 0 : 1 - smoothstep(WATER_INNER_R - 6, WATER_INNER_R, r));
+    }
+  }
+  const idx: number[] = [];
+  for (let s = 0; s < seg; s++) idx.push(0, 1 + ((s + 1) % seg), 1 + s);
+  for (let ri = 1; ri < radii.length - 1; ri++) {
+    const base = 1 + (ri - 1) * seg;
+    const next = base + seg;
+    for (let s = 0; s < seg; s++) {
+      const s1 = (s + 1) % seg;
+      idx.push(base + s, base + s1, next + s);
+      idx.push(base + s1, next + s1, next + s);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(positions), 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(colors), 3));
+  const normals = new Float32Array(positions.length);
+  for (let i = 1; i < normals.length; i += 3) normals[i] = 1;
+  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  geo.setIndex(idx);
+  geo.computeBoundingSphere();
+  if (geo.boundingSphere) geo.boundingSphere.radius += 1;
+  return { geo, baseY: new Float32Array(positions.length / 3), amp: new Float32Array(amp) };
+}
+
+/** Foam ribbon along the shoreline (+ pond rim). */
+export function buildFoam(data: IslandData): THREE.BufferGeometry {
+  const seg = 160;
+  const pos: number[] = [];
+  const ring = (cx: number, cz: number, rAt: (a: number) => number, inW: number, outW: number) => {
+    for (let s = 0; s < seg; s++) {
+      const a0 = (s / seg) * Math.PI * 2;
+      const a1 = ((s + 1) / seg) * Math.PI * 2;
+      const r0 = rAt(a0);
+      const r1 = rAt(a1);
+      const p = (a: number, r: number): [number, number, number] => [cx + Math.cos(a) * r, 0.05, cz + Math.sin(a) * r];
+      const i0 = p(a0, r0 - inW);
+      const o0 = p(a0, r0 + outW);
+      const i1 = p(a1, r1 - inW);
+      const o1 = p(a1, r1 + outW);
+      pos.push(...i0, ...i1, ...o0, ...i1, ...o1, ...o0);
+    }
+  };
+  ring(0, 0, (a) => waterlineAt(data, a), 0.3, 0.45);
+  if (data.pond) {
+    const pond = data.pond;
+    ring(pond.x, pond.z, () => pond.r + 0.05, 0.15, 0.25);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
+  const normals = new Float32Array(pos.length);
+  for (let i = 1; i < normals.length; i += 3) normals[i] = 1;
+  g.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  g.computeBoundingSphere();
+  return g;
+}

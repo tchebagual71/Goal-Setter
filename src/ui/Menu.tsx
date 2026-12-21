@@ -1,0 +1,135 @@
+/** The main menu sheet and the panel host. */
+import { useCallback } from 'react';
+import type { PanelId } from '../core/types';
+import { Panel } from '../core/ui/kit';
+import { useUI } from '../core/ui-store';
+import { WardrobePanel } from '../avatar';
+import { CatalogPanel, InventoryPanel, ShopPanel, StarTreePanel, availableUnlocks, useProgress } from '../progression';
+import { VillagerQuestsPanel, claimableQuestCount, useVillagers } from '../villagers';
+import { GoalsPanel } from './Goals';
+import { Icon, type IconName } from './icons';
+import { QuestLogPanel } from './QuestLog';
+import { SettingsPanel } from './Settings';
+import { StatsPanel } from './Stats';
+import { useUILocal } from './store';
+import { TaskEditorPanel } from './TaskEditor';
+import { TravelPanel } from './Travel';
+
+interface MenuEntry {
+  panel: PanelId;
+  testId: string;
+  label: string;
+  icon: IconName;
+  tint: string;
+}
+
+const ENTRIES: MenuEntry[] = [
+  { panel: 'questLog', testId: 'menu-questLog', label: 'Quest Log', icon: 'list', tint: 'var(--c-mint)' },
+  { panel: 'goals', testId: 'menu-goals', label: 'Goals', icon: 'flag', tint: 'var(--c-peach)' },
+  { panel: 'starTree', testId: 'menu-starTree', label: 'Star Tree', icon: 'tree', tint: 'var(--c-lemon)' },
+  { panel: 'villagerQuests', testId: 'menu-villagerQuests', label: 'Bonus Quests', icon: 'chat', tint: 'var(--c-pink)' },
+  { panel: 'shop', testId: 'menu-shop', label: 'Shop', icon: 'bag', tint: 'var(--c-sky)' },
+  { panel: 'wardrobe', testId: 'menu-wardrobe', label: 'Wardrobe', icon: 'shirt', tint: 'var(--c-lilac)' },
+  { panel: 'inventory', testId: 'menu-decorate', label: 'Decorate', icon: 'sofa', tint: 'var(--c-leaf)' },
+  { panel: 'catalog', testId: 'menu-catalog', label: 'Catalog', icon: 'catalog', tint: '#f3c9a3' },
+  { panel: 'travel', testId: 'menu-travel', label: 'Travel', icon: 'boat', tint: '#9fd5e6' },
+  { panel: 'stats', testId: 'menu-stats', label: 'Stats', icon: 'chart', tint: '#d9c8ee' },
+  { panel: 'settings', testId: 'menu-settings', label: 'Settings', icon: 'gear', tint: 'var(--c-panel-2)' }
+];
+
+/** Live badge counts for menu entries. */
+export function useMenuBadges(): { starTree: number; villagerQuests: number } {
+  useProgress((s) => s.stars);
+  useProgress((s) => s.claimedUnlocks);
+  useVillagers((s) => s.quests);
+  return { starTree: availableUnlocks().length, villagerQuests: claimableQuestCount() };
+}
+
+export function MenuSheet() {
+  const open = useUILocal((s) => s.menuOpen);
+  const setMenu = useUILocal((s) => s.setMenu);
+  const badges = useMenuBadges();
+  const onClose = useCallback(() => setMenu(false), [setMenu]);
+  if (!open) return null;
+
+  return (
+    <Panel
+      title={
+        <span className="ql-title">
+          <Icon name="map" size={24} /> Island Menu
+        </span>
+      }
+      onClose={onClose}
+      testId="menu-sheet"
+      className="mn-panel"
+    >
+      <nav aria-label="Island menu">
+        <ul className="mn-grid">
+          {ENTRIES.map((e) => {
+            const badge = e.panel === 'starTree' ? badges.starTree : e.panel === 'villagerQuests' ? badges.villagerQuests : 0;
+            return (
+              <li key={e.testId}>
+                <button
+                  type="button"
+                  className="mn-tile"
+                  data-testid={e.testId}
+                  style={{ ['--tint' as string]: e.tint }}
+                  aria-label={badge > 0 ? `${e.label} (${badge} ready)` : e.label}
+                  onClick={() => {
+                    setMenu(false);
+                    useUI.getState().openPanel(e.panel);
+                  }}
+                >
+                  <span className="mn-tile__icon">
+                    <Icon name={e.icon} size={28} />
+                  </span>
+                  <span className="mn-tile__label">{e.label}</span>
+                  {badge > 0 && (
+                    <span className="ui-badge mn-tile__badge" aria-hidden="true">
+                      {badge}
+                    </span>
+                  )}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </nav>
+    </Panel>
+  );
+}
+
+/** Renders the single open panel (CONTRACTS §4.6). */
+export function PanelHost() {
+  const panel = useUI((s) => s.panel);
+  const params = useUI((s) => s.params);
+  switch (panel) {
+    case 'questLog':
+      return <QuestLogPanel />;
+    case 'taskEditor':
+      // Remount per task so the editor re-reads its initial values.
+      return <TaskEditorPanel key={params.taskId ?? `new-${params.goalId ?? ''}`} />;
+    case 'goals':
+      return <GoalsPanel />;
+    case 'travel':
+      return <TravelPanel />;
+    case 'settings':
+      return <SettingsPanel />;
+    case 'stats':
+      return <StatsPanel />;
+    case 'wardrobe':
+      return <WardrobePanel />;
+    case 'shop':
+      return <ShopPanel />;
+    case 'catalog':
+      return <CatalogPanel />;
+    case 'inventory':
+      return <InventoryPanel />;
+    case 'starTree':
+      return <StarTreePanel />;
+    case 'villagerQuests':
+      return <VillagerQuestsPanel />;
+    default:
+      return null;
+  }
+}

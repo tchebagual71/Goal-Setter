@@ -1,0 +1,464 @@
+/**
+ * Celebration overlay (DOM, z 80). Shows the current card of the celebration queue; tap anywhere,
+ * Enter, Space or Escape dismisses. Effects (sound, confetti, haptics) are fired by the controller.
+ */
+import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import { CoinIcon, StarIcon } from '../../core/ui/kit';
+import { useSettings } from '../../core/settings';
+import type { CompletionRecord, Rarity, RewardBundle, TaskSize } from '../../core/types';
+import { getIsland, getItem, getLandmark, getVillager } from '../../content';
+import { ItemIcon } from '../../progression';
+import { VillagerPortrait } from '../../villagers';
+import { playSfx } from '../audio/sfx';
+import { semi } from '../audio/synth';
+import { CountUp } from './CountUp';
+import { taskTotals, type Card, type GiftCard, type GoalCard, type LevelCard, type QuestCard, type TaskCard, type UnlockCard } from './queue';
+import { dismissCelebration, useCelebration } from './store';
+import './celebration.css';
+
+const SIZE_LABEL: Record<TaskSize, string> = { S: 'Small quest', M: 'Quest reward', L: 'Big quest!' };
+const RARITY_LABEL: Record<Rarity, string> = { common: 'Common', uncommon: 'Uncommon', rare: 'Rare', epic: 'Epic', legendary: 'Legendary' };
+const LINE_MS = 260;
+
+function plural(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+function rewardText(r: { coins: number; stars: number; xp: number }): string {
+  const parts: string[] = [];
+  if (r.coins) parts.push(`${r.coins} coins`);
+  if (r.stars) parts.push(plural(r.stars, 'star', 'stars'));
+  if (r.xp) parts.push(`${r.xp} XP`);
+  return parts.join(', ');
+}
+
+/* ------------------------------------------------------------------ */
+/* Small presentational pieces                                         */
+/* ------------------------------------------------------------------ */
+
+function Chips({ coins, stars, xp }: { coins: number; stars: number; xp: number }) {
+  return (
+    <span className="cel-chips">
+      {coins !== 0 && (
+        <span className="cel-chip cel-chip--coin">
+          <CoinIcon size={16} />+{coins}
+        </span>
+      )}
+      {stars !== 0 && (
+        <span className="cel-chip cel-chip--star">
+          <StarIcon size={16} />+{stars}
+        </span>
+      )}
+      {xp !== 0 && <span className="cel-chip cel-chip--xp">+{xp} XP</span>}
+    </span>
+  );
+}
+
+function Totals({ coins, stars, xp }: { coins: number; stars: number; xp: number }) {
+  return (
+    <div className="cel-totals" aria-hidden="true">
+      <span className="cel-total cel-total--coin">
+        <CoinIcon size={26} />
+        <CountUp value={coins} tick="coin" prefix="+" />
+      </span>
+      <span className="cel-total cel-total--star">
+        <StarIcon size={26} />
+        <CountUp value={stars} tick="star" prefix="+" />
+      </span>
+      <span className="cel-total cel-total--xp">
+        <span className="cel-xp-badge">XP</span>
+        <CountUp value={xp} prefix="+" />
+      </span>
+    </div>
+  );
+}
+
+function FlameIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true">
+      <path d="M10 1.8c.6 3-2.6 4.6-2.6 7.6 0 1 .5 1.8 1.2 2.2-.2-1.6.9-2.7 1.9-3.6.2 2 2.4 2.7 2.4 5 0 2.1-1.6 3.6-3.6 3.6S5.6 15 5.6 12.3C5.6 7.9 9.6 6 10 1.8z" fill="#ff8a4c" />
+      <path d="M10.2 11c.9 1.1 1.6 1.8 1.6 3.1 0 1-.8 1.8-1.8 1.8s-1.8-.8-1.8-1.8c0-1.3 1.2-1.9 2-3.1z" fill="#ffd166" />
+    </svg>
+  );
+}
+
+function GiftBoxIcon({ color }: { color: string }) {
+  return (
+    <svg width="84" height="84" viewBox="0 0 84 84" aria-hidden="true" className="cel-giftbox-svg">
+      <g>
+        <rect x="12" y="24" width="60" height="14" rx="5" fill={color} />
+        <rect x="37" y="24" width="10" height="14" fill="#fff6d6" />
+        <path d="M42 24c-6-10-18-10-16-3 1 4 10 3 16 3zm0 0c6-10 18-10 16-3-1 4-10 3-16 3z" fill="#fff6d6" stroke="#e8c97a" strokeWidth="1.5" />
+      </g>
+      <rect x="16" y="38" width="52" height="34" rx="6" fill={color} />
+      <rect x="16" y="38" width="52" height="34" rx="6" fill="rgba(0,0,0,0.08)" />
+      <rect x="37" y="38" width="10" height="34" fill="#fff6d6" />
+    </svg>
+  );
+}
+
+function Shell({ kind, children, tone }: { kind: Card['kind']; children: ReactNode; tone?: string }) {
+  return (
+    <div className={`cel-card cel-card--${kind}`} style={tone ? ({ '--cel-tone': tone } as CSSProperties) : undefined}>
+      <div className="cel-card__rays" aria-hidden="true" />
+      {children}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Task                                                                */
+/* ------------------------------------------------------------------ */
+
+interface Line {
+  key: string;
+  label: string;
+  coins: number;
+  stars: number;
+  xp: number;
+}
+
+function taskLines(card: TaskCard): Line[] {
+  const recs = card.records;
+  const last = recs[recs.length - 1];
+  const lines: Line[] = [];
+  if (recs.length > 1) {
+    const earlier = recs.slice(0, -1).reduce((a, r) => ({ coins: a.coins + r.reward.coins, stars: a.stars + r.reward.stars, xp: a.xp + r.reward.xp }), { coins: 0, stars: 0, xp: 0 });
+    lines.push({ key: 'earlier', label: recs.length === 2 ? 'Earlier quest' : `${recs.length - 1} earlier quests`, ...earlier });
+  }
+  lines.push({ key: 'base', label: SIZE_LABEL[last.size], ...last.reward.base });
+  last.reward.bonuses.forEach((b, i) => lines.push({ key: `b${i}-${b.kind}`, label: b.label, coins: b.coins, stars: b.stars, xp: b.xp }));
+  return lines;
+}
+
+function latestDrop(records: CompletionRecord[]): { itemId: string; rarity: Rarity } | null {
+  for (let i = records.length - 1; i >= 0; i--) {
+    const d = records[i].reward.drop;
+    if (d) return d;
+  }
+  return null;
+}
+
+function TaskView({ card, reduced }: { card: TaskCard; reduced: boolean }) {
+  const lines = useMemo(() => taskLines(card), [card]);
+  const last = card.records[card.records.length - 1];
+  const [shown, setShown] = useState(reduced ? lines.length : 0);
+  const drop = latestDrop(card.records);
+  const [dropStage, setDropStage] = useState<'hidden' | 'box' | 'open'>('hidden');
+
+  // fast-forward on merge
+  useEffect(() => {
+    if (card.merges > 0) setShown(lines.length);
+  }, [card.merges, lines.length]);
+
+  useEffect(() => {
+    if (shown >= lines.length) return;
+    const id = setTimeout(
+      () => {
+        const line = lines[shown];
+        playSfx(line.stars > 0 ? 'star' : 'pop', { pitch: semi(shown * 1.5), volume: 0.6 });
+        setShown((s) => Math.min(lines.length, s + 1));
+      },
+      shown === 0 ? 320 : LINE_MS
+    );
+    return () => clearTimeout(id);
+  }, [shown, lines]);
+
+  const allShown = shown >= lines.length;
+  useEffect(() => {
+    if (!drop || !allShown || dropStage === 'open') return;
+    if (reduced) {
+      setDropStage('open');
+      playSfx(drop.rarity === 'common' || drop.rarity === 'uncommon' ? 'drop' : 'rareDrop');
+      return;
+    }
+    const id = setTimeout(
+      () => {
+        if (dropStage === 'hidden') {
+          setDropStage('box');
+          playSfx('pop');
+        } else {
+          setDropStage('open');
+          playSfx(drop.rarity === 'common' || drop.rarity === 'uncommon' ? 'drop' : 'rareDrop');
+        }
+      },
+      dropStage === 'hidden' ? 250 : 850
+    );
+    return () => clearTimeout(id);
+  }, [drop, allShown, dropStage, reduced]);
+
+  const totals = useMemo(() => {
+    if (allShown) return taskTotals(card);
+    return lines.slice(0, shown).reduce((a, l) => ({ coins: a.coins + l.coins, stars: a.stars + l.stars, xp: a.xp + l.xp }), { coins: 0, stars: 0, xp: 0 });
+  }, [allShown, card, lines, shown]);
+
+  const n = card.records.length;
+  const combo = last.reward.tasksToday;
+  const streak = last.reward.streakDays;
+  const item = drop ? getItem(drop.itemId) : undefined;
+
+  return (
+    <Shell kind={card.kind}>
+      <div className="cel-kicker">{card.kind === 'bigTask' ? 'Big quest complete!' : n > 1 ? `${n} quests complete!` : 'Quest complete!'}</div>
+      <h2 className="cel-title" key={`t${card.merges}`}>
+        {last.taskTitle}
+      </h2>
+      {(combo >= 2 || streak >= 2) && (
+        <div className="cel-badges">
+          {combo >= 2 && (
+            <span className="cel-badge cel-badge--combo" key={`c${combo}`}>
+              Combo ×{combo}
+              {last.reward.comboMultiplier > 1 && <small> ({last.reward.comboMultiplier.toFixed(1)}x)</small>}
+            </span>
+          )}
+          {streak >= 2 && (
+            <span className="cel-badge cel-badge--streak">
+              <FlameIcon /> {streak}-day streak
+            </span>
+          )}
+        </div>
+      )}
+      <ul className="cel-lines" aria-hidden="true">
+        {lines.slice(0, shown).map((l) => (
+          <li key={l.key} className="cel-line">
+            <span className="cel-line__label">{l.label}</span>
+            <Chips coins={l.coins} stars={l.stars} xp={l.xp} />
+          </li>
+        ))}
+      </ul>
+      <Totals {...totals} />
+      {drop && dropStage !== 'hidden' && (
+        <div className={`cel-drop cel-drop--${drop.rarity} ${dropStage === 'open' ? 'is-open' : ''}`} style={{ '--cel-rarity': `var(--rarity-${drop.rarity})` } as CSSProperties}>
+          {dropStage === 'box' ? (
+            <div className="cel-giftbox">
+              <GiftBoxIcon color="var(--c-pink)" />
+            </div>
+          ) : (
+            <>
+              <div className="cel-drop__glow" aria-hidden="true" />
+              <div className="cel-drop__icon">
+                <ItemIcon itemId={drop.itemId} size={64} />
+              </div>
+              <div className="cel-drop__text">
+                <span className="cel-drop__rarity">{RARITY_LABEL[drop.rarity]} find!</span>
+                {item && <span className="cel-drop__name">{item.name}</span>}
+              </div>
+            </>
+          )}
+        </div>
+      )}
+      <p className="cel-sr">
+        {n > 1 ? `${n} quests complete` : 'Quest complete'}: {last.taskTitle}. You earned {rewardText(taskTotals(card))}.
+        {combo >= 2 ? ` Combo ${combo}.` : ''}
+        {streak >= 2 ? ` ${streak}-day streak.` : ''}
+        {drop && item ? ` ${RARITY_LABEL[drop.rarity]} find: ${item.name}.` : ''}
+      </p>
+    </Shell>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Other cards                                                         */
+/* ------------------------------------------------------------------ */
+
+function RewardBlock({ reward }: { reward: RewardBundle }) {
+  return (
+    <>
+      {(reward.coins > 0 || reward.stars > 0 || reward.xp > 0) && <Totals coins={reward.coins} stars={reward.stars} xp={reward.xp} />}
+      {reward.items.length > 0 && (
+        <div className="cel-items">
+          {reward.items.slice(0, 4).map((id, i) => (
+            <span className="cel-item" key={`${id}-${i}`}>
+              <ItemIcon itemId={id} size={44} />
+              <span className="cel-item__name">{getItem(id)?.name ?? ''}</span>
+            </span>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
+function GoalView({ card }: { card: GoalCard }) {
+  const lm = card.landmarkId ? getLandmark(card.landmarkId) : undefined;
+  return (
+    <Shell kind="goal" tone="var(--c-lemon)">
+      <div className="cel-banner">Goal achieved!</div>
+      <h2 className="cel-title">{card.goalTitle}</h2>
+      {lm && (
+        <p className="cel-sub">
+          A new landmark rises: <strong>{lm.name}</strong>
+        </p>
+      )}
+      {card.reward && <RewardBlock reward={card.reward} />}
+      <p className="cel-sr">
+        Goal achieved: {card.goalTitle}.{lm ? ` Landmark built: ${lm.name}.` : ''}
+        {card.reward ? ` You earned ${rewardText(card.reward)}.` : ''}
+      </p>
+    </Shell>
+  );
+}
+
+function LevelView({ card }: { card: LevelCard }) {
+  return (
+    <Shell kind="levelUp" tone="var(--c-lilac)">
+      <div className="cel-kicker">Level up!</div>
+      <div className="cel-level" aria-hidden="true">
+        <span>{card.level}</span>
+      </div>
+      <h2 className="cel-title">You reached level {card.level}</h2>
+      <RewardBlock reward={card.reward} />
+      <p className="cel-sr">
+        Level up! You reached level {card.level}. {rewardText(card.reward)}
+      </p>
+    </Shell>
+  );
+}
+
+function unlockTitle(card: UnlockCard): { kicker: string; title: string; sub: string } {
+  const n = card.node;
+  switch (n.kind) {
+    case 'island': {
+      let name = n.label;
+      try {
+        name = getIsland(n.targetId as Parameters<typeof getIsland>[0]).name;
+      } catch {
+        name = n.label;
+      }
+      return { kicker: 'New island charted!', title: name, sub: 'Visit it from the dock.' };
+    }
+    case 'villager': {
+      const v = getVillager(n.targetId);
+      return { kicker: 'A new neighbor!', title: v ? `${v.name} moved in` : n.label, sub: v ? `Say hi on ${safeIslandName(v.islandId)}.` : 'Come say hello!' };
+    }
+    case 'landmark':
+      return { kicker: 'New landmark design!', title: getLandmark(n.targetId)?.name ?? n.label, sub: 'Pick it for your next big goal.' };
+    case 'shopTier':
+      return { kicker: 'New goods in the shop!', title: n.label, sub: 'Fresh items are on the shelves.' };
+    case 'feature':
+      return { kicker: 'Something new!', title: n.label, sub: 'Find it in the menu.' };
+  }
+}
+
+function safeIslandName(id: string): string {
+  try {
+    return getIsland(id as Parameters<typeof getIsland>[0]).name;
+  } catch {
+    return 'your island';
+  }
+}
+
+function UnlockView({ card }: { card: UnlockCard }) {
+  const t = unlockTitle(card);
+  return (
+    <Shell kind="unlock" tone="var(--c-mint)">
+      <div className="cel-kicker">{t.kicker}</div>
+      {card.node.kind === 'villager' && (
+        <div className="cel-portrait">
+          <VillagerPortrait villagerId={card.node.targetId} size={88} />
+        </div>
+      )}
+      <h2 className="cel-title">{t.title}</h2>
+      <p className="cel-sub">{t.sub}</p>
+      <p className="cel-sr">
+        {t.kicker} {t.title}. {t.sub}
+      </p>
+    </Shell>
+  );
+}
+
+function QuestView({ card }: { card: QuestCard }) {
+  const v = getVillager(card.quest.villagerId);
+  return (
+    <Shell kind="questClaim" tone="var(--c-peach)">
+      <div className="cel-kicker">Bonus quest complete!</div>
+      <div className="cel-portrait">
+        <VillagerPortrait villagerId={card.quest.villagerId} size={72} />
+      </div>
+      <h2 className="cel-title">{card.quest.title}</h2>
+      {v && <p className="cel-sub">{v.name} is thrilled!</p>}
+      <RewardBlock reward={card.quest.reward} />
+      <p className="cel-sr">
+        Bonus quest complete: {card.quest.title}. {rewardText(card.quest.reward)}
+      </p>
+    </Shell>
+  );
+}
+
+function GiftView({ card }: { card: GiftCard }) {
+  const v = card.fromVillagerId ? getVillager(card.fromVillagerId) : undefined;
+  const item = getItem(card.itemId);
+  return (
+    <Shell kind="gift" tone="var(--c-pink)">
+      <div className="cel-kicker">{v ? `A gift from ${v.name}!` : 'A surprise gift!'}</div>
+      <div className="cel-gift">
+        <ItemIcon itemId={card.itemId} size={72} />
+      </div>
+      {item && <h2 className="cel-title">{item.name}</h2>}
+      {card.message && <p className="cel-sub cel-quote">“{card.message}”</p>}
+      <p className="cel-sr">
+        {v ? `A gift from ${v.name}` : 'A surprise gift'}
+        {item ? `: ${item.name}.` : '.'} {card.message}
+      </p>
+    </Shell>
+  );
+}
+
+function CardView({ card, reduced }: { card: Card; reduced: boolean }) {
+  switch (card.kind) {
+    case 'task':
+    case 'bigTask':
+      return <TaskView card={card} reduced={reduced} />;
+    case 'goal':
+      return <GoalView card={card} />;
+    case 'levelUp':
+      return <LevelView card={card} />;
+    case 'unlock':
+      return <UnlockView card={card} />;
+    case 'questClaim':
+      return <QuestView card={card} />;
+    case 'gift':
+      return <GiftView card={card} />;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Overlay                                                             */
+/* ------------------------------------------------------------------ */
+
+function isEditable(t: EventTarget | null): boolean {
+  if (!(t instanceof HTMLElement)) return false;
+  return t.isContentEditable || t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT';
+}
+
+export function CelebrationOverlay() {
+  const current = useCelebration((s) => s.current);
+  const reduced = useSettings((s) => s.settings.reducedMotion);
+  const active = current !== null;
+
+  useEffect(() => {
+    if (!active) return;
+    const onKey = (e: KeyboardEvent) => {
+      const isDismissKey = e.key === 'Escape' || ((e.key === 'Enter' || e.key === ' ') && !isEditable(e.target));
+      if (!isDismissKey) return;
+      e.preventDefault();
+      e.stopPropagation();
+      dismissCelebration();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [active]);
+
+  if (!current) return null;
+  return (
+    <div className={`cel-root ${reduced ? 'cel-root--reduced' : ''}`} data-testid="celebration" data-kind={current.kind}>
+      <button type="button" className="cel-dismiss" data-testid="celebration-dismiss" aria-label="Continue" onClick={() => dismissCelebration()} />
+      <div className="cel-stage" role="status" aria-live="polite" key={current.key}>
+        <CardView card={current} reduced={reduced} />
+        <div className="cel-hint" aria-hidden="true">
+          Tap to continue
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,18 +1,41 @@
-/** Juice public API. OWNER: juice agent. (Phase-0 stub; replaced in Phase 1.) */
+/**
+ * Juice public API (CONTRACTS §4.7). OWNER: juice.
+ * Audio (sfx, babble, generative music), haptics, screen pop, confetti, celebration overlay, world effects.
+ */
 import type { SfxName } from '../core/events';
 import type { IslandDef } from '../core/types';
-export function sfx(_n: SfxName, _o?: { pitch?: number; volume?: number }): void {}
-export function playBabble(_c: string, _v: { pitch: number; speed: number }): void {}
-export function haptic(_p: 'tick' | 'success' | 'big' | 'error'): void {}
-export function unlockAudio(): void {}
-export function setMusicMood(_m: IslandDef['musicMood']): void {}
-export function duckMusic(_on: boolean): void {}
-export function screenPop(_s?: number): void {}
-export function confettiAt(_x: number, _y: number, _a?: number): void {}
-export function CelebrationOverlay() {
-  return null;
+import { unlockAudio as engineUnlock } from './audio/engine';
+import { duckMusic as musicDuck, setMusicMood as musicSetMood } from './audio/music';
+import { playSfx } from './audio/sfx';
+import { confettiAt as fxConfettiAt } from './fx/confetti';
+
+export function sfx(name: SfxName, opts?: { pitch?: number; volume?: number }): void {
+  playSfx(name, opts);
 }
-export function WorldEffects() {
-  return null;
+
+export { playBabble } from './audio/babble';
+export { haptic, type HapticPattern } from './fx/haptics';
+export { screenPop } from './fx/screenPop';
+export { confettiRain, sparkleAt } from './fx/confetti';
+
+export function unlockAudio(): void {
+  engineUnlock();
 }
-export function initJuice(): void {}
+
+export function setMusicMood(mood: IslandDef['musicMood']): void {
+  musicSetMood(mood);
+}
+
+export function duckMusic(on: boolean): void {
+  musicDuck(on, 'external');
+}
+
+export function confettiAt(x: number, y: number, amount?: number): void {
+  fxConfettiAt(x, y, amount);
+}
+
+export { CelebrationOverlay } from './celebration/CelebrationOverlay';
+export { WorldEffects } from './world/WorldEffects';
+export { triggerWorldBurst } from './world/fxRuntime';
+export { useCelebration, dismissCelebration } from './celebration/store';
+export { initJuice } from './init';

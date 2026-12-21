@@ -1,0 +1,229 @@
+/** Quick-add: the 2-tap way to put a real task into the quest log. */
+import { useEffect, useRef, useState } from 'react';
+import { bus } from '../core/events';
+import { todayKey } from '../core/time';
+import { TASK_CATEGORIES, type Task, type TaskCategory, type TaskDraft, type TaskSize } from '../core/types';
+import { Button, Panel } from '../core/ui/kit';
+import { useUI } from '../core/ui-store';
+import { useQuests } from '../quests';
+import { CATEGORY_LABEL, SIZE_LABEL } from './hooks';
+import { CATEGORY_ICON, Icon } from './icons';
+import { typingHandlers, useUILocal, useUIPrefs } from './store';
+
+export const SUGGESTIONS: { title: string; category: TaskCategory }[] = [
+  { title: 'Drink a glass of water', category: 'health' },
+  { title: 'Stretch for 5 minutes', category: 'health' },
+  { title: 'Reply to that message', category: 'social' },
+  { title: 'Tidy one shelf', category: 'home' },
+  { title: 'Take a short walk outside', category: 'self-care' },
+  { title: 'Read 10 pages', category: 'learning' }
+];
+
+const MAX_TITLE = 120;
+
+export interface QuickAddFormProps {
+  /** Called after each successful add. */
+  onAdded?: (task: Task) => void;
+  /** Show "More details" (hidden inside onboarding). */
+  allowMore?: boolean;
+  /** Label for the submit button. */
+  submitLabel?: string;
+  /** Show the size/today/category options row. */
+  showOptions?: boolean;
+  /** How many suggestion chips to offer while the field is empty. */
+  suggestionCount?: number;
+}
+
+export function QuickAddForm({ onAdded, allowMore = true, submitLabel = 'Add', showOptions = true, suggestionCount = SUGGESTIONS.length }: QuickAddFormProps) {
+  const [title, setTitle] = useState('');
+  const [size, setSize] = useState<TaskSize>('S');
+  const [category, setCategory] = useState<TaskCategory | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [pulse, setPulse] = useState(0);
+  const today = useUIPrefs((s) => s.quickAddToday);
+  const setPrefs = useUIPrefs((s) => s.setPrefs);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!pulse) return;
+    const t = setTimeout(() => setPulse(0), 1600);
+    return () => clearTimeout(t);
+  }, [pulse]);
+
+  useEffect(
+    () => () => {
+      typingHandlers.onBlur();
+    },
+    []
+  );
+
+  const buildDraft = (t: string): TaskDraft => ({
+    title: t,
+    size,
+    dueDate: today ? todayKey() : null,
+    ...(category ? { category } : {})
+  });
+
+  const submit = (raw: string = title) => {
+    const t = raw.trim();
+    if (!t) {
+      setError('Give your quest a name first.');
+      bus.emit('ui:sfx', { name: 'error' });
+      inputRef.current?.focus();
+      return;
+    }
+    if (t.length > MAX_TITLE) {
+      setError(`Keep it under ${MAX_TITLE} characters.`);
+      return;
+    }
+    const task = useQuests.getState().addTask(buildDraft(t));
+    setTitle('');
+    setError(null);
+    setPulse((p) => p + 1);
+    inputRef.current?.focus();
+    onAdded?.(task);
+  };
+
+  const moreDetails = () => {
+    useUILocal.getState().setEditorDraft(buildDraft(title.trim()));
+    useUI.getState().openPanel('taskEditor');
+  };
+
+  return (
+    <form
+      className="qa-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        submit();
+      }}
+    >
+      <div className="qa-row">
+        <label htmlFor="qa-title" className="sr-only">
+          Task title
+        </label>
+        <input
+          id="qa-title"
+          ref={inputRef}
+          data-autofocus
+          autoFocus
+          data-testid="quickadd-input"
+          className="ti-input qa-input"
+          placeholder="What would you like to get done?"
+          value={title}
+          maxLength={MAX_TITLE + 20}
+          autoComplete="off"
+          enterKeyHint="done"
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? 'qa-error' : undefined}
+          onChange={(e) => {
+            setTitle(e.target.value);
+            if (error) setError(null);
+          }}
+          {...typingHandlers}
+        />
+        <Button type="submit" data-testid="quickadd-submit" className="qa-submit" sfx={null}>
+          <Icon name="plus" size={18} />
+          {submitLabel}
+        </Button>
+      </div>
+      <div className="qa-status" aria-live="polite">
+        {error ? (
+          <span id="qa-error" className="qa-error">
+            {error}
+          </span>
+        ) : pulse ? (
+          <span key={pulse} className="qa-added">
+            <Icon name="check" size={16} /> Added to your quest log! Add another?
+          </span>
+        ) : null}
+      </div>
+
+      {!title && (
+        <div className="qa-suggest" role="group" aria-label="Suggestions">
+          {SUGGESTIONS.slice(0, suggestionCount).map((s) => (
+            <button
+              key={s.title}
+              type="button"
+              className="qa-suggest__chip"
+              onClick={() => {
+                setTitle(s.title);
+                if (!category) setCategory(s.category);
+                inputRef.current?.focus();
+              }}
+            >
+              <Icon name="sparkle" size={14} />
+              {s.title}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {showOptions && (
+        <div className="qa-options">
+          <div className="qa-sizes" role="radiogroup" aria-label="Size">
+            {(['S', 'M', 'L'] as TaskSize[]).map((s) => (
+              <button
+                key={s}
+                type="button"
+                role="radio"
+                aria-checked={size === s}
+                aria-label={`${SIZE_LABEL[s]} task`}
+                data-testid={`quickadd-size-${s}`}
+                className={`qa-size qa-size--${s}`}
+                onClick={() => setSize(s)}
+              >
+                {s}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={today}
+            className={`qa-today${today ? ' is-on' : ''}`}
+            onClick={() => setPrefs({ quickAddToday: !today })}
+          >
+            <Icon name="calendar" size={16} />
+            Due today
+          </button>
+          {allowMore && (
+            <Button variant="ghost" small data-testid="quickadd-more" onClick={moreDetails}>
+              More details
+              <Icon name="right" size={14} />
+            </Button>
+          )}
+        </div>
+      )}
+      {showOptions && (
+        <div className="qa-cats" role="radiogroup" aria-label="Category">
+          {TASK_CATEGORIES.map((c) => (
+            <button
+              key={c}
+              type="button"
+              role="radio"
+              aria-checked={category === c}
+              className="qa-cat"
+              style={{ ['--cat' as string]: `var(--cat-${c})` }}
+              onClick={() => setCategory(category === c ? null : c)}
+            >
+              <Icon name={CATEGORY_ICON[c]} size={15} />
+              {CATEGORY_LABEL[c]}
+            </button>
+          ))}
+        </div>
+      )}
+    </form>
+  );
+}
+
+/** The quick-add bottom sheet opened by the + button (or N / + keys). */
+export function QuickAddSheet() {
+  const open = useUI((s) => s.quickAddOpen);
+  const setQuickAdd = useUI((s) => s.setQuickAdd);
+  if (!open) return null;
+  return (
+    <Panel title="New quest" onClose={() => setQuickAdd(false)} className="qa-panel" testId="quickadd-sheet">
+      <QuickAddForm />
+    </Panel>
+  );
+}

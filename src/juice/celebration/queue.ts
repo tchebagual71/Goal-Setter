@@ -1,0 +1,224 @@
+/**
+ * Pure celebration queue reducer. Events emitted in the same tick arrive as one batch and are ordered
+ * task → goal → level up → unlock/gift/quest claim. A task finishing while a task card is on screen
+ * merges into that card (fast-forward) instead of queueing another long card.
+ */
+import type { CelebrationKind } from '../../core/events';
+import type { BuiltLandmark, CompletionRecord, ItemId, RewardBundle, UnlockNode, VillagerId, VillagerQuest } from '../../core/types';
+
+export interface TaskCard {
+  kind: 'task' | 'bigTask';
+  key: number;
+  records: CompletionRecord[];
+  /** Increments every time another completion merges in (component fast-forwards on change). */
+  merges: number;
+}
+export interface GoalCard {
+  kind: 'goal';
+  key: number;
+  goalId: string;
+  goalTitle: string;
+  landmarkId: string | null;
+  reward: RewardBundle | null;
+}
+export interface LevelCard {
+  kind: 'levelUp';
+  key: number;
+  level: number;
+  reward: RewardBundle;
+}
+export interface UnlockCard {
+  kind: 'unlock';
+  key: number;
+  node: UnlockNode;
+}
+export interface QuestCard {
+  kind: 'questClaim';
+  key: number;
+  quest: VillagerQuest;
+}
+export interface GiftCard {
+  kind: 'gift';
+  key: number;
+  itemId: ItemId;
+  fromVillagerId: VillagerId | null;
+  message: string;
+}
+export type Card = TaskCard | GoalCard | LevelCard | UnlockCard | QuestCard | GiftCard;
+
+/** Raw inputs collected from the bus during one tick. */
+export type CelebrationInput =
+  | { type: 'task'; record: CompletionRecord }
+  | { type: 'goal'; goalId: string; goalTitle: string; landmarkId: string; reward: RewardBundle }
+  | { type: 'landmark'; landmark: BuiltLandmark }
+  | { type: 'levelUp'; level: number; reward: RewardBundle }
+  | { type: 'unlock'; node: UnlockNode }
+  | { type: 'questClaim'; quest: VillagerQuest }
+  | { type: 'gift'; itemId: ItemId; fromVillagerId: VillagerId | null; message: string };
+
+export interface QueueState {
+  current: Card | null;
+  queue: Card[];
+  nextKey: number;
+}
+
+export const EMPTY_QUEUE: QueueState = { current: null, queue: [], nextKey: 1 };
+
+export function priorityOf(kind: CelebrationKind): number {
+  switch (kind) {
+    case 'task':
+    case 'bigTask':
+      return 0;
+    case 'goal':
+      return 1;
+    case 'levelUp':
+      return 2;
+    default:
+      return 3;
+  }
+}
+
+function isTaskCard(c: Card | null | undefined): c is TaskCard {
+  return !!c && (c.kind === 'task' || c.kind === 'bigTask');
+}
+
+function mergeTask(card: TaskCard, records: CompletionRecord[]): TaskCard {
+  const all = [...card.records, ...records];
+  return { ...card, records: all, merges: card.merges + 1, kind: all.some((r) => r.size === 'L') ? 'bigTask' : card.kind };
+}
+
+/** Insert keeping the queue sorted by priority (stable: equal priority keeps arrival order). */
+function insertSorted(queue: Card[], card: Card): Card[] {
+  const p = priorityOf(card.kind);
+  const idx = queue.findIndex((c) => priorityOf(c.kind) > p);
+  if (idx === -1) return [...queue, card];
+  return [...queue.slice(0, idx), card, ...queue.slice(idx)];
+}
+
+/** Apply one batch of same-tick inputs. */
+export function enqueueBatch(state: QueueState, inputs: CelebrationInput[]): QueueState {
+  if (inputs.length === 0) return state;
+  let { current, queue, nextKey } = state;
+
+  // 1. Tasks: merge into the visible task card, else a queued one, else make one card for the batch.
+  const records = inputs.filter((i): i is Extract<CelebrationInput, { type: 'task' }> => i.type === 'task').map((i) => i.record);
+  if (records.length > 0) {
+    if (isTaskCard(current)) {
+      current = mergeTask(current, records);
+    } else {
+      const qi = queue.findIndex(isTaskCard);
+      if (qi >= 0) {
+        const merged = mergeTask(queue[qi] as TaskCard, records);
+        queue = [...queue.slice(0, qi), { ...merged, merges: 0 }, ...queue.slice(qi + 1)];
+      } else {
+        const card: TaskCard = { kind: records.some((r) => r.size === 'L') ? 'bigTask' : 'task', key: nextKey++, records, merges: 0 };
+        queue = insertSorted(queue, card);
+      }
+    }
+  }
+
+  // 2. Goals (+ landmark info merged onto the matching goal card).
+  for (const i of inputs) {
+    if (i.type === 'goal') {
+      const exists = (current?.kind === 'goal' && current.goalId === i.goalId) || queue.some((c) => c.kind === 'goal' && c.goalId === i.goalId);
+      if (exists) continue;
+      queue = insertSorted(queue, { kind: 'goal', key: nextKey++, goalId: i.goalId, goalTitle: i.goalTitle, landmarkId: i.landmarkId, reward: i.reward });
+    }
+  }
+  for (const i of inputs) {
+    if (i.type !== 'landmark') continue;
+    const lm = i.landmark;
+    if (current?.kind === 'goal' && current.goalId === lm.goalId) {
+      current = { ...current, landmarkId: lm.landmarkId };
+      continue;
+    }
+    const qi = queue.findIndex((c) => c.kind === 'goal' && c.goalId === lm.goalId);
+    if (qi >= 0) {
+      const g = queue[qi] as GoalCard;
+      queue = [...queue.slice(0, qi), { ...g, landmarkId: lm.landmarkId }, ...queue.slice(qi + 1)];
+    } else {
+      queue = insertSorted(queue, { kind: 'goal', key: nextKey++, goalId: lm.goalId, goalTitle: lm.goalTitle, landmarkId: lm.landmarkId, reward: null });
+    }
+  }
+
+  // 3. Level ups: several in one batch collapse into the highest level (rewards summed).
+  const levels = inputs.filter((i): i is Extract<CelebrationInput, { type: 'levelUp' }> => i.type === 'levelUp');
+  if (levels.length > 0) {
+    const top = levels.reduce((a, b) => (b.level > a.level ? b : a));
+    const reward = levels.reduce<RewardBundle>(
+      (acc, l) => ({ coins: acc.coins + l.reward.coins, stars: acc.stars + l.reward.stars, xp: acc.xp + l.reward.xp, items: [...acc.items, ...l.reward.items] }),
+      { coins: 0, stars: 0, xp: 0, items: [] }
+    );
+    const qi = queue.findIndex((c) => c.kind === 'levelUp');
+    if (qi >= 0) {
+      const prev = queue[qi] as LevelCard;
+      const merged: LevelCard = {
+        ...prev,
+        level: Math.max(prev.level, top.level),
+        reward: { coins: prev.reward.coins + reward.coins, stars: prev.reward.stars + reward.stars, xp: prev.reward.xp + reward.xp, items: [...prev.reward.items, ...reward.items] }
+      };
+      queue = [...queue.slice(0, qi), merged, ...queue.slice(qi + 1)];
+    } else {
+      queue = insertSorted(queue, { kind: 'levelUp', key: nextKey++, level: top.level, reward });
+    }
+  }
+
+  // 4. Unlocks, quest claims, gifts in arrival order.
+  for (const i of inputs) {
+    if (i.type === 'unlock') queue = insertSorted(queue, { kind: 'unlock', key: nextKey++, node: i.node });
+    else if (i.type === 'questClaim') queue = insertSorted(queue, { kind: 'questClaim', key: nextKey++, quest: i.quest });
+    else if (i.type === 'gift') queue = insertSorted(queue, { kind: 'gift', key: nextKey++, itemId: i.itemId, fromVillagerId: i.fromVillagerId, message: i.message });
+  }
+
+  if (!current && queue.length > 0) {
+    current = queue[0];
+    queue = queue.slice(1);
+  }
+  return { current, queue, nextKey };
+}
+
+/** Move to the next card (dismiss or auto-advance). */
+export function advance(state: QueueState): QueueState {
+  if (state.queue.length === 0) return { ...state, current: null };
+  return { ...state, current: state.queue[0], queue: state.queue.slice(1) };
+}
+
+/** Clear everything (e.g. save reset). */
+export function clearQueue(state: QueueState): QueueState {
+  return { ...state, current: null, queue: [] };
+}
+
+/** How long a card stays up before auto-advancing (ms). Shorter when cards are piling up. */
+export function cardDuration(card: Card, backlog: number): number {
+  let ms: number;
+  switch (card.kind) {
+    case 'task':
+    case 'bigTask': {
+      const last = card.records[card.records.length - 1];
+      const lines = last ? last.reward.bonuses.length : 0;
+      ms = (card.kind === 'bigTask' ? 2900 : 2400) + lines * 260 + (card.records.some((r) => r.reward.drop) ? 1600 : 0);
+      break;
+    }
+    case 'goal':
+      ms = 4400;
+      break;
+    case 'levelUp':
+      ms = 2800;
+      break;
+    case 'unlock':
+      ms = 3200;
+      break;
+    case 'gift':
+      ms = 3000;
+      break;
+    case 'questClaim':
+      ms = 2500;
+      break;
+  }
+  return backlog >= 2 ? Math.round(ms * 0.65) : ms;
+}
+
+/** Totals across every record of a (possibly merged) task card. */
+export function taskTotals(card: TaskCard): { coins: number; stars: number; xp: number } {
+  return card.records.reduce((a, r) => ({ coins: a.coins + r.reward.coins, stars: a.stars + r.reward.stars, xp: a.xp + r.reward.xp }), { coins: 0, stars: 0, xp: 0 });
+}

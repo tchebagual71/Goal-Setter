@@ -1,0 +1,803 @@
+/**
+ * Progression store: wallet (coins, stars, xp, level), inventory, catalog discovery, unlock claims,
+ * decor placements, landmarks, surprise-gift counters and the per-completion grant ledger used for undo.
+ */
+import { create } from 'zustand';
+import { isEquipped } from '../avatar';
+import { bus, type GameEvents } from '../core/events';
+import { uid } from '../core/ids';
+import { defaultRng, weightedPick, type Rng } from '../core/rng';
+import { persistStore, registerSlice } from '../core/save';
+import { getSettings } from '../core/settings';
+import { now, seasonOf } from '../core/time';
+import type {
+  BuiltLandmark,
+  CompletionRecord,
+  DayKey,
+  Goal,
+  IslandId,
+  ItemDef,
+  ItemId,
+  PlacedItem,
+  Rarity,
+  RewardBundle,
+  Season,
+  SpotKind,
+  ToolKind,
+  UnlockNode,
+  VillagerId
+} from '../core/types';
+import { ISLAND_IDS } from '../core/types';
+import { useUI } from '../core/ui-store';
+import { sayLine } from '../villagers';
+import { getIslandLayout, isWalkable, registerObstacle, unregisterObstacle } from '../world';
+import { allItems, isPlaceable, isTool, itemById, landmarkById, progressionContent, toolKindOfItem, villagerById } from './content-source';
+import { LEVEL_ITEM_EVERY, LEVEL_UP_COINS, levelForXp } from './levels';
+import { cellKey, footprintCells, occupiedCells, placementProblem, type PlacementProblem, type Rot } from './placement';
+import { computeShopStock, inSeason, isShopItem } from './shop-logic';
+import { buildUnlockTree, nodesCrossed, TOOL_NAMES } from './unlocks';
+
+/* ------------------------------------------------------------------ */
+/* Types                                                               */
+/* ------------------------------------------------------------------ */
+
+export type GrantSource =
+  | 'task'
+  | 'goal'
+  | 'villagerQuest'
+  | 'levelUp'
+  | 'gift'
+  | 'onboarding'
+  | 'drop'
+  | 'shop'
+  | 'quest'
+  | 'starter'
+  | 'level'
+  | 'catalog'
+  | 'spot';
+
+type AcquireSource = GameEvents['item:acquired']['source'];
+
+/** What progression granted for one task completion beyond the record's own reward (for undo). */
+export interface LedgerEntry {
+  recordId: string;
+  /** Items granted for this completion (drops + gift), in grant order. */
+  items: ItemId[];
+  /** Subset of `items` that were first-time discoveries. */
+  newItems: ItemId[];
+  gift: ItemId | null;
+}
+
+export interface PersistedProgress {
+  coins: number;
+  stars: number;
+  xp: number;
+  level: number;
+  inventory: Record<ItemId, number>;
+  discovered: ItemId[];
+  claimedUnlocks: string[];
+  placed: PlacedItem[];
+  landmarks: BuiltLandmark[];
+  completionsSinceGift: number;
+  catalogMilestonesClaimed: number[];
+  /** Highest level whose level-up reward was paid (level rewards are paid once, never farmed via undo). */
+  levelRewardedUpTo: number;
+  ledger: LedgerEntry[];
+}
+
+export interface ProgressState extends PersistedProgress {
+  buy: (itemId: ItemId) => boolean;
+  claimUnlock: (nodeId: string) => boolean;
+  placeItem: (itemId: ItemId, islandId: IslandId, x: number, z: number, rot: 0 | 1 | 2 | 3) => PlacedItem | null;
+  moveItem: (uid: string, x: number, z: number, rot: 0 | 1 | 2 | 3) => boolean;
+  storeItem: (uid: string) => void;
+}
+
+export const LEDGER_CAP = 200;
+export const GIFT_CHANCE = 0.12;
+export const GIFT_GUARANTEE_AT = 7;
+const RARITY_WEIGHT: Record<Rarity, number> = { common: 50, uncommon: 30, rare: 14, epic: 5, legendary: 1 };
+
+export function defaultProgress(): PersistedProgress {
+  return {
+    coins: 0,
+    stars: 0,
+    xp: 0,
+    level: 1,
+    inventory: {},
+    discovered: [],
+    claimedUnlocks: [],
+    placed: [],
+    landmarks: [],
+    completionsSinceGift: 0,
+    catalogMilestonesClaimed: [],
+    levelRewardedUpTo: 1,
+    ledger: []
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* RNG (injectable for tests)                                          */
+/* ------------------------------------------------------------------ */
+
+let rng: Rng = defaultRng;
+export function setProgressionRng(r: Rng | null): void {
+  rng = r ?? defaultRng;
+}
+
+/* ------------------------------------------------------------------ */
+/* Store                                                               */
+/* ------------------------------------------------------------------ */
+
+export const useProgress = create<ProgressState>(() => ({
+  ...defaultProgress(),
+  buy: (itemId) => buyItem(itemId),
+  claimUnlock: (nodeId) => claimUnlockNode(nodeId, false),
+  placeItem: (itemId, islandId, x, z, rot) => placeItemAt(itemId, islandId, x, z, rot),
+  moveItem: (id, x, z, rot) => movePlaced(id, x, z, rot),
+  storeItem: (id) => storePlaced(id)
+}));
+
+const get = () => useProgress.getState();
+const set = (patch: Partial<PersistedProgress>) => useProgress.setState(patch);
+
+function emitWallet(): void {
+  const s = get();
+  bus.emit('wallet:changed', { coins: s.coins, stars: s.stars, lifetimeStars: s.stars, xp: s.xp, level: s.level });
+}
+
+function acquireSource(source: GrantSource): AcquireSource {
+  switch (source) {
+    case 'task':
+    case 'drop':
+    case 'spot':
+      return 'drop';
+    case 'gift':
+      return 'gift';
+    case 'shop':
+      return 'shop';
+    case 'starter':
+      return 'starter';
+    case 'levelUp':
+    case 'level':
+      return 'level';
+    default:
+      return 'quest';
+  }
+}
+
+const nonNeg = (n: number) => (Number.isFinite(n) ? Math.max(0, Math.round(n)) : 0);
+
+/* ------------------------------------------------------------------ */
+/* Unlock tree queries                                                 */
+/* ------------------------------------------------------------------ */
+
+let treeCache: { key: unknown[]; nodes: UnlockNode[] } | null = null;
+
+export function getUnlockTree(): UnlockNode[] {
+  const c = progressionContent();
+  const key = [c.pack.islands, c.pack.villagers, c.pack.landmarks, c.pack.items, c.pack.villagers.length, c.pack.landmarks.length, c.pack.items.length];
+  if (treeCache && treeCache.key.every((k, i) => k === key[i])) return treeCache.nodes;
+  const toolNames: Partial<Record<ToolKind, string>> = {};
+  for (const kind of Object.keys(TOOL_NAMES) as ToolKind[]) {
+    const item = itemById(c.toolItemIds[kind]);
+    if (item) toolNames[kind] = item.name;
+  }
+  const nodes = buildUnlockTree(c.pack, toolNames);
+  treeCache = { key, nodes };
+  return nodes;
+}
+
+export function getUnlockNode(id: string): UnlockNode | undefined {
+  return getUnlockTree().find((n) => n.id === id);
+}
+
+export function availableUnlocks(): UnlockNode[] {
+  const s = get();
+  const claimed = new Set(s.claimedUnlocks);
+  return getUnlockTree().filter((n) => n.starCost <= s.stars && !claimed.has(n.id));
+}
+
+/** Next node the player is working toward (cheapest unclaimed node above current stars). */
+export function nextUnlock(): UnlockNode | null {
+  const s = get();
+  return getUnlockTree().find((n) => n.starCost > s.stars) ?? null;
+}
+
+export function isClaimed(nodeId: string): boolean {
+  return get().claimedUnlocks.includes(nodeId);
+}
+
+export function isIslandUnlocked(id: IslandId): boolean {
+  return id === 'sprout-cove' || isClaimed(`island:${id}`);
+}
+export function isVillagerUnlocked(id: VillagerId): boolean {
+  return isClaimed(`villager:${id}`);
+}
+export function isLandmarkUnlocked(id: string): boolean {
+  return isClaimed(`landmark:${id}`);
+}
+export function isToolUnlocked(kind: ToolKind): boolean {
+  return isClaimed(`tool:${kind}`);
+}
+export function hasTool(kind: ToolKind): boolean {
+  const id = progressionContent().toolItemIds[kind];
+  return !!id && (get().inventory[id] ?? 0) > 0;
+}
+export function ownsItem(id: ItemId): boolean {
+  const s = get();
+  return (s.inventory[id] ?? 0) > 0 || s.placed.some((p) => p.itemId === id) || isEquipped(id);
+}
+
+function claimUnlockNode(nodeId: string, silent: boolean): boolean {
+  const node = getUnlockNode(nodeId);
+  const s = get();
+  if (!node || s.claimedUnlocks.includes(nodeId) || s.stars < node.starCost) return false;
+  set({ claimedUnlocks: [...s.claimedUnlocks, nodeId] });
+  if (!silent) bus.emit('unlock:claimed', { node });
+  return true;
+}
+
+/** Claim every cost-0 node without ceremony (fresh save, or content that gained free nodes). */
+export function autoClaimFreeNodes(): void {
+  const claimed = new Set(get().claimedUnlocks);
+  const free = getUnlockTree().filter((n) => n.starCost <= 0 && !claimed.has(n.id));
+  if (free.length) set({ claimedUnlocks: [...get().claimedUnlocks, ...free.map((n) => n.id)] });
+}
+
+/* ------------------------------------------------------------------ */
+/* Granting                                                            */
+/* ------------------------------------------------------------------ */
+
+export interface GrantOptions {
+  /** No level-up, unlock-available or milestone toasts (used for starter items). */
+  silent?: boolean;
+}
+
+/** Pick the item for a level reward (every 5th level), preferring ones not yet discovered. */
+export function levelRewardItem(level: number, discovered: readonly ItemId[]): ItemId | null {
+  const pool = allItems()
+    .filter((i) => i.sources.includes('level'))
+    .sort((a, b) => a.unlockStars - b.unlockStars || (a.id < b.id ? -1 : 1));
+  if (pool.length === 0) return null;
+  const start = Math.max(0, Math.floor(level / LEVEL_ITEM_EVERY) - 1);
+  for (let k = 0; k < pool.length; k++) {
+    const it = pool[(start + k) % pool.length];
+    if (!discovered.includes(it.id)) return it.id;
+  }
+  return pool[start % pool.length].id;
+}
+
+/**
+ * Apply a reward bundle: coins/stars/xp and items (+1 inventory each, discovered), level ups with their
+ * rewards (paid once per level), unlock-available notices and catalog milestones.
+ * Returns the item ids granted that were brand new discoveries.
+ */
+export function grant(reward: RewardBundle, source: GrantSource | string, opts: GrantOptions = {}): ItemId[] {
+  const src = (source as GrantSource) ?? 'quest';
+  const s = get();
+  const prevStars = s.stars;
+  const prevLevel = s.level;
+  const inventory = { ...s.inventory };
+  const discovered = [...s.discovered];
+  const acquired: { itemId: ItemId; source: AcquireSource; isNew: boolean }[] = [];
+  const newItems: ItemId[] = [];
+
+  const addItem = (id: ItemId, as: AcquireSource) => {
+    if (!itemById(id)) return;
+    inventory[id] = (inventory[id] ?? 0) + 1;
+    const isNew = !discovered.includes(id);
+    if (isNew) {
+      discovered.push(id);
+      newItems.push(id);
+    }
+    acquired.push({ itemId: id, source: as, isNew });
+  };
+
+  for (const id of reward.items ?? []) addItem(id, acquireSource(src));
+
+  let coins = s.coins + nonNeg(reward.coins);
+  const stars = s.stars + nonNeg(reward.stars);
+  const xp = s.xp + nonNeg(reward.xp);
+  const level = levelForXp(xp).level;
+
+  let levelRewardedUpTo = s.levelRewardedUpTo;
+  const levelUps: { level: number; reward: RewardBundle }[] = [];
+  for (let L = prevLevel + 1; L <= level; L++) {
+    if (L <= levelRewardedUpTo) continue;
+    const items: ItemId[] = [];
+    if (L % LEVEL_ITEM_EVERY === 0) {
+      const it = levelRewardItem(L, discovered);
+      if (it) {
+        items.push(it);
+        addItem(it, 'level');
+      }
+    }
+    coins += LEVEL_UP_COINS;
+    levelRewardedUpTo = L;
+    levelUps.push({ level: L, reward: { coins: LEVEL_UP_COINS, stars: 0, xp: 0, items } });
+  }
+
+  set({ coins, stars, xp, level, inventory, discovered, levelRewardedUpTo });
+
+  for (const a of acquired) bus.emit('item:acquired', a);
+  emitWallet();
+  if (!opts.silent) {
+    for (const lu of levelUps) bus.emit('level:up', lu);
+    const claimed = new Set(get().claimedUnlocks);
+    for (const node of nodesCrossed(getUnlockTree(), prevStars, stars, claimed)) bus.emit('unlock:available', { node });
+  }
+  checkCatalogMilestones(!!opts.silent);
+  return newItems;
+}
+
+/** Remove one copy of an item if it is unused (in inventory, not equipped as the last copy). */
+function takeBackUnused(id: ItemId, inventory: Record<ItemId, number>): boolean {
+  const have = inventory[id] ?? 0;
+  if (have <= 0) return false;
+  if (isEquipped(id) && have <= 1) return false;
+  if (have === 1) delete inventory[id];
+  else inventory[id] = have - 1;
+  return true;
+}
+
+/** Undo exactly what a completion granted. Never celebrates, never unclaims unlocks. */
+export function revertCompletion(record: CompletionRecord): void {
+  const s = get();
+  const entry = s.ledger.find((e) => e.recordId === record.id);
+  const items = entry ? entry.items : (record.reward.items ?? []);
+  const newItems = entry ? entry.newItems : [];
+  const inventory = { ...s.inventory };
+  let discovered = s.discovered;
+  for (const id of items) {
+    if (!takeBackUnused(id, inventory)) continue;
+    const stillOwned = (inventory[id] ?? 0) > 0 || s.placed.some((p) => p.itemId === id) || isEquipped(id);
+    if (newItems.includes(id) && !stillOwned) discovered = discovered.filter((d) => d !== id);
+  }
+  const xp = Math.max(0, s.xp - nonNeg(record.reward.xp));
+  set({
+    coins: Math.max(0, s.coins - nonNeg(record.reward.coins)),
+    stars: Math.max(0, s.stars - nonNeg(record.reward.stars)),
+    xp,
+    level: levelForXp(xp).level,
+    inventory,
+    discovered,
+    completionsSinceGift: entry?.gift ? s.completionsSinceGift : Math.max(0, s.completionsSinceGift - 1),
+    ledger: entry ? s.ledger.filter((e) => e !== entry) : s.ledger
+  });
+  emitWallet();
+}
+
+function pickWeighted(items: ItemDef[]): ItemDef | null {
+  if (items.length === 0) return null;
+  return weightedPick(
+    rng,
+    items.map((i) => [i, RARITY_WEIGHT[i.rarity] ?? 10] as const)
+  );
+}
+
+/** Roll a surprise gift after a completion. Returns the gifted item id or null. */
+export function rollGift(): { itemId: ItemId; fromVillagerId: VillagerId | null; message: string } | null {
+  const s = get();
+  const count = s.completionsSinceGift + 1;
+  const guaranteed = count >= GIFT_GUARANTEE_AT;
+  const pool = allItems().filter((i) => i.sources.includes('gift'));
+  if (pool.length === 0 || (!guaranteed && rng() >= GIFT_CHANCE)) {
+    set({ completionsSinceGift: count });
+    return null;
+  }
+  const undiscovered = pool.filter((i) => !s.discovered.includes(i.id));
+  const item = pickWeighted(undiscovered.length && rng() < 0.7 ? undiscovered : pool);
+  if (!item) {
+    set({ completionsSinceGift: count });
+    return null;
+  }
+  const villagers = progressionContent().pack.villagers.filter((v) => isVillagerUnlocked(v.id));
+  const from = villagers.length ? villagers[Math.floor(rng() * villagers.length) % villagers.length] : null;
+  let message = '';
+  if (from) {
+    try {
+      message = sayLine(from.id, 'gift', { item: item.name }) || '';
+    } catch {
+      message = '';
+    }
+    if (!message) message = `${from.name} left you a little something: ${item.name}!`;
+  } else {
+    message = `A surprise gift washed ashore: ${item.name}!`;
+  }
+  set({ completionsSinceGift: 0 });
+  return { itemId: item.id, fromVillagerId: from?.id ?? null, message };
+}
+
+/** Full task-completion handler: reward + gift roll + ledger entry. */
+export function handleTaskCompleted(record: CompletionRecord): void {
+  if (get().ledger.some((e) => e.recordId === record.id)) return;
+  const newItems = grant(record.reward, 'task');
+  const items = (record.reward.items ?? []).filter((id) => !!itemById(id));
+  const gift = rollGift();
+  let giftId: ItemId | null = null;
+  if (gift) {
+    const giftNew = grant({ coins: 0, stars: 0, xp: 0, items: [gift.itemId] }, 'gift');
+    giftId = gift.itemId;
+    items.push(gift.itemId);
+    newItems.push(...giftNew);
+    bus.emit('gift:received', gift);
+  }
+  const ledger = [...get().ledger, { recordId: record.id, items, newItems, gift: giftId }];
+  set({ ledger: ledger.length > LEDGER_CAP ? ledger.slice(ledger.length - LEDGER_CAP) : ledger });
+}
+
+/* ------------------------------------------------------------------ */
+/* Catalog milestones                                                  */
+/* ------------------------------------------------------------------ */
+
+let checkingMilestones = false;
+export function checkCatalogMilestones(silent = false): void {
+  if (checkingMilestones) return;
+  checkingMilestones = true;
+  try {
+    const milestones = [...progressionContent().catalogMilestones].sort((a, b) => a.count - b.count);
+    for (const m of milestones) {
+      const s = get();
+      if (s.catalogMilestonesClaimed.includes(m.count) || discoveredCount() < m.count) continue;
+      set({ catalogMilestonesClaimed: [...s.catalogMilestonesClaimed, m.count] });
+      const item = itemById(m.itemId);
+      if (!item) continue;
+      grant({ coins: 0, stars: 0, xp: 0, items: [m.itemId] }, 'catalog', { silent });
+      if (!silent) useUI.getState().toast({ text: `Catalog milestone: ${m.count} discoveries! You received ${item.name}.`, tone: 'reward', ttlMs: 5000 });
+    }
+  } finally {
+    checkingMilestones = false;
+  }
+}
+
+/** Number of discovered items that exist in content. */
+export function discoveredCount(): number {
+  return get().discovered.filter((id) => !!itemById(id)).length;
+}
+
+/* ------------------------------------------------------------------ */
+/* Shop                                                                */
+/* ------------------------------------------------------------------ */
+
+export function currentSeason(): Season {
+  return seasonOf(now(), getSettings().hemisphere);
+}
+
+export function shopStock(day: DayKey): ItemDef[] {
+  return computeShopStock(allItems(), day, get().stars, currentSeason());
+}
+
+/** Why an item can't be bought right now, or null if it can. */
+export function buyBlocker(itemId: ItemId): string | null {
+  const item = itemById(itemId);
+  const s = get();
+  if (!item || !isShopItem(item)) return 'Not for sale';
+  if (item.unlockStars > s.stars) return `Unlocks at ${item.unlockStars} ★`;
+  if (!inSeason(item, currentSeason())) return 'Out of season';
+  const tool = isTool(item);
+  if (tool) {
+    const kind = toolKindOfItem(itemId);
+    if (kind && !isToolUnlocked(kind)) return 'Claim it in the Star Tree';
+  }
+  if ((tool || item.outfit) && ownsItem(itemId)) return 'Owned';
+  if (s.coins < item.price) return `Need ${item.price - s.coins} more`;
+  return null;
+}
+
+function buyItem(itemId: ItemId): boolean {
+  if (buyBlocker(itemId) !== null) {
+    bus.emit('ui:sfx', { name: 'error' });
+    return false;
+  }
+  const item = itemById(itemId) as ItemDef;
+  set({ coins: get().coins - item.price });
+  bus.emit('shop:purchased', { itemId, price: item.price });
+  grant({ coins: 0, stars: 0, xp: 0, items: [itemId] }, 'shop');
+  return true;
+}
+
+/* ------------------------------------------------------------------ */
+/* Tool spots                                                          */
+/* ------------------------------------------------------------------ */
+
+const SPOT_VERB: Record<SpotKind, string> = {
+  bug: 'You caught',
+  fish: 'You reeled in',
+  dig: 'You dug up',
+  flower: 'The flowers thanked you with'
+};
+
+export function handleSpotUsed(kind: SpotKind): ItemId | null {
+  const pool = allItems().filter((i) => i.category === 'collectible' && i.spot === kind);
+  if (pool.length === 0) return null;
+  const disc = get().discovered;
+  const fresh = pool.filter((i) => !disc.includes(i.id));
+  const item = pickWeighted(fresh.length ? fresh : pool);
+  if (!item) return null;
+  const isNew = !disc.includes(item.id);
+  grant({ coins: 0, stars: 0, xp: 0, items: [item.id] }, 'spot');
+  useUI.getState().toast({ text: `${SPOT_VERB[kind]} ${article(item.name)}${isNew ? ' — new for your catalog!' : '!'}`, tone: 'reward' });
+  return item.id;
+}
+
+function article(name: string): string {
+  return /^(the|a|an)\s/i.test(name) ? name : `${/^[aeiou]/i.test(name) ? 'an' : 'a'} ${name}`;
+}
+
+/* ------------------------------------------------------------------ */
+/* Placement                                                           */
+/* ------------------------------------------------------------------ */
+
+export function footprintOf(itemId: ItemId): readonly number[] | null {
+  return itemById(itemId)?.model?.footprint ?? null;
+}
+
+export function placementProblemFor(itemId: ItemId, islandId: IslandId, x: number, z: number, rot: Rot, ignoreUid?: string): PlacementProblem {
+  const fp = footprintOf(itemId) ?? [1, 1];
+  const s = get();
+  const self = ignoreUid ? s.placed.find((p) => p.uid === ignoreUid) : undefined;
+  const selfCells = self ? new Set(footprintCells(footprintOf(self.itemId) ?? [1, 1], self.x, self.z, self.rot).map((c) => cellKey(c.x, c.z))) : undefined;
+  return placementProblem({
+    footprint: fp,
+    x,
+    z,
+    rot,
+    decorArea: getIslandLayout(islandId).decorArea,
+    occupied: occupiedCells(s.placed, islandId, footprintOf, ignoreUid),
+    walkable: (cx, cz) => isWalkable(islandId, cx, cz),
+    selfCells
+  });
+}
+
+/* obstacles registered with the world, so we can clear them on reload */
+const registered = new Set<string>();
+
+function obstacleIdsFor(p: PlacedItem): string[] {
+  const n = footprintCells(footprintOf(p.itemId) ?? [1, 1], p.x, p.z, p.rot).length;
+  return Array.from({ length: n }, (_, i) => `${p.uid}#${i}`);
+}
+
+function registerPlaced(p: PlacedItem): void {
+  footprintCells(footprintOf(p.itemId) ?? [1, 1], p.x, p.z, p.rot).forEach((c, i) => {
+    const id = `${p.uid}#${i}`;
+    registerObstacle(id, p.islandId, c.x, c.z, 0.45);
+    registered.add(id);
+  });
+}
+
+function unregisterPlaced(p: PlacedItem): void {
+  for (const id of obstacleIdsFor(p)) {
+    unregisterObstacle(id);
+    registered.delete(id);
+  }
+}
+
+export const LANDMARK_SCALE = 1.6;
+
+/** World position of a built landmark (layout slot, or a ring around the plaza if slots run out). */
+export function landmarkPosition(lm: Pick<BuiltLandmark, 'islandId' | 'slot'>): { x: number; z: number } {
+  const layout = getIslandLayout(lm.islandId);
+  const slot = layout.landmarkSlots[lm.slot];
+  if (slot) return { x: slot.x, z: slot.z };
+  const extra = lm.slot - layout.landmarkSlots.length;
+  const angle = extra * ((Math.PI * 2) / 7) + 0.4;
+  const r = Math.min(layout.radius * 0.6, 7 + Math.floor(extra / 7) * 3);
+  return { x: layout.plaza.x + Math.cos(angle) * r, z: layout.plaza.z + Math.sin(angle) * r };
+}
+
+function landmarkRadius(lm: BuiltLandmark): number {
+  const fp = landmarkById(lm.landmarkId)?.model.footprint ?? [2, 2];
+  return Math.max(0.9, (Math.max(fp[0], fp[1]) * LANDMARK_SCALE) / 2) * 0.8;
+}
+
+function registerLandmark(lm: BuiltLandmark): void {
+  const pos = landmarkPosition(lm);
+  const id = `lm:${lm.goalId}`;
+  registerObstacle(id, lm.islandId, pos.x, pos.z, landmarkRadius(lm));
+  registered.add(id);
+}
+
+/** (Re)register every placed item and landmark as a world obstacle. */
+export function registerAllObstacles(): void {
+  for (const id of registered) unregisterObstacle(id);
+  registered.clear();
+  const s = get();
+  for (const p of s.placed) registerPlaced(p);
+  for (const lm of s.landmarks) registerLandmark(lm);
+}
+
+function placeItemAt(itemId: ItemId, islandId: IslandId, x: number, z: number, rot: Rot): PlacedItem | null {
+  const s = get();
+  const item = itemById(itemId);
+  if (!isPlaceable(item) || (s.inventory[itemId] ?? 0) <= 0 || !ISLAND_IDS.includes(islandId)) return null;
+  if (placementProblemFor(itemId, islandId, x, z, rot) !== null) return null;
+  const p: PlacedItem = { uid: uid('pl'), itemId, islandId, x: Math.round(x), z: Math.round(z), rot };
+  const inventory = { ...s.inventory };
+  if (inventory[itemId] <= 1) delete inventory[itemId];
+  else inventory[itemId] -= 1;
+  set({ placed: [...s.placed, p], inventory });
+  registerPlaced(p);
+  bus.emit('item:placed', { uid: p.uid, itemId, islandId });
+  return p;
+}
+
+function movePlaced(id: string, x: number, z: number, rot: Rot): boolean {
+  const s = get();
+  const p = s.placed.find((q) => q.uid === id);
+  if (!p) return false;
+  if (placementProblemFor(p.itemId, p.islandId, x, z, rot, id) !== null) return false;
+  const next: PlacedItem = { ...p, x: Math.round(x), z: Math.round(z), rot };
+  unregisterPlaced(p);
+  set({ placed: s.placed.map((q) => (q.uid === id ? next : q)) });
+  registerPlaced(next);
+  bus.emit('ui:sfx', { name: 'place' });
+  return true;
+}
+
+function storePlaced(id: string): void {
+  const s = get();
+  const p = s.placed.find((q) => q.uid === id);
+  if (!p) return;
+  unregisterPlaced(p);
+  set({ placed: s.placed.filter((q) => q.uid !== id), inventory: { ...s.inventory, [p.itemId]: (s.inventory[p.itemId] ?? 0) + 1 } });
+  bus.emit('ui:sfx', { name: 'pickup' });
+}
+
+/* ------------------------------------------------------------------ */
+/* Landmarks                                                           */
+/* ------------------------------------------------------------------ */
+
+/** Goal ids whose landmark was built during this session (animated rise). */
+export const freshLandmarks = new Set<string>();
+
+export function buildLandmark(goal: Goal): BuiltLandmark | null {
+  const s = get();
+  if (s.landmarks.some((l) => l.goalId === goal.id)) return null;
+  const used = new Set(s.landmarks.filter((l) => l.islandId === goal.islandId).map((l) => l.slot));
+  let slot = 0;
+  while (used.has(slot)) slot++;
+  const lm: BuiltLandmark = {
+    goalId: goal.id,
+    landmarkId: goal.landmarkId,
+    islandId: goal.islandId,
+    slot,
+    goalTitle: goal.title,
+    builtAt: now()
+  };
+  set({ landmarks: [...s.landmarks, lm] });
+  registerLandmark(lm);
+  freshLandmarks.add(goal.id);
+  bus.emit('landmark:built', { landmark: lm });
+  return lm;
+}
+
+/* ------------------------------------------------------------------ */
+/* Fresh save                                                          */
+/* ------------------------------------------------------------------ */
+
+/** Starter items (silent) + auto-claim free nodes. */
+export function setupFreshSave(): void {
+  const ids = progressionContent().starterItemIds.filter((id) => !!itemById(id) && !get().discovered.includes(id));
+  if (ids.length) grant({ coins: 0, stars: 0, xp: 0, items: ids }, 'starter', { silent: true });
+  autoClaimFreeNodes();
+}
+
+/* ------------------------------------------------------------------ */
+/* Persistence                                                         */
+/* ------------------------------------------------------------------ */
+
+function isObj(v: unknown): v is Record<string, unknown> {
+  return !!v && typeof v === 'object' && !Array.isArray(v);
+}
+const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
+const strArr = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+const numArr = (v: unknown): number[] => (Array.isArray(v) ? v.filter((x): x is number => typeof x === 'number' && Number.isFinite(x)) : []);
+const isIsland = (v: unknown): v is IslandId => typeof v === 'string' && (ISLAND_IDS as readonly string[]).includes(v);
+
+function sanitizePlaced(v: unknown): PlacedItem[] {
+  if (!Array.isArray(v)) return [];
+  const out: PlacedItem[] = [];
+  for (const p of v) {
+    if (!isObj(p) || typeof p.uid !== 'string' || typeof p.itemId !== 'string' || !isIsland(p.islandId)) continue;
+    const rot = num(p.rot, 0);
+    out.push({ uid: p.uid, itemId: p.itemId, islandId: p.islandId, x: Math.round(num(p.x, 0)), z: Math.round(num(p.z, 0)), rot: ([0, 1, 2, 3].includes(rot) ? rot : 0) as Rot });
+  }
+  return out;
+}
+
+function sanitizeLandmarks(v: unknown): BuiltLandmark[] {
+  if (!Array.isArray(v)) return [];
+  const out: BuiltLandmark[] = [];
+  for (const l of v) {
+    if (!isObj(l) || typeof l.goalId !== 'string' || typeof l.landmarkId !== 'string' || !isIsland(l.islandId)) continue;
+    if (out.some((o) => o.goalId === l.goalId)) continue;
+    out.push({
+      goalId: l.goalId,
+      landmarkId: l.landmarkId,
+      islandId: l.islandId,
+      slot: Math.max(0, Math.round(num(l.slot, 0))),
+      goalTitle: typeof l.goalTitle === 'string' ? l.goalTitle : 'A big goal',
+      builtAt: num(l.builtAt, 0)
+    });
+  }
+  return out;
+}
+
+function sanitizeLedger(v: unknown): LedgerEntry[] {
+  if (!Array.isArray(v)) return [];
+  const out: LedgerEntry[] = [];
+  for (const e of v) {
+    if (!isObj(e) || typeof e.recordId !== 'string') continue;
+    out.push({ recordId: e.recordId, items: strArr(e.items), newItems: strArr(e.newItems), gift: typeof e.gift === 'string' ? e.gift : null });
+  }
+  return out.slice(-LEDGER_CAP);
+}
+
+export function hydrateProgress(data: unknown): PersistedProgress {
+  const d = defaultProgress();
+  if (!isObj(data)) return d;
+  const inventory: Record<ItemId, number> = {};
+  if (isObj(data.inventory)) {
+    for (const [k, v] of Object.entries(data.inventory)) {
+      const n = Math.floor(num(v, 0));
+      if (n > 0) inventory[k] = n;
+    }
+  }
+  const xp = Math.max(0, num(data.xp, 0));
+  const level = levelForXp(xp).level;
+  return {
+    coins: Math.max(0, Math.round(num(data.coins, 0))),
+    stars: Math.max(0, Math.round(num(data.stars, 0))),
+    xp,
+    level,
+    inventory,
+    discovered: [...new Set(strArr(data.discovered))],
+    claimedUnlocks: [...new Set(strArr(data.claimedUnlocks))],
+    placed: sanitizePlaced(data.placed),
+    landmarks: sanitizeLandmarks(data.landmarks),
+    completionsSinceGift: Math.max(0, Math.round(num(data.completionsSinceGift, 0))),
+    catalogMilestonesClaimed: [...new Set(numArr(data.catalogMilestonesClaimed))],
+    levelRewardedUpTo: Math.max(level, Math.round(num(data.levelRewardedUpTo, level))),
+    ledger: sanitizeLedger(data.ledger)
+  };
+}
+
+export function serializeProgress(): PersistedProgress {
+  const s = get();
+  return {
+    coins: s.coins,
+    stars: s.stars,
+    xp: s.xp,
+    level: s.level,
+    inventory: s.inventory,
+    discovered: s.discovered,
+    claimedUnlocks: s.claimedUnlocks,
+    placed: s.placed,
+    landmarks: s.landmarks,
+    completionsSinceGift: s.completionsSinceGift,
+    catalogMilestonesClaimed: s.catalogMilestonesClaimed,
+    levelRewardedUpTo: s.levelRewardedUpTo,
+    ledger: s.ledger
+  };
+}
+
+export function resetProgress(): void {
+  set(defaultProgress());
+  freshLandmarks.clear();
+}
+
+registerSlice<PersistedProgress>({
+  key: 'progression',
+  version: 1,
+  serialize: serializeProgress,
+  hydrate: (data) => set(hydrateProgress(data)),
+  reset: resetProgress,
+  validate: (d) => isObj(d)
+});
+persistStore(useProgress, (s) => s);
+
+/** Name helper for villager ids (used by panels and toasts). */
+export function villagerName(id: VillagerId | null): string | null {
+  return id ? (villagerById(id)?.name ?? null) : null;
+}

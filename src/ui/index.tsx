@@ -1,5 +1,45 @@
-/** UI public API. OWNER: ui agent. (Phase-0 stub; replaced in Phase 1.) */
+/** UI public API. OWNER: ui agent. See docs/CONTRACTS.md §4.6. */
+import './ui.css';
+import { useUI } from '../core/ui-store';
+import { DecorateToolbar } from '../progression';
+import { ActionButton, FabAdd, Joystick, QuestLogButton, Toasts } from './Controls';
+import { Hud } from './Hud';
+import { MenuSheet, PanelHost } from './Menu';
+import { Onboarding } from './Onboarding';
+import { QuickAddSheet } from './QuickAdd';
+
+export { initUI } from './init';
+export { PanelHost } from './Menu';
+export { useUIPrefs } from './store';
+
+/** All DOM overlay UI. Pointer events pass through to the 3D canvas except on controls. */
 export function UIRoot() {
-  return null;
+  const decorating = useUI((s) => s.decorating);
+  const panelOpen = useUI((s) => s.panel !== null);
+  return (
+    <div className="ui-root">
+      {!decorating && <Hud />}
+      <Toasts />
+      {decorating ? (
+        <div className="ui-decorate">
+          <DecorateToolbar />
+        </div>
+      ) : (
+        <>
+          {!panelOpen && <Joystick />}
+          <div className="ctl-dock">
+            <ActionButton />
+            <div className="ctl-dock__row">
+              <QuestLogButton />
+              <FabAdd />
+            </div>
+          </div>
+        </>
+      )}
+      <PanelHost />
+      <QuickAddSheet />
+      <MenuSheet />
+      <Onboarding />
+    </div>
+  );
 }
-export function initUI(): void {}

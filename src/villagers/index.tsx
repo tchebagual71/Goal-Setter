@@ -1,58 +1,29 @@
-/** Villagers public API. OWNER: villagers agent. (Phase-0 stub; replaced in Phase 1.) */
-import { create } from 'zustand';
-import type { DayKey, DialogueContext, VillagerDef, VillagerId, VillagerQuest } from '../core/types';
+/**
+ * Villagers public API. OWNER: villagers agent.
+ * NPC models & behavior, reaction bubbles, dialogue, friendship and villager bonus quests.
+ */
+import type { DialogueContext, VillagerId } from '../core/types';
+import { findVillager } from './env';
+import { lineFor, useVillagers } from './store';
 
-export interface DialogueChoice {
-  label: string;
-  action: 'acceptQuest' | 'declineQuest' | 'claimQuest' | 'close' | 'more';
-  questId?: string;
-}
-export interface VillagersState {
-  quests: VillagerQuest[];
-  friendship: Record<VillagerId, number>;
-  lastTalkDay: Record<VillagerId, DayKey>;
-  talkingTo: VillagerId | null;
-  dialogue: { villagerId: VillagerId; lines: string[]; index: number; choices?: DialogueChoice[] } | null;
-  acceptQuest: (id: string) => void;
-  claimQuest: (id: string) => void;
-  startTalk: (id: VillagerId) => void;
-  advanceDialogue: () => void;
-  endTalk: () => void;
-}
-export const useVillagers = create<VillagersState>(() => ({
-  quests: [],
-  friendship: {},
-  lastTalkDay: {},
-  talkingTo: null,
-  dialogue: null,
-  acceptQuest: () => undefined,
-  claimQuest: () => undefined,
-  startTalk: () => undefined,
-  advanceDialogue: () => undefined,
-  endTalk: () => undefined
-}));
-export function Villagers() {
-  return null;
-}
-export function VillagerModel(_p: { def: VillagerDef; anim?: 'idle' | 'walk' | 'hop' | 'talk' | 'sleep' }) {
-  return null;
-}
-export function DialogueBox() {
-  return null;
-}
-export function VillagerQuestsPanel() {
-  return null;
-}
-export function VillagerPortrait(_p: { villagerId: VillagerId; size?: number }) {
-  return null;
-}
+export { useVillagers, claimableQuestCount, FRIENDSHIP_MAX } from './store';
+export type { VillagersState, DialogueChoice, DialogueState } from './store';
+export { Villagers, TALK_RADIUS } from './Villagers';
+export { VillagerModel } from './model/VillagerModel';
+export type { VillagerModelProps } from './model/VillagerModel';
+export { DialogueBox } from './DialogueBox';
+export { VillagerQuestsPanel } from './VillagerQuestsPanel';
+export { VillagerPortrait, VillagerFace } from './VillagerPortrait';
+export { initVillagers, villagerSays } from './init';
+export { MAX_ACTIVE_QUESTS } from './logic/quests';
+export type { VillagerAnim } from './reactions';
+
 export function startTalk(id: VillagerId): void {
   useVillagers.getState().startTalk(id);
 }
-export function claimableQuestCount(): number {
-  return 0;
+
+/** A filled line for a villager and context (tokens override the defaults). Empty string if unknown villager. */
+export function sayLine(villagerId: VillagerId, context: DialogueContext, tokens?: Record<string, string>): string {
+  const def = findVillager(villagerId);
+  return def ? lineFor(def, context, tokens) : '';
 }
-export function sayLine(_v: VillagerId, _c: DialogueContext, _t?: Record<string, string>): string {
-  return '';
-}
-export function initVillagers(): void {}

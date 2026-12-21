@@ -1,0 +1,338 @@
+import { bus, type GameEvents } from '../core/events';
+import { addDays, dayKeyToMs, setFrozenTime } from '../core/time';
+import { __resetQuestsInitForTests, initQuests } from './index';
+import { selectStats, selectTodayTasks } from './selectors';
+import { createInitialQuestsData, MAX_COMPLETIONS, resetQuests, setDropTableSource, setQuestsRng, useQuests } from './store';
+import { makeItem, scriptedRng } from './test-helpers';
+
+const DAY = '2024-03-04'; // Monday
+const setDay = (key: string, hour = 12) => setFrozenTime(dayKeyToMs(key) + hour * 3600_000);
+const q = () => useQuests.getState();
+
+type Logged = { type: keyof GameEvents; payload: unknown };
+let log: Logged[] = [];
+const offs: (() => void)[] = [];
+const WATCH: (keyof GameEvents)[] = [
+  'task:added',
+  'task:updated',
+  'task:deleted',
+  'task:completed',
+  'task:uncompleted',
+  'subtask:toggled',
+  'goal:added',
+  'goal:updated',
+  'goal:deleted',
+  'goal:completed',
+  'goal:reopened',
+  'streak:changed'
+];
+
+beforeEach(() => {
+  resetQuests();
+  setDay(DAY);
+  setQuestsRng(scriptedRng([0.99]));
+  setDropTableSource(() => []);
+  log = [];
+  for (const t of WATCH) offs.push(bus.on(t, (payload) => log.push({ type: t, payload })));
+});
+afterEach(() => {
+  while (offs.length) offs.pop()?.();
+  setFrozenTime(null);
+  setQuestsRng(null);
+  setDropTableSource(null);
+});
+const types = () => log.map((l) => l.type);
+
+describe('tasks CRUD', () => {
+  it('addTask applies defaults, trims, emits task:added', () => {
+    const t = q().addTask({ title: '  Call   grandma  ' });
+    expect(t).toMatchObject({ title: 'Call grandma', notes: '', dueDate: null, category: 'home', size: 'S', status: 'open', pinned: false });
+    expect(q().tasks).toHaveLength(1);
+    expect(log).toEqual([{ type: 'task:added', payload: { task: t } }]);
+  });
+
+  it('addTask rejects empty titles and sanitizes bad fields', () => {
+    expect(() => q().addTask({ title: '   ' })).toThrow();
+    const t = q().addTask({ title: 'x'.repeat(300), dueDate: 'not-a-date', subtasks: [{ title: 'a' }, { title: '  ' }], goalId: 'missing' });
+    expect(t.title).toHaveLength(140);
+    expect(t.dueDate).toBeNull();
+    expect(t.subtasks.map((s) => s.title)).toEqual(['a']);
+    expect(t.goalId).toBeNull();
+  });
+
+  it('new tasks go to the top of the open list', () => {
+    const a = q().addTask({ title: 'A' });
+    const b = q().addTask({ title: 'B' });
+    expect(selectTodayTasks(q(), DAY).map((t) => t.id)).toEqual([b.id, a.id]);
+  });
+
+  it('updateTask validates: empty title ignored, notes capped, status untouched', () => {
+    const t = q().addTask({ title: 'Read' });
+    q().updateTask(t.id, { title: '   ', notes: 'n'.repeat(3000), status: 'done', size: 'L' });
+    const u = q().tasks[0];
+    expect(u.title).toBe('Read');
+    expect(u.notes).toHaveLength(2000);
+    expect(u.status).toBe('open');
+    expect(u.size).toBe('L');
+    expect(log.at(-1)).toEqual({ type: 'task:updated', payload: { task: u } });
+  });
+
+  it('deleteTask removes and emits, keeps completions', () => {
+    const t = q().addTask({ title: 'Bin day' });
+    q().completeTask(t.id);
+    q().deleteTask(t.id);
+    expect(q().tasks).toHaveLength(0);
+    expect(q().completions).toHaveLength(1);
+    expect(types()).toContain('task:deleted');
+  });
+
+  it('reorderTask moves within open tasks', () => {
+    const a = q().addTask({ title: 'A' });
+    const b = q().addTask({ title: 'B' });
+    const c = q().addTask({ title: 'C' }); // order: C, B, A
+    q().reorderTask(c.id, 2);
+    expect(selectTodayTasks(q(), DAY).map((t) => t.title)).toEqual(['B', 'A', 'C']);
+    q().reorderTask(a.id, 0);
+    expect(selectTodayTasks(q(), DAY).map((t) => t.id)).toEqual([a.id, b.id, c.id]);
+  });
+
+  it('toggleSubtask flips and emits', () => {
+    const t = q().addTask({ title: 'Clean', subtasks: [{ title: 'desk' }, { title: 'floor' }] });
+    const sid = t.subtasks[1].id;
+    q().toggleSubtask(t.id, sid);
+    expect(q().tasks[0].subtasks[1].done).toBe(true);
+    expect(log.at(-1)).toMatchObject({ type: 'subtask:toggled', payload: { subtaskId: sid, done: true } });
+    q().toggleSubtask(t.id, sid);
+    expect(q().tasks[0].subtasks[1].done).toBe(false);
+  });
+});
+
+describe('completeTask', () => {
+  it('marks done, records reward, emits task:completed then streak:changed', () => {
+    const t = q().addTask({ title: 'Stretch', size: 'M' });
+    log = [];
+    const rec = q().completeTask(t.id);
+    expect(rec).not.toBeNull();
+    expect(q().tasks[0]).toMatchObject({ status: 'done', completedAt: dayKeyToMs(DAY) + 12 * 3600_000 });
+    expect(rec?.reward.coins).toBe(25 + 20); // base + first of day
+    expect(rec?.dayKey).toBe(DAY);
+    expect(types()).toEqual(['task:completed', 'streak:changed']);
+    expect(log[0].payload).toEqual({ task: q().tasks[0], record: rec });
+    expect(log[1].payload).toEqual({ current: 1, best: 1, usedGrace: false });
+    expect(q().dailyCounts[DAY]).toBe(1);
+  });
+
+  it('completing a done or missing task is a no-op returning null', () => {
+    const t = q().addTask({ title: 'Once' });
+    q().completeTask(t.id);
+    log = [];
+    expect(q().completeTask(t.id)).toBeNull();
+    expect(q().completeTask('nope')).toBeNull();
+    expect(log).toEqual([]);
+    expect(q().completions).toHaveLength(1);
+  });
+
+  it('combo grows across tasks in a day', () => {
+    const ids = ['a', 'b', 'c'].map((title) => q().addTask({ title }).id);
+    const recs = ids.map((id) => q().completeTask(id));
+    expect(recs.map((r) => r?.reward.tasksToday)).toEqual([1, 2, 3]);
+    expect(recs[2]?.reward.comboMultiplier).toBe(1.2);
+    expect(recs[2]?.reward.stars).toBe(2); // base 1 + combo star
+  });
+
+  it('detects overdue and counts completed subtasks', () => {
+    const t = q().addTask({ title: 'Taxes', dueDate: addDays(DAY, -2), subtasks: [{ title: 'a', done: true }, { title: 'b', done: true }, { title: 'c' }] });
+    const rec = q().completeTask(t.id);
+    expect(rec?.wasOverdue).toBe(true);
+    expect(rec?.reward.bonuses.find((b) => b.kind === 'overdueCleared')).toBeDefined();
+    expect(rec?.reward.bonuses.find((b) => b.kind === 'subtasks')?.coins).toBe(4);
+  });
+
+  it('drops come from the injected table and rng', () => {
+    setDropTableSource(() => [makeItem('lucky_shell', 'common')]);
+    setQuestsRng(scriptedRng([0, 0, 0]));
+    const rec = q().completeTask(q().addTask({ title: 'Lucky' }).id);
+    expect(rec?.reward.drop).toEqual({ itemId: 'lucky_shell', rarity: 'common' });
+    expect(rec?.reward.items).toEqual(['lucky_shell']);
+  });
+
+  it('recurring task spawns the next occurrence with fresh subtasks', () => {
+    const t = q().addTask({ title: 'Plants', dueDate: DAY, recurrence: { kind: 'daily', interval: 2 }, subtasks: [{ title: 'fern', done: true }] });
+    const rec = q().completeTask(t.id);
+    const spawned = q().tasks.find((x) => x.id === rec?.spawnedTaskId);
+    expect(spawned).toMatchObject({ title: 'Plants', status: 'open', dueDate: addDays(DAY, 2), recurrence: { kind: 'daily', interval: 2 } });
+    expect(spawned?.subtasks).toHaveLength(1);
+    expect(spawned?.subtasks[0].done).toBe(false);
+    expect(spawned?.subtasks[0].id).not.toBe(t.subtasks[0].id);
+  });
+
+  it('trims completions to the cap but keeps day counts', () => {
+    const seeded = createInitialQuestsData();
+    const proto = q().completeTask(q().addTask({ title: 'seed' }).id);
+    if (!proto) throw new Error('expected record');
+    seeded.completions = Array.from({ length: MAX_COMPLETIONS }, (_, i) => ({ ...proto, id: `old${i}`, dayKey: '2020-01-01' }));
+    seeded.dailyCounts = { '2020-01-01': MAX_COMPLETIONS };
+    useQuests.setState(seeded);
+    q().completeTask(q().addTask({ title: 'new' }).id);
+    expect(q().completions).toHaveLength(MAX_COMPLETIONS);
+    expect(q().completions[0].id).toBe('old1');
+    expect(selectStats(q(), DAY).allTime).toBe(MAX_COMPLETIONS + 1);
+  });
+});
+
+describe('undo', () => {
+  it('uncompleteTask restores the exact prior state and emits task:uncompleted with the record', () => {
+    const t = q().addTask({ title: 'Walk', subtasks: [{ title: 'shoes', done: true }] });
+    const before = { tasks: q().tasks, completions: q().completions, streak: q().streak, dailyCounts: q().dailyCounts, categoryCounts: q().categoryCounts };
+    const rec = q().completeTask(t.id);
+    log = [];
+    expect(q().uncompleteTask(t.id)).toBe(true);
+    expect(q().tasks).toEqual(before.tasks);
+    expect(q().completions).toEqual(before.completions);
+    expect(q().streak).toEqual(before.streak);
+    expect(q().dailyCounts).toEqual(before.dailyCounts);
+    expect(q().categoryCounts).toEqual(before.categoryCounts);
+    expect(types()).toEqual(['task:uncompleted', 'streak:changed']);
+    expect(log[0].payload).toEqual({ task: before.tasks[0], record: rec });
+  });
+
+  it('undo removes an untouched spawned recurrence', () => {
+    const t = q().addTask({ title: 'Plants', recurrence: { kind: 'weekdays', interval: 1 } });
+    const before = q().tasks;
+    q().completeTask(t.id);
+    expect(q().tasks).toHaveLength(2);
+    q().uncompleteTask(t.id);
+    expect(q().tasks).toEqual(before);
+  });
+
+  it('undo keeps a spawned recurrence the player already edited', () => {
+    const t = q().addTask({ title: 'Plants', recurrence: { kind: 'daily', interval: 1 } });
+    const rec = q().completeTask(t.id);
+    const sid = rec?.spawnedTaskId ?? '';
+    q().updateTask(sid, { notes: 'use rain water' });
+    q().uncompleteTask(t.id);
+    expect(q().tasks.map((x) => x.id).sort()).toEqual([t.id, sid].sort());
+    expect(q().tasks.find((x) => x.id === t.id)?.status).toBe('open');
+  });
+
+  it('undoLastCompletion undoes the newest completion; false when nothing to undo', () => {
+    expect(q().undoLastCompletion()).toBe(false);
+    const a = q().addTask({ title: 'A' });
+    const b = q().addTask({ title: 'B' });
+    q().completeTask(a.id);
+    q().completeTask(b.id);
+    expect(q().undoLastCompletion()).toBe(true);
+    expect(q().tasks.find((x) => x.id === b.id)?.status).toBe('open');
+    expect(q().tasks.find((x) => x.id === a.id)?.status).toBe('done');
+    expect(q().dailyCounts[DAY]).toBe(1);
+  });
+
+  it('uncompleting an open task returns false', () => {
+    const a = q().addTask({ title: 'A' });
+    expect(q().uncompleteTask(a.id)).toBe(false);
+  });
+
+  it('undo after a day change uses the record day and re-derives the streak', () => {
+    const a = q().addTask({ title: 'A' });
+    q().completeTask(a.id);
+    setDay(addDays(DAY, 1));
+    const b = q().addTask({ title: 'B' });
+    q().completeTask(b.id);
+    expect(q().streak.current).toBe(2);
+    q().uncompleteTask(a.id);
+    expect(q().dailyCounts[DAY]).toBeUndefined();
+    expect(q().streak.current).toBe(1);
+  });
+});
+
+describe('goals', () => {
+  it('goal completes once with reward; reopen on undo; re-complete pays zero', () => {
+    const g = q().addGoal({ title: 'Run a 5k', landmarkId: 'lm_lighthouse', islandId: 'sprout-cove' });
+    expect(g).toMatchObject({ status: 'active', rewardClaimed: false });
+    const a = q().addTask({ title: 'Run 1k', goalId: g.id });
+    const b = q().addTask({ title: 'Run 3k', goalId: g.id });
+    q().completeTask(a.id);
+    expect(q().goals[0].status).toBe('active');
+    log = [];
+    const rec = q().completeTask(b.id);
+    expect(rec?.reward.bonuses.some((x) => x.kind === 'goalStep')).toBe(true);
+    expect(types()).toEqual(['task:completed', 'streak:changed', 'goal:completed']);
+    const done = q().goals[0];
+    expect(done).toMatchObject({ status: 'complete', rewardClaimed: true });
+    expect(log[2].payload).toEqual({ goal: done, reward: { coins: 100, stars: 5, xp: 100, items: [] } });
+
+    log = [];
+    q().uncompleteTask(b.id);
+    expect(types()).toEqual(['task:uncompleted', 'streak:changed', 'goal:reopened']);
+    expect(q().goals[0]).toMatchObject({ status: 'active', completedAt: null, rewardClaimed: true });
+
+    log = [];
+    q().completeTask(b.id);
+    expect(log.at(-1)).toMatchObject({ type: 'goal:completed', payload: { reward: { coins: 0, stars: 0, xp: 0, items: [] } } });
+  });
+
+  it('a goal with no tasks never completes; recurring goal steps spawn plain tasks', () => {
+    const g = q().addGoal({ title: 'Habit', landmarkId: 'lm', islandId: 'blossom-key' });
+    const t = q().addTask({ title: 'Meditate', goalId: g.id, recurrence: { kind: 'daily', interval: 1 } });
+    const rec = q().completeTask(t.id);
+    const spawned = q().tasks.find((x) => x.id === rec?.spawnedTaskId);
+    expect(spawned?.goalId).toBeNull();
+    expect(q().goals[0].status).toBe('complete');
+  });
+
+  it('deleting the last unfinished step completes the goal', () => {
+    const g = q().addGoal({ title: 'G', landmarkId: 'lm', islandId: 'sprout-cove' });
+    const a = q().addTask({ title: 'A', goalId: g.id });
+    const b = q().addTask({ title: 'B', goalId: g.id });
+    q().completeTask(a.id);
+    q().deleteTask(b.id);
+    expect(q().goals[0].status).toBe('complete');
+    expect(types()).toContain('goal:completed');
+  });
+
+  it('deleteGoal detaches or deletes its tasks', () => {
+    const g1 = q().addGoal({ title: 'G1', landmarkId: 'lm', islandId: 'sprout-cove' });
+    const g2 = q().addGoal({ title: 'G2', landmarkId: 'lm', islandId: 'sprout-cove' });
+    const a = q().addTask({ title: 'A', goalId: g1.id });
+    q().addTask({ title: 'B', goalId: g2.id });
+    q().deleteGoal(g1.id, false);
+    expect(q().tasks.find((t) => t.id === a.id)?.goalId).toBeNull();
+    q().deleteGoal(g2.id, true);
+    expect(q().tasks.map((t) => t.title)).toEqual(['A']);
+    expect(q().goals).toHaveLength(0);
+    expect(types().filter((x) => x === 'goal:deleted')).toHaveLength(2);
+  });
+
+  it('updateGoal validates fields and ignores status changes', () => {
+    const g = q().addGoal({ title: 'G', landmarkId: 'lm', islandId: 'sprout-cove' });
+    q().updateGoal(g.id, { title: 'Better G', islandId: 'pebble-shoals', status: 'complete' });
+    expect(q().goals[0]).toMatchObject({ title: 'Better G', islandId: 'pebble-shoals', status: 'active' });
+    expect(log.at(-1)?.type).toBe('goal:updated');
+  });
+});
+
+describe('streak in the store', () => {
+  it('builds across days, uses grace, and refreshes on day:changed', () => {
+    __resetQuestsInitForTests();
+    initQuests();
+    initQuests(); // idempotent
+    const complete = (key: string) => {
+      setDay(key);
+      q().completeTask(q().addTask({ title: key }).id);
+    };
+    complete(DAY);
+    complete(addDays(DAY, 1));
+    complete(addDays(DAY, 3)); // skipped one day -> grace
+    expect(q().streak).toMatchObject({ current: 3, graceAvailable: 0, usedGraceToday: true });
+    const first = q().completions.at(-1);
+    expect(first?.reward.bonuses.find((b) => b.kind === 'streak')?.coins).toBe(6);
+
+    log = [];
+    setDay(addDays(DAY, 6));
+    bus.emit('day:changed', { dayKey: addDays(DAY, 6) });
+    expect(q().streak.current).toBe(0);
+    expect(q().streak.best).toBe(3);
+    expect(types().filter((t) => t === 'streak:changed')).toHaveLength(1);
+    __resetQuestsInitForTests();
+  });
+});

@@ -1,0 +1,40 @@
+/**
+ * Celebration queue store + same-tick batching. Inputs pushed during one synchronous event cascade
+ * (task:completed → goal:completed → level:up → gift:received) are flushed together in a microtask.
+ */
+import { create } from 'zustand';
+import { advance, clearQueue, EMPTY_QUEUE, enqueueBatch, type CelebrationInput, type QueueState } from './queue';
+
+export const useCelebration = create<QueueState>(() => ({ ...EMPTY_QUEUE }));
+
+let pending: CelebrationInput[] = [];
+let scheduled = false;
+
+function flush(): void {
+  scheduled = false;
+  const batch = pending;
+  pending = [];
+  if (batch.length) useCelebration.setState((s) => enqueueBatch(s, batch));
+}
+
+export function pushCelebration(input: CelebrationInput): void {
+  pending.push(input);
+  if (!scheduled) {
+    scheduled = true;
+    queueMicrotask(flush);
+  }
+}
+
+/** True while inputs are waiting for the end-of-tick flush (used to tell if a drop belongs to a task). */
+export function hasPendingTask(): boolean {
+  return pending.some((p) => p.type === 'task');
+}
+
+export function dismissCelebration(): void {
+  useCelebration.setState((s) => advance(s));
+}
+
+export function resetCelebrations(): void {
+  pending = [];
+  useCelebration.setState((s) => clearQueue(s));
+}

@@ -1,0 +1,129 @@
+/* World module: island travel overlay (prefix wt-). */
+.wt-root {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.55s ease-in-out;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  font-family: var(--font);
+}
+.wt-root.wt-on {
+  opacity: 1;
+  pointer-events: auto;
+}
+.wt-root.wt-out {
+  opacity: 0;
+}
+.wt-root.wt-reduced {
+  transition-duration: 0.2s;
+}
+.wt-sea {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse at 50% 40%, #bfeaf2 0%, var(--c-sky) 45%, #6cc3d5 100%);
+}
+.wt-waves {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 58%;
+  height: 60px;
+}
+.wt-waves span {
+  position: absolute;
+  left: -10%;
+  width: 120%;
+  height: 14px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.55);
+  animation: wt-wave 2.4s ease-in-out infinite;
+}
+.wt-waves span:nth-child(2) {
+  top: 22px;
+  opacity: 0.7;
+  animation-delay: -0.8s;
+}
+.wt-waves span:nth-child(3) {
+  top: 44px;
+  opacity: 0.45;
+  animation-delay: -1.6s;
+}
+@keyframes wt-wave {
+  0%,
+  100% {
+    transform: translateX(-3%) scaleY(1);
+  }
+  50% {
+    transform: translateX(3%) scaleY(1.4);
+  }
+}
+.wt-boat {
+  position: absolute;
+  top: calc(58% - 62px);
+  left: -140px;
+  animation: wt-sail 1.7s linear forwards, wt-bob 0.8s ease-in-out infinite;
+}
+@keyframes wt-sail {
+  from {
+    left: -140px;
+  }
+  to {
+    left: calc(100% + 20px);
+  }
+}
+@keyframes wt-bob {
+  0%,
+  100% {
+    transform: translateY(0) rotate(-3deg);
+  }
+  50% {
+    transform: translateY(-7px) rotate(3deg);
+  }
+}
+.wt-card {
+  position: relative;
+  margin-top: -18vh;
+  padding: 16px 28px 18px;
+  max-width: min(86vw, 420px);
+  text-align: center;
+  background: var(--c-panel);
+  color: var(--c-ink);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  animation: wt-pop 0.45s cubic-bezier(0.2, 1.4, 0.4, 1) both;
+}
+.wt-reduced .wt-card {
+  animation: none;
+}
+@keyframes wt-pop {
+  from {
+    transform: scale(0.8) translateY(12px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+.wt-sub {
+  font-size: 14px;
+  color: var(--c-ink-soft);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.wt-name {
+  font-size: 28px;
+  font-weight: 900;
+  margin: 2px 0 6px;
+}
+.wt-blurb {
+  font-size: 15px;
+  line-height: 1.35;
+  color: var(--c-ink-soft);
+}

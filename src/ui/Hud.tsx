@@ -1,0 +1,200 @@
+/** Heads-up display: wallet, level, clock, streak, combo and the Next-up chip. */
+import { useMemo, useState } from 'react';
+import { bus } from '../core/events';
+import { CoinIcon, StarIcon } from '../core/ui/kit';
+import { useUI } from '../core/ui-store';
+import { levelForXp, useProgress } from '../progression';
+import { comboMultiplier, selectNextUp, tasksCompletedOn, useQuests } from '../quests';
+import { useGameClock } from '../world';
+import { formatHour, useAnimatedNumber, useToday } from './hooks';
+import { Icon, SEASON_ICON } from './icons';
+import { useMenuBadges } from './Menu';
+import { useUILocal } from './store';
+import { TaskCheckbox, completeWithFlourish } from './TaskRow';
+
+function MenuButton() {
+  const setMenu = useUILocal((s) => s.setMenu);
+  const badges = useMenuBadges();
+  const total = badges.starTree + badges.villagerQuests;
+  return (
+    <button
+      type="button"
+      className="hud-btn hud-menu"
+      data-testid="menu-btn"
+      aria-label={total > 0 ? `Menu (${total} things ready)` : 'Menu'}
+      onClick={() => {
+        bus.emit('ui:sfx', { name: 'open' });
+        setMenu(true);
+      }}
+    >
+      <Icon name="menu" size={24} />
+      {total > 0 && <span className="ui-badge ui-badge--dot" aria-hidden="true" />}
+    </button>
+  );
+}
+
+function Coins() {
+  const coins = useProgress((s) => s.coins);
+  const shown = useAnimatedNumber(coins);
+  return (
+    <div className={`hud-pill hud-pill--coins${shown !== coins ? ' is-counting' : ''}`} data-testid="hud-coins" data-value={coins} role="status" aria-label={`${coins} coins`}>
+      <CoinIcon size={20} />
+      <span className="hud-pill__n" aria-hidden="true">
+        {shown.toLocaleString()}
+      </span>
+    </div>
+  );
+}
+
+function Stars() {
+  const stars = useProgress((s) => s.stars);
+  const shown = useAnimatedNumber(stars, 500);
+  return (
+    <div className={`hud-pill hud-pill--stars${shown !== stars ? ' is-counting' : ''}`} data-testid="hud-stars" data-value={stars} role="status" aria-label={`${stars} lifetime stars`}>
+      <StarIcon size={20} />
+      <span className="hud-pill__n" aria-hidden="true">
+        {shown}
+      </span>
+    </div>
+  );
+}
+
+function LevelRing() {
+  const xp = useProgress((s) => s.xp);
+  const { level, into, needed } = levelForXp(xp);
+  const pct = needed > 0 ? Math.min(1, into / needed) : 0;
+  const r = 16;
+  const c = 2 * Math.PI * r;
+  return (
+    <button
+      type="button"
+      className="hud-btn hud-level"
+      data-testid="hud-level"
+      data-level={level}
+      aria-label={`Level ${level}, ${into} of ${needed} XP to next level. Open stats`}
+      onClick={() => useUI.getState().openPanel('stats')}
+    >
+      <svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true">
+        <circle cx="20" cy="20" r={r} fill="#fff" stroke="var(--c-panel-2)" strokeWidth="5" />
+        <circle
+          cx="20"
+          cy="20"
+          r={r}
+          fill="none"
+          stroke="var(--c-lilac)"
+          strokeWidth="5"
+          strokeLinecap="round"
+          strokeDasharray={`${c * pct} ${c}`}
+          transform="rotate(-90 20 20)"
+          className="hud-level__arc"
+        />
+        <text x="20" y="25" textAnchor="middle" className="hud-level__n">
+          {level}
+        </text>
+      </svg>
+    </button>
+  );
+}
+
+function ClockChip() {
+  const clock = useGameClock();
+  const night = clock.phase === 'night' || clock.phase === 'dusk';
+  return (
+    <div className="hud-chip hud-clock" role="status" aria-label={`${formatHour(clock.hour)}, ${clock.season}`}>
+      <Icon name={night ? 'moon' : 'sun'} size={16} />
+      <span aria-hidden="true">{formatHour(clock.hour)}</span>
+      <Icon name={SEASON_ICON[clock.season]} size={16} className={`hud-season hud-season--${clock.season}`} />
+    </div>
+  );
+}
+
+function StreakChip() {
+  const streak = useQuests((s) => s.streak);
+  const grace = streak.graceAvailable > 0;
+  const label = `${streak.current}-day streak${grace ? ', grace day ready' : ''}${streak.usedGraceToday ? ', grace day used today' : ''}`;
+  return (
+    <div className={`hud-chip hud-streak${streak.current > 0 ? ' is-on' : ''}`} data-testid="hud-streak" data-value={streak.current} role="status" aria-label={label} title={label}>
+      <Icon name="flame" size={18} />
+      <span aria-hidden="true">{streak.current}</span>
+      <span className={`hud-grace${grace ? ' is-full' : ''}`} aria-hidden="true" title={grace ? 'Grace day ready' : 'Grace day used'} />
+    </div>
+  );
+}
+
+function ComboChip() {
+  const today = useToday();
+  const count = useQuests((s) => tasksCompletedOn(s, today));
+  if (count < 2) return null;
+  const mult = comboMultiplier(count);
+  return (
+    <div className="hud-chip hud-combo" data-testid="hud-combo" role="status" aria-label={`Combo: ${count} tasks today, times ${mult.toFixed(1)}`}>
+      <Icon name="bolt" size={16} />
+      <span aria-hidden="true">Combo ×{mult.toFixed(1)}</span>
+    </div>
+  );
+}
+
+function NextUp() {
+  const qs = useQuests();
+  const today = useToday();
+  const openPanel = useUI((s) => s.openPanel);
+  const setQuickAdd = useUI((s) => s.setQuickAdd);
+  const [checking, setChecking] = useState<string | null>(null);
+  const next = useMemo(() => selectNextUp(qs, today), [qs, today]);
+
+  if (!next) {
+    return (
+      <button type="button" className="hud-nextup hud-nextup--clear" onClick={() => setQuickAdd(true)}>
+        <Icon name="sparkle" size={18} />
+        <span>All clear! Add something?</span>
+      </button>
+    );
+  }
+
+  return (
+    <div className={`hud-nextup${checking === next.id ? ' is-checking' : ''}`} role="group" aria-label="Next up">
+      <TaskCheckbox
+        checked={checking === next.id}
+        label={`Complete “${next.title}”`}
+        testId="next-up-check"
+        onCheck={() =>
+          completeWithFlourish(next.id, () => {
+            bus.emit('ui:sfx', { name: 'complete' });
+            setChecking(next.id);
+          })
+        }
+      />
+      <button type="button" className="hud-nextup__title" onClick={() => openPanel('taskEditor', { taskId: next.id })} aria-label={`Next up: ${next.title}. Edit`}>
+        <span className="hud-nextup__kicker" aria-hidden="true">
+          Next up
+        </span>
+        <span className="hud-nextup__text">{next.title}</span>
+      </button>
+    </div>
+  );
+}
+
+export function Hud() {
+  return (
+    <header className="hud" aria-label="Island status">
+      <div className="hud-top">
+        <div className="hud-left">
+          <MenuButton />
+          <div className="hud-wallet">
+            <Coins />
+            <Stars />
+          </div>
+          <LevelRing />
+        </div>
+        <div className="hud-right">
+          <ClockChip />
+          <div className="hud-right__row">
+            <ComboChip />
+            <StreakChip />
+          </div>
+        </div>
+      </div>
+      <NextUp />
+    </header>
+  );
+}

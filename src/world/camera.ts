@@ -1,0 +1,58 @@
+/** Camera & movement math helpers (pure). */
+
+export const CAMERA_PITCH = (50 * Math.PI) / 180;
+export const ZOOM_MIN = 17;
+export const ZOOM_MAX = 34;
+export const ZOOM_DEFAULT = 26;
+export const WALK_SPEED = 4;
+export const RUN_SPEED = 7;
+
+/** Offset of the camera from its look-at target for a given distance (never rotates: always from +Z). */
+export function cameraOffset(distance: number): { x: number; y: number; z: number } {
+  return { x: 0, y: Math.sin(CAMERA_PITCH) * distance, z: Math.cos(CAMERA_PITCH) * distance };
+}
+
+/** Portrait screens see less sideways: pull the camera back so the island reads well on phones. */
+export function aspectDistance(distance: number, aspect: number): number {
+  return aspect >= 1 ? distance : distance * Math.pow(1 / Math.max(0.35, aspect), 0.4);
+}
+
+export function clampZoom(d: number): number {
+  return Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, d));
+}
+
+/** Frame-rate independent exponential smoothing factor. */
+export function dampFactor(lambda: number, dt: number): number {
+  return 1 - Math.exp(-lambda * dt);
+}
+
+export function damp(current: number, target: number, lambda: number, dt: number): number {
+  return current + (target - current) * dampFactor(lambda, dt);
+}
+
+/** Screen-space input (x right, y up/forward) → world direction (camera looks toward −Z). */
+export function inputToWorld(mx: number, my: number): { x: number; z: number } {
+  return { x: mx, z: -my };
+}
+
+/** Yaw that makes a +Z-facing model look along (dx,dz). */
+export function facingFor(dx: number, dz: number): number {
+  return Math.atan2(dx, dz);
+}
+
+/** Rotate `current` toward `target` by at most `maxStep` radians, taking the short way around. */
+export function turnToward(current: number, target: number, maxStep: number): number {
+  const diff = Math.atan2(Math.sin(target - current), Math.cos(target - current));
+  if (Math.abs(diff) <= maxStep) return target;
+  return current + Math.sign(diff) * maxStep;
+}
+
+/** Zoom change for a wheel delta (pixels). */
+export function zoomFromWheel(distance: number, deltaY: number): number {
+  return clampZoom(distance * Math.exp(deltaY * 0.0012));
+}
+
+/** Zoom for a pinch: spreading fingers (ratio > 1) zooms in. */
+export function zoomFromPinch(startDistance: number, ratio: number): number {
+  return clampZoom(startDistance / Math.max(0.2, ratio));
+}
