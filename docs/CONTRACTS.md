@@ -79,7 +79,7 @@ outfit, villagers seed day-one state, UI shows onboarding (`settings.onboarded =
 World places `player` inside a group that it moves every frame (position = `playerRuntime`, rotation =
 `playerRuntime.facing`). The avatar model is centered at its feet, facing +Z.
 
-Z-index layers (DOM): HUD 10, joystick 12, toasts 40, panels 50, dialogue 60, celebration 80, onboarding 90.
+Z-index layers (DOM): HUD 10, joystick 12, panels 50, toasts 55, dialogue 60, celebration 80, onboarding 90.
 
 ## 4. Module public APIs
 
@@ -376,3 +376,33 @@ Juice: `celebration` (overlay root, `data-kind`), `celebration-dismiss`.
 
 `?e2e` in the URL installs `window.__tidy` (core/test-hooks.ts) with time controls; modules may add entries
 to `window.__tidy` only inside `installTestHooks`-style guards (request the lead to wire them).
+
+## 8. Contract amendments (post Phase 1)
+
+Recorded from module hand-backs; these are part of the contract.
+
+**Quests**
+- `QuestsState` adds `dailyCounts: Record<DayKey, number>` and `categoryCounts: Record<TaskCategory, number>` (never trimmed, so stats/streaks survive the 5000-record completion cap). `tasksCompletedOn` reads `dailyCounts`; `selectStats(s, today?)`.
+- Extra exports: `selectNextUp`, `selectGoalTasks`, `isDueToday`, `describeRecurrence`, `nextOccurrenceDue`, `comboMultiplier`, `dropChanceFor`, `pickDrop`, `RARITY_WEIGHTS`, `GOAL_COMPLETE_REWARD`.
+- Event order: complete → `task:completed`, `streak:changed`, `goal:completed` (zero reward if already claimed). Undo → `task:uncompleted`, `streak:changed`, `goal:reopened`.
+- `addTask`/`addGoal` throw on an empty trimmed title (UI blocks empty submits). Spawned recurrences do not emit `task:added` and are not attached to the goal. Deleting a goal's last open task completes the goal if ≥ 1 task is done.
+- Goal rewards travel only in `goal:completed.reward` (never also via `reward:grant`).
+
+**World**
+- `DailySpot` has a `stand` point. External `setNearby` offers expire after 450 ms (re-send while in range); `setNearby(null, …)` clears external offers.
+- While `useVillagers.talkingTo` is set the world does not consume `inputState.interact`; the dialogue resets it.
+- Huts sit behind `villagerSpots[0..2]`. Extra exports: `BlobShadow`, `travelTo`. The player's blob shadow is drawn by the avatar.
+
+**Avatar** — extra exports: `OutfitIcon`, `OutfitItemIcon`, `HairIcon`, `LookPickers`, `NameField`, `patternMaterial`, `slotForItemId`, `starterOutfit`, `outfitVisual`, `AvatarController`.
+
+**Villagers** — `VillagersState` adds `choose(choice)`, `declineQuest(id)`, `refreshDaily()`, `declined`, `dailyOfferDay`. Test id `vquest-accept-<questId>`.
+
+**Progression** — extra exports: `useDecor`, `buyBlocker`, `nextUnlock`, `getUnlockNode`, `isToolUnlocked`, `discoveredCount`, `landmarkPosition`, `xpToNext`, `totalXpForLevel`, `GrantSource`. Level rewards are paid once per level (`levelRewardedUpTo`). Unlock nodes may cost more than 190★ (v_orbin at 200★).
+
+**Juice** — extra exports: `confettiRain`, `sparkleAt`, `triggerWorldBurst`, `useCelebration`, `dismissCelebration`, `HapticPattern`. Juice plays `add`, `open`, `equip`, `place` and purchase feedback from events; modules must not also emit `ui:sfx` for those. Cost-0 unlocks get no celebration.
+
+**Content** — extra exports: `CONTEXT_TOKENS`, `UNIVERSAL_TOKENS`, `DIALOGUE_CONTEXTS`, `CONTENT_TARGETS`. Guide villager: `v_pemmi`.
+
+**UI** — toasts at z 55 (above panels). Onboarding hides while a celebration is showing. Kit `Panel` takes `shortcuts: 'all' | 'add' | 'none'` (header Add-task / Quest-log buttons, test ids `panel-add-task`, `panel-questlog`) so the two-tap rule holds inside every panel; only the topmost panel handles Escape/Tab.
+
+**Core** — `src/core/integration.ts`: opening a panel or quick-add ends a conversation; starting a conversation closes panels.
