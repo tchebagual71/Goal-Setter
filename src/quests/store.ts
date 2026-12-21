@@ -12,7 +12,7 @@ import { defaultRng, type Rng } from '../core/rng';
 import { persistStore, registerSlice } from '../core/save';
 import { now, todayKey } from '../core/time';
 import type { CompletionRecord, DayKey, Goal, GoalDraft, RewardBundle, Subtask, Task, TaskDraft } from '../core/types';
-import { nextOccurrenceDue } from './recurrence';
+import { nextOccurrenceDue, spawnRecurrence } from './recurrence';
 import { computeReward, emptyBundle, GOAL_COMPLETE_REWARD } from './rewards';
 import {
   cleanDue,
@@ -71,6 +71,7 @@ export function buildSpawn(task: Task, day: DayKey, at: number): Task {
     ...task,
     id: uid('task'),
     dueDate: nextOccurrenceDue(task, day),
+    recurrence: spawnRecurrence(task, day),
     subtasks: task.subtasks.map((st) => ({ id: uid('sub'), title: st.title, done: false })),
     goalId: null,
     status: 'open',
@@ -80,6 +81,11 @@ export function buildSpawn(task: Task, day: DayKey, at: number): Task {
 }
 
 /** True if a spawned occurrence is still exactly as it was created (safe to remove on undo). */
+/** Editable-field fingerprint of a task (used to detect player edits to a spawned recurrence). */
+export function taskFingerprint(t: Task): string {
+  return JSON.stringify([t.status, t.title, t.notes, t.dueDate, t.category, t.size, t.goalId, t.pinned, t.recurrence, t.subtasks.map((st) => [st.title, st.done])]);
+}
+
 function isUntouchedSpawn(spawned: Task, template: Task): boolean {
   return (
     spawned.status === 'open' &&
@@ -228,7 +234,8 @@ export const useQuests = create<QuestsState>()((set, get) => {
         at,
         dayKey: today,
         reward,
-        spawnedTaskId: spawn ? spawn.id : null
+        spawnedTaskId: spawn ? spawn.id : null,
+        ...(spawn ? { spawnedFingerprint: taskFingerprint(spawn) } : {})
       };
       const completions = [...s.completions, record];
       if (completions.length > MAX_COMPLETIONS) completions.splice(0, completions.length - MAX_COMPLETIONS);
@@ -267,7 +274,12 @@ export const useQuests = create<QuestsState>()((set, get) => {
       let tasks = s.tasks.map((t) => (t.id === id ? reopened : t));
       if (record.spawnedTaskId) {
         const spawned = tasks.find((t) => t.id === record.spawnedTaskId);
-        if (spawned && isUntouchedSpawn(spawned, buildSpawn(reopened, record.dayKey, record.at))) {
+        const untouched = spawned
+          ? record.spawnedFingerprint !== undefined
+            ? taskFingerprint(spawned) === record.spawnedFingerprint
+            : isUntouchedSpawn(spawned, buildSpawn(reopened, record.dayKey, record.at))
+          : false;
+        if (spawned && untouched) {
           tasks = tasks.filter((t) => t.id !== spawned.id);
         }
       }

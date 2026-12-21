@@ -46,6 +46,8 @@ export interface Recurrence {
   interval: number;
   /** For 'weekly': which weekdays (0=Sun..6=Sat). Empty/undefined = same weekday as due date. */
   daysOfWeek?: number[];
+  /** For 'monthly': the intended day of month (1..31), so "the 31st" survives short months. Defaults to the due date's day. */
+  dayOfMonth?: number;
 }
 
 export interface Subtask {
@@ -174,6 +176,8 @@ export interface CompletionRecord {
   reward: RewardBreakdown;
   /** For recurring tasks: id of the next occurrence created (removed on undo). */
   spawnedTaskId: TaskId | null;
+  /** Snapshot of the spawned occurrence's editable fields at creation; undo removes it only if unchanged. */
+  spawnedFingerprint?: string;
 }
 
 export interface StreakState {

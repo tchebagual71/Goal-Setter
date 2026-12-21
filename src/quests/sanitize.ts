@@ -88,6 +88,9 @@ export function cleanRecurrence(x: unknown): Recurrence | null {
     const days = [...new Set(x.daysOfWeek.filter((d): d is number => Number.isInteger(d) && d >= 0 && d <= 6))].sort((a, b) => a - b);
     if (days.length > 0) rec.daysOfWeek = days;
   }
+  if (rec.kind === 'monthly' && typeof x.dayOfMonth === 'number' && Number.isInteger(x.dayOfMonth) && x.dayOfMonth >= 1 && x.dayOfMonth <= 31) {
+    rec.dayOfMonth = x.dayOfMonth;
+  }
   return rec;
 }
 
@@ -195,7 +198,8 @@ export function parseCompletion(x: unknown): CompletionRecord | null {
     at: num(x.at, 0),
     dayKey: x.dayKey,
     reward: parseReward(x.reward),
-    spawnedTaskId: typeof x.spawnedTaskId === 'string' && x.spawnedTaskId ? x.spawnedTaskId : null
+    spawnedTaskId: typeof x.spawnedTaskId === 'string' && x.spawnedTaskId ? x.spawnedTaskId : null,
+    ...(typeof x.spawnedFingerprint === 'string' ? { spawnedFingerprint: x.spawnedFingerprint } : {}),
   };
 }
 

@@ -336,3 +336,17 @@ describe('streak in the store', () => {
     __resetQuestsInitForTests();
   });
 });
+
+describe('recurring undo after editing the completed instance', () => {
+  it('removes the untouched spawned occurrence even if the done task was renamed', async () => {
+    const { useQuests } = await import('./store');
+    const st = useQuests.getState();
+    const t = st.addTask({ title: 'Water ferns', recurrence: { kind: 'daily', interval: 1 } });
+    st.completeTask(t.id);
+    const before = useQuests.getState().tasks.length;
+    useQuests.getState().updateTask(t.id, { title: 'Water the ferns' });
+    expect(useQuests.getState().uncompleteTask(t.id)).toBe(true);
+    expect(useQuests.getState().tasks.length).toBe(before - 1);
+    expect(useQuests.getState().tasks.filter((x) => x.status === 'open' && x.title.includes('ferns')).length).toBe(1);
+  });
+});
