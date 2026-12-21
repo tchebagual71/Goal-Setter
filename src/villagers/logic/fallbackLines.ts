@@ -24,7 +24,7 @@ export const FALLBACK_LINES: Record<DialogueContext, readonly string[]> = {
   overdueCleared: ['That one\'s off your plate! Better late than never.', 'Old task, cleared! Feels good, right?'],
   encourage: ['You\'ve got this. Maybe "{task}" next?', 'One small step at a time, {player}.'],
   noTasks: ['Your list is clear! Want to add something new?', 'Nothing on your list? Enjoy the calm!'],
-  questOffer: ['Hey {player}, could you help me with something?', 'I have a little challenge for you, if you like!'],
+  questOffer: ['Hey {player}, I have a little quest in mind for today!', 'I have a little challenge for you. It counts by itself!'],
   questProgress: ['How\'s my little quest going? Just {count} to go!', 'You\'re getting there! {count} more.'],
   questComplete: ['You did it! Here, I saved this for you.', 'All done? You\'re the best, {player}!'],
   gift: ['I made you something! It\'s {item}.', 'Here, {player}, a little gift: {item}!'],

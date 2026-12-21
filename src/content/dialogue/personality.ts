@@ -13,7 +13,7 @@ export const PERSONALITY_LINES: Record<Personality, LineTable> = {
     taskCompleted: ['WOO! "{task}" is DONE! Confetti! Imaginary confetti! {catchphrase}!', 'You did it! I am so happy I could bounce!'],
     bigTaskCompleted: ['"{task}"! That was ENORMOUS and you did it! Best day ever!'],
     encourage: ['You can totally do it! And if not today, then tomorrow! Either way, I am cheering!'],
-    questOffer: ['Ooh ooh! I have a quest! It is super fun, I promise! Wanna?'],
+    questOffer: ['Ooh ooh! I have a quest for today! It is super fun, I promise!'],
     questComplete: ['QUEST COMPLETE! You are a superstar, {player}! Here, here, take this!'],
     home: ['EEE! A {stage}! Your home is really happening, {player}! {catchphrase}!'],
     farewell: ['Bye bye! Come back soon, okay? Okay! {catchphrase}!']
@@ -43,7 +43,7 @@ export const PERSONALITY_LINES: Record<Personality, LineTable> = {
     taskCompleted: ['BOOM! "{task}" down! That is a personal best, I bet!', 'Another rep for the record books! {catchphrase}!'],
     bigTaskCompleted: ['"{task}"? That was a full marathon of a task! Gold medal for you!'],
     encourage: ['Every champion starts with one step. Take yours. I will be cheering!'],
-    questOffer: ['Got a challenge for you! Think you can handle it? I KNOW you can!'],
+    questOffer: ['Got a challenge for you today! I KNOW you can handle it!'],
     questComplete: ['Challenge complete! High five! Up top! Here is your prize!'],
     home: ['A {stage}! That is what showing up every day gets you, {player}! Keep it rolling!'],
     farewell: ['Go get it, {player}! Hydrate! Stretch! See ya!']
@@ -73,7 +73,7 @@ export const PERSONALITY_LINES: Record<Personality, LineTable> = {
     taskCompleted: ['Hmph. You finished "{task}". ...That is actually impressive.', 'Not bad. Not bad at all. {catchphrase}.'],
     bigTaskCompleted: ['You did "{task}"?! I... I mean, I always knew you could. Obviously.'],
     encourage: ['Look. Just do one thing. The smallest one. Then we will talk.'],
-    questOffer: ['I need something done. Well, you need it done. It is your own stuff. Take it?'],
+    questOffer: ['I need something done. Well, you need it done. It is your own stuff. I am keeping count.'],
     questComplete: ['You actually did it. Hmph. Here. Take your reward before I get sentimental.'],
     home: ['Hmph. That {stage} is... actually pretty nice. Do not tell anyone I said so.'],
     farewell: ['Yeah, yeah, see you. ...Come back soon. I mean it.']
@@ -88,7 +88,7 @@ export const PERSONALITY_LINES: Record<Personality, LineTable> = {
     taskCompleted: ['"{task}" floated away like a petal on the breeze. How lovely...', 'You did it... I saw a sparkle fly up from your checklist.'],
     bigTaskCompleted: ['"{task}"... done? It feels like the stars rearranged themselves for you.'],
     encourage: ['Even the moon takes a whole month to become full. Go gently.'],
-    questOffer: ['I had a dream about a little quest... would you like to make it real?'],
+    questOffer: ['I had a dream about a little quest... maybe today makes it real.'],
     questComplete: ['The dream came true... thanks to you. Here, a little piece of magic.'],
     home: ['Your {stage} glows a little at sunset. I think homes can tell when they are loved.'],
     farewell: ['Drift safely, {player}... until our paths swirl together again.']
@@ -103,7 +103,7 @@ export const PERSONALITY_LINES: Record<Personality, LineTable> = {
     taskCompleted: ['"{task}" complete! Simply exquisite work, darling.', 'Brava! A finished task is the finest accessory. {catchphrase}!'],
     bigTaskCompleted: ['You conquered "{task}"! Someone fetch a tiara, this calls for one!'],
     encourage: ['Chin up, dear. Even the finest gowns are sewn one stitch at a time.'],
-    questOffer: ['I have a rather charming little quest for you. Shall we?'],
+    questOffer: ['I have a rather charming little quest for you today, darling.'],
     questComplete: ['Marvelous! Quest complete! Do accept this small token of admiration.'],
     home: ['A {stage}, darling! With the right curtains it will be the talk of the cove.'],
     farewell: ['Ta-ta for now, darling! Stay fabulous!']
@@ -118,7 +118,7 @@ export const PERSONALITY_LINES: Record<Personality, LineTable> = {
     taskCompleted: ['You finished "{task}"... that is really great. I mean it!', 'Um... yay! You did it! {catchphrase}.'],
     bigTaskCompleted: ['"{task}"... that was a big one. You are so brave, {player}.'],
     encourage: ['It is okay to go slow... I go slow too. We can be slow together.'],
-    questOffer: ['Um... if it is not too much trouble... would you like a little quest?'],
+    questOffer: ['Um... if it is not too much trouble... I thought of a little quest for you.'],
     questComplete: ['You did it... thank you so much. I, um, wrapped this for you.'],
     home: ['Um... your {stage} looks really nice, {player}. I hope it is okay that I looked.'],
     farewell: ['Bye, {player}... um, come back soon? Only if you want!']

@@ -83,6 +83,11 @@ export interface Task {
   order: number;
   /** Pinned tasks show in the HUD "next up" chip. */
   pinned: boolean;
+  /**
+   * "Do this today" pin for one specific local day: the task joins Today on that day only.
+   * A pin from an earlier day simply lapses (it is ignored, never shown as missed).
+   */
+  pinnedDay?: DayKey | null;
 }
 
 export type GoalStatus = 'active' | 'complete';
@@ -113,6 +118,7 @@ export interface TaskDraft {
   subtasks?: { title: string; done?: boolean }[];
   goalId?: GoalId | null;
   pinned?: boolean;
+  pinnedDay?: DayKey | null;
 }
 
 export interface GoalDraft {
@@ -359,8 +365,8 @@ export interface ItemDef {
   price: number;
   /** Lifetime stars needed before it appears in the shop. */
   unlockStars: number;
-  /** Where it can be obtained. */
-  sources: ('shop' | 'drop' | 'gift' | 'quest' | 'starter' | 'level')[];
+  /** Where it can be obtained. `blossom` = offered only as a Star Blossom reward (the post-200★ track). */
+  sources: ('shop' | 'drop' | 'gift' | 'quest' | 'starter' | 'level' | 'blossom')[];
   /** Seasonal shop availability; undefined = all year. */
   seasons?: Season[];
   /** Placeable items (furniture/decor/plant/lighting/outdoor/wall/collectible) have a model. */

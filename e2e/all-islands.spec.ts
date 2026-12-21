@@ -81,8 +81,13 @@ test('all islands: 190+ stars over many days â†’ claim and visit all 8 islands â
   for (let i = 0; i < 3; i++) {
     await card.getByTestId('task-check').first().click();
     await expect.poll(() => readStore<number>(page, 'quests', `s.tasks.filter((t) => t.goalId && t.status === 'done').length`)).toBe(i + 1);
-    if (i < 2) await dismissCelebrations(page, 300);
+    await dismissCelebrations(page, 300);
   }
+  // Every step is done: the goal is ready, but nothing is built until the player says so.
+  await expect(card).toHaveAttribute('data-state', 'ready');
+  expect(await readStore<number>(page, 'progress', 's.landmarks.length')).toBe(0);
+  expect(await readStore<string>(page, 'quests', `s.goals[0].status`)).toBe('active');
+  await card.getByTestId('goal-build').click();
   await expect.poll(() => readStore<number>(page, 'progress', 's.landmarks.length')).toBe(1);
   await expect.poll(() => readStore<string>(page, 'quests', `s.goals[0].status`)).toBe('complete');
   const kinds = await dismissCelebrations(page);

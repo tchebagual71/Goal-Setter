@@ -1,4 +1,10 @@
-/** Villager bonus quests. Each one wraps the player's real tasks. OWNER: content agent. */
+/**
+ * Villager bonus quests. Each one wraps the player's real tasks. OWNER: content agent.
+ * Text tokens: {count} {category} {size} {hour}. Write counted nouns in the plural ("{count} tasks",
+ * "{count} goal steps"): the villagers module makes them agree with the count ("1 task"). Write times as
+ * "before {hour}": {hour} already reads "noon" / "4pm", so never add ":00".
+ * Descriptions must read well for every count in targetRange.
+ */
 import type { VillagerQuestTemplate } from '../core/types';
 
 export const QUEST_TEMPLATES: VillagerQuestTemplate[] = [
@@ -20,7 +26,7 @@ export const QUEST_TEMPLATES: VillagerQuestTemplate[] = [
   },
   /* completeCategory */
   {
-    id: 'q_take_care', kind: 'completeCategory', title: 'Be kind to you: {count} {category} task',
+    id: 'q_take_care', kind: 'completeCategory', title: 'Be kind to you: {count} {category} tasks',
     description: 'Do something nice for yourself. You deserve it.', targetRange: [1, 2], params: { category: 'self-care' },
     reward: { coins: 35, stars: 0, itemChance: 0.2 }, personalities: ['sleepy', 'dreamy', 'shy']
   },
@@ -35,17 +41,17 @@ export const QUEST_TEMPLATES: VillagerQuestTemplate[] = [
     reward: { coins: 45, stars: 1, itemChance: 0.2 }, personalities: ['fancy', 'grumpy']
   },
   {
-    id: 'q_brain_snack', kind: 'completeCategory', title: 'Brain snack: {count} {category} task',
+    id: 'q_brain_snack', kind: 'completeCategory', title: 'Brain snack: {count} {category} tasks',
     description: 'Read, practice or learn something new.', targetRange: [1, 2], params: { category: 'learning' },
     reward: { coins: 40, stars: 0, itemChance: 0.25 }, personalities: ['bookish']
   },
   {
-    id: 'q_make_something', kind: 'completeCategory', title: 'Make a little magic: {count} {category} task',
+    id: 'q_make_something', kind: 'completeCategory', title: 'Make a little magic: {count} {category} tasks',
     description: 'Draw, write, build or doodle. Messy is marvelous.', targetRange: [1, 2], params: { category: 'creative' },
     reward: { coins: 40, stars: 0, itemChance: 0.3 }, personalities: ['dreamy', 'fancy']
   },
   {
-    id: 'q_say_hello', kind: 'completeCategory', title: 'Friendship spark: {count} {category} task',
+    id: 'q_say_hello', kind: 'completeCategory', title: 'Friendship spark: {count} {category} tasks',
     description: 'Message a friend, call family, or plan a hangout.', targetRange: [1, 2], params: { category: 'social' },
     reward: { coins: 35, stars: 0, itemChance: 0.2 }, personalities: ['cheerful', 'shy']
   },
@@ -56,12 +62,12 @@ export const QUEST_TEMPLATES: VillagerQuestTemplate[] = [
   },
   {
     id: 'q_desk_focus', kind: 'completeCategory', title: 'Focus mode: {count} {category} tasks',
-    description: 'Knock out a work or study task. Snacks encouraged.', targetRange: [1, 3], params: { category: 'work' },
+    description: 'Knock out something from your work list. Snacks encouraged.', targetRange: [1, 3], params: { category: 'work' },
     reward: { coins: 50, stars: 1, itemChance: 0.2 }, personalities: ['bookish', 'grumpy']
   },
   /* completeSize */
   {
-    id: 'q_big_one', kind: 'completeSize', title: 'Tackle the big one: {count} {size} task',
+    id: 'q_big_one', kind: 'completeSize', title: 'Tackle the big one: {count} {size} tasks',
     description: 'Pick something chunky and give it a go. You have got this.', targetRange: [1, 1], params: { size: 'L' },
     reward: { coins: 80, stars: 2, itemChance: 0.45 }, personalities: ['sporty', 'fancy', 'grumpy']
   },
@@ -77,7 +83,7 @@ export const QUEST_TEMPLATES: VillagerQuestTemplate[] = [
   },
   /* clearOverdue */
   {
-    id: 'q_ready_when_you_are', kind: 'clearOverdue', title: 'Ready when you are: {count} waiting task',
+    id: 'q_ready_when_you_are', kind: 'clearOverdue', title: 'Ready when you are: {count} waiting tasks',
     description: 'Something has been patiently waiting. No rush, but it would love a hug.', targetRange: [1, 1],
     reward: { coins: 50, stars: 1, itemChance: 0.3 }, personalities: ['shy', 'sleepy', 'dreamy']
   },
@@ -88,25 +94,25 @@ export const QUEST_TEMPLATES: VillagerQuestTemplate[] = [
   },
   /* completeBeforeHour */
   {
-    id: 'q_early_bird', kind: 'completeBeforeHour', title: 'Early bird: {count} task before {hour}:00',
-    description: 'Get one done before lunchtime and float through the afternoon.', targetRange: [1, 2], params: { hour: 12 },
+    id: 'q_early_bird', kind: 'completeBeforeHour', title: 'Early bird: {count} tasks before {hour}',
+    description: 'Get going before lunchtime and float through the afternoon.', targetRange: [1, 2], params: { hour: 12 },
     reward: { coins: 45, stars: 1, itemChance: 0.2 }, personalities: ['sporty', 'cheerful', 'bookish']
   },
   {
-    id: 'q_before_tea', kind: 'completeBeforeHour', title: 'Before teatime: {count} tasks before {hour}:00',
+    id: 'q_before_tea', kind: 'completeBeforeHour', title: 'Before teatime: {count} tasks before {hour}',
     description: 'Finish up before teatime, then enjoy a guilt-free cuppa.', targetRange: [1, 3], params: { hour: 16 },
     reward: { coins: 40, stars: 0, itemChance: 0.2 }, personalities: ['fancy', 'sleepy']
   },
   /* completeWithSubtasks */
   {
-    id: 'q_step_by_step', kind: 'completeWithSubtasks', title: 'Step by step: {count} task with subtasks',
-    description: 'Break something into little steps and finish them all.', targetRange: [1, 2],
+    id: 'q_step_by_step', kind: 'completeWithSubtasks', title: 'Step by step: {count} tasks with subtasks',
+    description: 'Break something into little steps and finish every one.', targetRange: [1, 2],
     reward: { coins: 50, stars: 1, itemChance: 0.25 }, personalities: ['bookish', 'shy']
   },
   /* goalStep */
   {
-    id: 'q_dream_builder', kind: 'goalStep', title: 'Dream builder: {count} goal step',
-    description: 'Move one of your big goals a little closer to its landmark.', targetRange: [1, 2],
+    id: 'q_dream_builder', kind: 'goalStep', title: 'Dream builder: {count} goal steps',
+    description: 'Move your big goals a little closer to their landmarks.', targetRange: [1, 2],
     reward: { coins: 60, stars: 1, itemChance: 0.3 }, personalities: ['dreamy', 'fancy', 'cheerful']
   },
   {

@@ -6,7 +6,7 @@ import { create } from 'zustand';
 import { isEquipped } from '../avatar';
 import { bus, type GameEvents } from '../core/events';
 import { uid } from '../core/ids';
-import { defaultRng, weightedPick, type Rng } from '../core/rng';
+import { defaultRng, hashString, weightedPick, type Rng } from '../core/rng';
 import { persistStore, registerSlice } from '../core/save';
 import { getSettings } from '../core/settings';
 import { now, seasonOf } from '../core/time';
@@ -33,6 +33,22 @@ import { ISLAND_IDS } from '../core/types';
 import { useUI } from '../core/ui-store';
 import { sayLine } from '../villagers';
 import { getIslandLayout, isWalkable, registerObstacle, unregisterObstacle } from '../world';
+import {
+  blossomBase,
+  blossomNode,
+  blossomNodeId,
+  blossomOffer,
+  blossomStatus as computeBlossomStatus,
+  BLOSSOM_MIN_BASE,
+  defaultBlossoms,
+  isBlossomNodeId,
+  rewardKey,
+  sanitizeBlossoms,
+  takenItems,
+  type BlossomReward,
+  type BlossomState,
+  type BlossomStatus
+} from './blossoms';
 import { allItems, isPlaceable, isTool, itemById, landmarkById, progressionContent, toolKindOfItem, villagerById } from './content-source';
 import {
   canPlaceIn,
@@ -69,7 +85,8 @@ export type GrantSource =
   | 'starter'
   | 'level'
   | 'catalog'
-  | 'spot';
+  | 'spot'
+  | 'blossom';
 
 type AcquireSource = GameEvents['item:acquired']['source'];
 
@@ -93,6 +110,8 @@ export interface LedgerEntry {
 
 export interface PersistedProgress {
   coins: number;
+  /** Coins spent in the shop, ever. Balance + spent = lifetime coins earned (exact, and undo-safe). */
+  coinsSpent: number;
   stars: number;
   xp: number;
   level: number;
@@ -107,6 +126,8 @@ export interface PersistedProgress {
   levelRewardedUpTo: number;
   ledger: LedgerEntry[];
   home: HomeState;
+  /** Star Blossoms: the repeating track past the last Star Tree node (see ./blossoms.ts). */
+  blossoms: BlossomState;
 }
 
 /** The player's home (see ./home.ts for the rules). */
@@ -121,6 +142,11 @@ export interface HomeState {
 export interface ProgressState extends PersistedProgress {
   buy: (itemId: ItemId) => boolean;
   claimUnlock: (nodeId: string) => boolean;
+  /**
+   * Claim Star Blossom `index` (must be the next unclaimed, earned one) with one of its offered rewards
+   * (`choice` = a `rewardKey`: `item:<itemId>` or `coins`). False when it isn't claimable or not on offer.
+   */
+  claimBlossom: (index: number, choice: string) => boolean;
   /** `place` is an island id (its garden area) or 'home' (inside the finished home). */
   placeItem: (itemId: ItemId, place: PlaceId, x: number, z: number, rot: 0 | 1 | 2 | 3) => PlacedItem | null;
   moveItem: (uid: string, x: number, z: number, rot: 0 | 1 | 2 | 3) => boolean;
@@ -137,6 +163,7 @@ const RARITY_WEIGHT: Record<Rarity, number> = { common: 50, uncommon: 30, rare: 
 export function defaultProgress(): PersistedProgress {
   return {
     coins: 0,
+    coinsSpent: 0,
     stars: 0,
     xp: 0,
     level: 1,
@@ -149,7 +176,8 @@ export function defaultProgress(): PersistedProgress {
     catalogMilestonesClaimed: [],
     levelRewardedUpTo: 1,
     ledger: [],
-    home: { tasksBest: 0, wall: 0, floor: 0 }
+    home: { tasksBest: 0, wall: 0, floor: 0 },
+    blossoms: defaultBlossoms()
   };
 }
 
@@ -170,6 +198,7 @@ export const useProgress = create<ProgressState>(() => ({
   ...defaultProgress(),
   buy: (itemId) => buyItem(itemId),
   claimUnlock: (nodeId) => claimUnlockNode(nodeId, false),
+  claimBlossom: (index, choice) => claimBlossomReward(index, choice),
   placeItem: (itemId, islandId, x, z, rot) => placeItemAt(itemId, islandId, x, z, rot),
   moveItem: (id, x, z, rot) => movePlaced(id, x, z, rot),
   storeItem: (id) => storePlaced(id),
@@ -196,6 +225,7 @@ function acquireSource(source: GrantSource): AcquireSource {
     case 'spot':
       return 'drop';
     case 'gift':
+    case 'blossom':
       return 'gift';
     case 'shop':
       return 'shop';
@@ -235,10 +265,18 @@ export function getUnlockNode(id: string): UnlockNode | undefined {
   return getUnlockTree().find((n) => n.id === id);
 }
 
+/**
+ * Everything waiting to be claimed in the Star Tree: fixed nodes the player can afford, plus one stand-in
+ * node per unclaimed Star Blossom (`blossom:<n>`, claimed with `claimBlossom`, not `claimUnlock`).
+ * The menu badge counts this list.
+ */
 export function availableUnlocks(): UnlockNode[] {
   const s = get();
   const claimed = new Set(s.claimedUnlocks);
-  return getUnlockTree().filter((n) => n.starCost <= s.stars && !claimed.has(n.id));
+  const fixed = getUnlockTree().filter((n) => n.starCost <= s.stars && !claimed.has(n.id));
+  const b = blossomStatus();
+  const blossoms = Array.from({ length: b.claimable }, (_, i) => blossomNode(b.claimed + 1 + i, b.base));
+  return [...fixed, ...blossoms];
 }
 
 /** Next node the player is working toward (cheapest unclaimed node above current stars). */
@@ -286,6 +324,68 @@ export function autoClaimFreeNodes(): void {
   const claimed = new Set(get().claimedUnlocks);
   const free = getUnlockTree().filter((n) => n.starCost <= 0 && !claimed.has(n.id));
   if (free.length) set({ claimedUnlocks: [...get().claimedUnlocks, ...free.map((n) => n.id)] });
+}
+
+/* ------------------------------------------------------------------ */
+/* Star Blossoms                                                       */
+/* ------------------------------------------------------------------ */
+
+/** Where the blossom track starts (the last fixed node, at least 200★). */
+export function blossomTrackBase(): number {
+  return blossomBase(getUnlockTree());
+}
+
+/** Earned / claimed / claimable blossoms and the distance to the next one. */
+export function blossomStatus(): BlossomStatus {
+  const s = get();
+  return computeBlossomStatus(s.stars, s.blossoms, blossomTrackBase());
+}
+
+/** How many Star Blossoms are waiting to be claimed. */
+export function claimableBlossoms(): number {
+  return blossomStatus().claimable;
+}
+
+/** The blossom to claim next and the rewards it offers (the same every time), or null when none is waiting. */
+export function currentBlossomOffer(): { index: number; options: BlossomReward[] } | null {
+  const index = blossomStatus().claimIndex;
+  if (index === null) return null;
+  const b = get().blossoms;
+  return { index, options: blossomOffer(index, b.seed, allItems(), takenItems(b.picks)) };
+}
+
+function newBlossomSeed(): number {
+  return (Math.floor(rng() * 0xfffffffe) + 1) >>> 0;
+}
+
+function claimBlossomReward(index: number, choice: string): boolean {
+  const offer = currentBlossomOffer();
+  // In order, once: only the next unclaimed blossom can be claimed, so an index never pays twice.
+  if (!offer || offer.index !== index) return false;
+  const reward = offer.options.find((o) => rewardKey(o) === choice);
+  if (!reward) return false;
+  const s = get();
+  const id = blossomNodeId(index);
+  set({
+    blossoms: { ...s.blossoms, starsBest: Math.max(s.blossoms.starsBest, s.stars), picks: [...s.blossoms.picks, { index, reward }] },
+    claimedUnlocks: s.claimedUnlocks.includes(id) ? s.claimedUnlocks : [...s.claimedUnlocks, id]
+  });
+  if (reward.kind === 'item') {
+    const item = itemById(reward.itemId);
+    grant({ coins: 0, stars: 0, xp: 0, items: [reward.itemId] }, 'blossom');
+    // Celebrated with the gift card (a reveal of the item); no villager sent it.
+    bus.emit('gift:received', {
+      itemId: reward.itemId,
+      fromVillagerId: null,
+      message: `Star Blossom ${index} opened just for you. It is waiting in your ${item?.outfit ? 'wardrobe' : 'bag'}.`
+    });
+  } else {
+    set({ coins: get().coins + nonNeg(reward.coins) });
+    emitWallet();
+    bus.emit('ui:sfx', { name: 'coin' });
+    useUI.getState().toast({ text: `Star Blossom ${index} burst into ${nonNeg(reward.coins)} coins!`, tone: 'reward', ttlMs: 5000 });
+  }
+  return true;
 }
 
 /* ------------------------------------------------------------------ */
@@ -368,7 +468,15 @@ export function grant(reward: RewardBundle, source: GrantSource | string, opts: 
     levelUps.push({ level: L, reward: { coins: LEVEL_UP_COINS, stars: 0, xp: 0, items } });
   }
 
-  set({ coins, stars, xp, level, inventory, discovered, levelRewardedUpTo });
+  // Star Blossoms follow the best star count ever seen (so undo can't take one back or earn one twice).
+  const base = blossomTrackBase();
+  const earnedBefore = computeBlossomStatus(prevStars, s.blossoms, base).earned;
+  let blossoms = s.blossoms;
+  if (stars > blossoms.starsBest) blossoms = { ...blossoms, starsBest: stars };
+  const earnedNow = computeBlossomStatus(stars, blossoms, base).earned;
+  if (earnedNow > 0 && blossoms.seed === 0) blossoms = { ...blossoms, seed: newBlossomSeed() };
+
+  set({ coins, stars, xp, level, inventory, discovered, levelRewardedUpTo, blossoms });
 
   for (const a of acquired) bus.emit('item:acquired', a);
   emitWallet();
@@ -376,6 +484,7 @@ export function grant(reward: RewardBundle, source: GrantSource | string, opts: 
     for (const lu of levelUps) bus.emit('level:up', lu);
     const claimed = new Set(get().claimedUnlocks);
     for (const node of nodesCrossed(getUnlockTree(), prevStars, stars, claimed)) bus.emit('unlock:available', { node });
+    for (let n = earnedBefore + 1; n <= earnedNow; n++) bus.emit('unlock:available', { node: blossomNode(n, base) });
   }
   checkCatalogMilestones(!!opts.silent);
   return newItems;
@@ -563,7 +672,7 @@ function buyItem(itemId: ItemId): boolean {
     return false;
   }
   const item = itemById(itemId) as ItemDef;
-  set({ coins: get().coins - item.price });
+  set({ coins: get().coins - item.price, coinsSpent: get().coinsSpent + item.price });
   bus.emit('shop:purchased', { itemId, price: item.price });
   grant({ coins: 0, stars: 0, xp: 0, items: [itemId] }, 'shop');
   return true;
@@ -873,21 +982,30 @@ export function hydrateProgress(data: unknown): PersistedProgress {
   }
   const xp = Math.max(0, num(data.xp, 0));
   const level = levelForXp(xp).level;
+  const stars = Math.max(0, Math.round(num(data.stars, 0)));
+  const blossoms = sanitizeBlossoms(data.blossoms, stars);
+  // A save from before blossoms existed has no seed yet. Derive one from the save itself, so the offers are
+  // the same on every reload until the next autosave stores it.
+  if (blossoms.seed === 0 && blossoms.starsBest >= BLOSSOM_MIN_BASE) blossoms.seed = hashString(`${stars}|${xp}|${strArr(data.discovered).join(',')}`) || 1;
+  // Claimed blossoms also live in claimedUnlocks (as `blossom:<n>`) so the usual "unlock ready" signals see them.
+  const claimedUnlocks = [...new Set(strArr(data.claimedUnlocks).filter((id) => !isBlossomNodeId(id))), ...blossoms.picks.map((p) => blossomNodeId(p.index))];
   return {
     coins: Math.max(0, Math.round(num(data.coins, 0))),
-    stars: Math.max(0, Math.round(num(data.stars, 0))),
+    coinsSpent: Math.max(0, Math.round(num(data.coinsSpent, 0))),
+    stars,
     xp,
     level,
     inventory,
     discovered: [...new Set(strArr(data.discovered))],
-    claimedUnlocks: [...new Set(strArr(data.claimedUnlocks))],
+    claimedUnlocks,
     placed: sanitizePlaced(data.placed),
     landmarks: sanitizeLandmarks(data.landmarks),
     completionsSinceGift: Math.max(0, Math.round(num(data.completionsSinceGift, 0))),
     catalogMilestonesClaimed: [...new Set(numArr(data.catalogMilestonesClaimed))],
     levelRewardedUpTo: Math.max(level, Math.round(num(data.levelRewardedUpTo, level))),
     ledger: sanitizeLedger(data.ledger),
-    home: sanitizeHome(data.home)
+    home: sanitizeHome(data.home),
+    blossoms
   };
 }
 
@@ -904,6 +1022,7 @@ export function serializeProgress(): PersistedProgress {
   const s = get();
   return {
     coins: s.coins,
+    coinsSpent: s.coinsSpent,
     stars: s.stars,
     xp: s.xp,
     level: s.level,
@@ -916,7 +1035,8 @@ export function serializeProgress(): PersistedProgress {
     catalogMilestonesClaimed: s.catalogMilestonesClaimed,
     levelRewardedUpTo: s.levelRewardedUpTo,
     ledger: s.ledger,
-    home: s.home
+    home: s.home,
+    blossoms: s.blossoms
   };
 }
 

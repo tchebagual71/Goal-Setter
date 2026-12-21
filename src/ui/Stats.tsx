@@ -4,9 +4,26 @@ import { addDays, weekdayOf } from '../core/time';
 import { TASK_CATEGORIES } from '../core/types';
 import { CoinIcon, Panel, StarIcon } from '../core/ui/kit';
 import { levelForXp, useProgress } from '../progression';
-import { selectStats, tasksCompletedOn, useQuests } from '../quests';
+import { GOAL_COMPLETE_REWARD, selectStats, tasksCompletedOn, useQuests, type QuestsData } from '../quests';
 import { CATEGORY_LABEL, WEEKDAY_SHORT, useToday } from './hooks';
 import { CATEGORY_ICON, Icon } from './icons';
+
+/** Coins paid for each level-up (GDD §5.3). Progression pays it once per level and records how far in `levelRewardedUpTo`. */
+const LEVEL_UP_COINS = 50;
+
+/**
+ * Lifetime coins earned, from what the quests log and progression's public state expose: task rewards,
+ * goal rewards and level-up rewards. Coins from sources that keep no history (villager quest claims) are
+ * not itemized anywhere, so the figure is floored at the current balance: it can never read lower than
+ * what the player is holding.
+ */
+export function lifetimeCoinsEarned(qs: Pick<QuestsData, 'completions' | 'goals'>, wallet: { coins: number; levelRewardedUpTo: number; coinsSpent?: number }): number {
+  const fromTasks = qs.completions.reduce((sum, c) => sum + c.reward.coins, 0);
+  const fromGoals = qs.goals.filter((g) => g.rewardClaimed).length * GOAL_COMPLETE_REWARD.coins;
+  const fromLevels = Math.max(0, wallet.levelRewardedUpTo - 1) * LEVEL_UP_COINS;
+  // Balance + everything ever spent is exact from the moment spending is tracked; the itemized sum covers older saves.
+  return Math.max(wallet.coins + (wallet.coinsSpent ?? 0), fromTasks + fromGoals + fromLevels);
+}
 
 export function StatsPanel() {
   const qs = useQuests();
@@ -14,7 +31,10 @@ export function StatsPanel() {
   const xp = useProgress((s) => s.xp);
   const stars = useProgress((s) => s.stars);
   const stats = useMemo(() => selectStats(qs), [qs]);
-  const lifetimeCoins = useMemo(() => qs.completions.reduce((sum, c) => sum + c.reward.coins, 0), [qs.completions]);
+  const coins = useProgress((s) => s.coins);
+  const levelRewardedUpTo = useProgress((s) => s.levelRewardedUpTo);
+  const coinsSpent = useProgress((s) => s.coinsSpent);
+  const lifetimeCoins = useMemo(() => lifetimeCoinsEarned(qs, { coins, levelRewardedUpTo, coinsSpent }), [qs, coins, levelRewardedUpTo, coinsSpent]);
   const week = useMemo(
     () =>
       Array.from({ length: 7 }, (_, i) => {
@@ -51,7 +71,7 @@ export function StatsPanel() {
     >
       <ul className="sx-tiles">
         {tiles.map((t) => (
-          <li key={t.label} className="sx-tile">
+          <li key={t.label} className="sx-tile" data-testid={`stat-${t.label.toLowerCase().replace(/\s+/g, '-')}`}>
             <span className="sx-tile__icon">{t.icon}</span>
             <span className="sx-tile__value">{t.value}</span>
             <span className="sx-tile__label">{t.label}</span>

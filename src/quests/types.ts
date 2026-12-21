@@ -33,6 +33,11 @@ export interface QuestsActions {
   reorderTask: (id: string, toIndex: number) => void;
   addGoal: (draft: GoalDraft) => Goal;
   updateGoal: (id: string, patch: GoalPatch) => void;
+  /**
+   * The player's explicit "that's everything, build it": completes a ready goal (active, ≥ 1 step, all done).
+   * Emits `goal:completed` (reward once per goal). Returns false if the goal is not ready.
+   */
+  completeGoal: (id: string) => boolean;
   deleteGoal: (id: string, deleteTasks: boolean) => void;
 }
 

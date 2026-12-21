@@ -7,7 +7,7 @@ import type { DialogueContext, VillagerId } from '../core/types';
 import { findVillager } from './env';
 import { lineFor, useVillagers } from './store';
 
-export { useVillagers, claimableQuestCount, FRIENDSHIP_MAX } from './store';
+export { useVillagers, claimableQuestCount, selectTrackedQuests, FRIENDSHIP_MAX } from './store';
 export type { VillagersState, DialogueChoice, DialogueState } from './store';
 export { Villagers, TALK_RADIUS } from './Villagers';
 export { VillagerModel } from './model/VillagerModel';
@@ -16,6 +16,9 @@ export { DialogueBox } from './DialogueBox';
 // Code-split panel: loads its chunk on first render (prefetched when idle).
 export const VillagerQuestsPanel = lazyComponent(() => import('./VillagerQuestsPanel').then((m) => m.VillagerQuestsPanel));
 export { VillagerPortrait, VillagerFace } from './VillagerPortrait';
+// Compact "bonus quests in progress" list for other surfaces (quest log, HUD sheets); renders nothing when empty.
+export { BonusQuestSummary } from './BonusQuestSummary';
+export { labelInk, contrastRatio } from './contrast';
 export { initVillagers, villagerSays } from './init';
 export { MAX_ACTIVE_QUESTS } from './logic/quests';
 export type { VillagerAnim } from './reactions';

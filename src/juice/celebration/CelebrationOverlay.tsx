@@ -54,21 +54,39 @@ function Chips({ coins, stars, xp }: { coins: number; stars: number; xp: number 
   );
 }
 
-function Totals({ coins, stars, xp }: { coins: number; stars: number; xp: number }) {
+interface Amounts {
+  coins: number;
+  stars: number;
+  xp: number;
+}
+
+/**
+ * Reward totals. A currency the card does not pay is left out entirely (no "+0"): `final` says what the card
+ * ends up paying, so a task card that is still counting up keeps a stable layout from its first frame.
+ */
+function Totals({ coins, stars, xp, final }: Amounts & { final?: Amounts }) {
+  const end = final ?? { coins, stars, xp };
+  if (end.coins <= 0 && end.stars <= 0 && end.xp <= 0) return null;
   return (
     <div className="cel-totals" aria-hidden="true">
-      <span className="cel-total cel-total--coin">
-        <CoinIcon size={26} />
-        <CountUp value={coins} tick="coin" prefix="+" />
-      </span>
-      <span className="cel-total cel-total--star">
-        <StarIcon size={26} />
-        <CountUp value={stars} tick="star" prefix="+" />
-      </span>
-      <span className="cel-total cel-total--xp">
-        <span className="cel-xp-badge">XP</span>
-        <CountUp value={xp} prefix="+" />
-      </span>
+      {end.coins > 0 && (
+        <span className="cel-total cel-total--coin">
+          <CoinIcon size={26} />
+          <CountUp value={coins} tick="coin" prefix="+" />
+        </span>
+      )}
+      {end.stars > 0 && (
+        <span className="cel-total cel-total--star">
+          <StarIcon size={26} />
+          <CountUp value={stars} tick="star" prefix="+" />
+        </span>
+      )}
+      {end.xp > 0 && (
+        <span className="cel-total cel-total--xp">
+          <span className="cel-xp-badge">XP</span>
+          <CountUp value={xp} prefix="+" />
+        </span>
+      )}
     </div>
   );
 }
@@ -192,6 +210,7 @@ function TaskView({ card, reduced }: { card: TaskCard; reduced: boolean }) {
     return lines.slice(0, shown).reduce((a, l) => ({ coins: a.coins + l.coins, stars: a.stars + l.stars, xp: a.xp + l.xp }), { coins: 0, stars: 0, xp: 0 });
   }, [allShown, card, lines, shown]);
 
+  const finalTotals = useMemo(() => taskTotals(card), [card]);
   const n = card.records.length;
   const combo = last.reward.tasksToday;
   const streak = last.reward.streakDays;
@@ -226,7 +245,7 @@ function TaskView({ card, reduced }: { card: TaskCard; reduced: boolean }) {
           </li>
         ))}
       </ul>
-      <Totals {...totals} />
+      <Totals {...totals} final={finalTotals} />
       {drop && dropStage !== 'hidden' && (
         <div className={`cel-drop cel-drop--${drop.rarity} ${dropStage === 'open' ? 'is-open' : ''}`} style={{ '--cel-rarity': `var(--rarity-${drop.rarity})` } as CSSProperties}>
           {dropStage === 'box' ? (
@@ -264,7 +283,7 @@ function TaskView({ card, reduced }: { card: TaskCard; reduced: boolean }) {
 function RewardBlock({ reward }: { reward: RewardBundle }) {
   return (
     <>
-      {(reward.coins > 0 || reward.stars > 0 || reward.xp > 0) && <Totals coins={reward.coins} stars={reward.stars} xp={reward.xp} />}
+      <Totals coins={reward.coins} stars={reward.stars} xp={reward.xp} />
       {reward.items.length > 0 && (
         <div className="cel-items">
           {reward.items.slice(0, 4).map((id, i) => (
@@ -389,16 +408,17 @@ function QuestView({ card }: { card: QuestCard }) {
 function GiftView({ card }: { card: GiftCard }) {
   const v = card.fromVillagerId ? getVillager(card.fromVillagerId) : undefined;
   const item = getItem(card.itemId);
+  const kicker = v ? `A gift from ${v.name}` : card.message.startsWith('Star Blossom') ? 'A Star Blossom opened' : 'A surprise gift';
   return (
     <Shell kind="gift" tone="var(--c-pink)">
-      <div className="cel-kicker">{v ? `A gift from ${v.name}!` : 'A surprise gift!'}</div>
+      <div className="cel-kicker">{kicker}!</div>
       <div className="cel-gift">
         <ItemIcon itemId={card.itemId} size={72} />
       </div>
       {item && <h2 className="cel-title">{item.name}</h2>}
       {card.message && <p className="cel-sub cel-quote">“{card.message}”</p>}
       <p className="cel-sr">
-        {v ? `A gift from ${v.name}` : 'A surprise gift'}
+        {kicker}
         {item ? `: ${item.name}.` : '.'} {card.message}
       </p>
     </Shell>
@@ -538,15 +558,20 @@ export function CelebrationOverlay() {
   }, [active]);
 
   if (!current) return null;
+  // Layers: backdrop (z 80) < confetti canvas (z 85, juice/fx) < card (z 86). Confetti bursts out from behind the
+  // card and falls around it, never across the title or the reward numbers.
   return (
-    <div className={`cel-root ${reduced ? 'cel-root--reduced' : ''}`} data-testid="celebration" data-kind={current.kind}>
-      <button ref={dismissRef} type="button" className="cel-dismiss" data-testid="celebration-dismiss" aria-label="Continue" onClick={() => dismissCelebration()} />
-      <div className="cel-stage" role="status" aria-live="polite" key={current.key}>
-        <CardView card={current} reduced={reduced} />
-        <div className="cel-hint" aria-hidden="true">
-          Tap to continue
+    <>
+      <div className={`cel-backdrop ${reduced ? 'cel-backdrop--reduced' : ''}`} aria-hidden="true" />
+      <div className={`cel-root ${reduced ? 'cel-root--reduced' : ''}`} data-testid="celebration" data-kind={current.kind}>
+        <button ref={dismissRef} type="button" className="cel-dismiss" data-testid="celebration-dismiss" aria-label="Continue" onClick={() => dismissCelebration()} />
+        <div className="cel-stage" role="status" aria-live="polite" key={current.key}>
+          <CardView card={current} reduced={reduced} />
+          <div className="cel-hint" aria-hidden="true">
+            Tap to continue
+          </div>
         </div>
       </div>
-    </div>
+    </>
   );
 }

@@ -25,9 +25,9 @@ function indoorLighting(out: LightingState): LightingState {
     ...out,
     hemiSky: lerpHex(out.hemiSky, '#ffe6c4', 0.25 + n * 0.55),
     hemiGround: lerpHex(out.hemiGround, '#b08a6e', 0.4 + n * 0.4),
-    hemiIntensity: Math.max(out.hemiIntensity, 1.0) + 0.1,
+    hemiIntensity: Math.max(out.hemiIntensity, 0.44 * Math.PI),
     sunColor: lerpHex(out.sunColor, '#ffd9a8', n * 0.8),
-    sunIntensity: Math.max(1.0, out.sunIntensity * 0.85),
+    sunIntensity: Math.max(0.5 * Math.PI, out.sunIntensity * 0.85),
     sky: lerpHex('#5a4a63', '#2b2238', n),
     sunDir: [0.3, 0.86, 0.42]
   };
@@ -110,8 +110,8 @@ export function Lights() {
 
   return (
     <>
-      <hemisphereLight ref={hemi} intensity={1.4} />
-      <directionalLight ref={sun} intensity={2} target={target} />
+      <hemisphereLight ref={hemi} intensity={1.25} />
+      <directionalLight ref={sun} intensity={2.05} target={target} />
     </>
   );
 }

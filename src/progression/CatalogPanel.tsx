@@ -29,6 +29,7 @@ const SPOT_TOOL_NAME = { bug: TOOL_NAMES.net, fish: TOOL_NAMES.rod, dig: TOOL_NA
 export function sourceHint(item: ItemDef): string {
   if (item.spot) return `Found with the ${SPOT_TOOL_NAME[item.spot]}`;
   const s = item.sources;
+  if (s.includes('blossom')) return 'A Star Blossom reward, past the end of the Star Tree';
   if (s.includes('shop')) return item.unlockStars > 0 ? `At the shop from ${item.unlockStars} ★` : 'Sold at the shop';
   if (s.includes('drop')) return 'A rare find from finishing tasks';
   if (s.includes('gift')) return 'A gift from a villager friend';

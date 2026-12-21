@@ -25,10 +25,20 @@ interface Key {
   night: number;
 }
 
-const NIGHT: Omit<Key, 'h'> = { hemiSky: '#7383d2', hemiGround: '#343a6a', hemi: 1.0, sun: '#b3c4ff', sunI: 0.75, sky: '#1d2550', night: 1 };
-const DAWN: Omit<Key, 'h'> = { hemiSky: '#ffc3d2', hemiGround: '#7a6a8a', hemi: 0.9, sun: '#ffc9a3', sunI: 1.1, sky: '#f9b7c8', night: 0.35 };
-const DAY: Omit<Key, 'h'> = { hemiSky: '#d8f0ff', hemiGround: '#a39a7c', hemi: 0.95, sun: '#fff6e4', sunI: 1.45, sky: '#9fdcf5', night: 0 };
-const DUSK: Omit<Key, 'h'> = { hemiSky: '#ffb98a', hemiGround: '#6f5068', hemi: 0.9, sun: '#ff9c62', sunI: 1.15, sky: '#f59d72', night: 0.45 };
+/**
+ * Intensities are in "albedo units": the renderer does no tone mapping (see the Canvas in core/App.tsx), so a
+ * surface facing the sun shows `albedo × (sun × sunColor + hemi × hemiSky)`. Day adds up to ~1.0 on every
+ * channel, which is what makes authored colours (snow, pastels) appear as authored instead of grey.
+ * Mood comes from the SUN colour and the sky; the hemisphere fill stays close to neutral at dawn and dusk,
+ * because a strongly orange/pink ambient multiplies greens into olive-brown.
+ */
+const NIGHT: Omit<Key, 'h'> = { hemiSky: '#6f84e0', hemiGround: '#363f86', hemi: 0.32, sun: '#9db4ff', sunI: 0.36, sky: '#1d2550', night: 1 };
+const DAWN: Omit<Key, 'h'> = { hemiSky: '#f3ecf6', hemiGround: '#a79db3', hemi: 0.44, sun: '#ffd6c2', sunI: 0.54, sky: '#f9b7c8', night: 0.35 };
+const DAY: Omit<Key, 'h'> = { hemiSky: '#f0f6ff', hemiGround: '#bdb7a2', hemi: 0.4, sun: '#fffaf0', sunI: 0.66, sky: '#9fdcf5', night: 0 };
+const DUSK: Omit<Key, 'h'> = { hemiSky: '#ece8f4', hemiGround: '#9a90a8', hemi: 0.43, sun: '#ffc999', sunI: 0.54, sky: '#f59d72', night: 0.45 };
+
+/** three.js divides Lambert diffuse by π; multiplying here keeps the keyframes in albedo units. */
+const UNIT = Math.PI;
 
 const KEYS: Key[] = [
   { h: 0, ...NIGHT },
@@ -74,9 +84,9 @@ export function lightingAt(hour: number): LightingState {
   return {
     hemiSky: lerpHex(a.hemiSky, b.hemiSky, s),
     hemiGround: lerpHex(a.hemiGround, b.hemiGround, s),
-    hemiIntensity: a.hemi + (b.hemi - a.hemi) * s,
+    hemiIntensity: (a.hemi + (b.hemi - a.hemi) * s) * UNIT,
     sunColor: lerpHex(a.sun, b.sun, s),
-    sunIntensity: a.sunI + (b.sunI - a.sunI) * s,
+    sunIntensity: (a.sunI + (b.sunI - a.sunI) * s) * UNIT,
     sky: lerpHex(a.sky, b.sky, s),
     night: a.night + (b.night - a.night) * s,
     sunDir: [dir[0] / len, dir[1] / len, dir[2] / len]

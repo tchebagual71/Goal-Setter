@@ -24,12 +24,27 @@ export {
   isHomeBuilt,
   homeRoomLevel,
   noteLifetimeTasks,
+  blossomStatus,
+  blossomTrackBase,
+  claimableBlossoms,
+  currentBlossomOffer,
   type HomeState,
   type ProgressState,
   type GrantSource
 } from './store';
 export { levelForXp, xpToNext, totalXpForLevel } from './levels';
 export { useDecor, type DecorState } from './decor-store';
+export {
+  BLOSSOM_STEP,
+  BLOSSOM_COINS,
+  blossomProgressText,
+  isBlossomNodeId,
+  rewardKey as blossomRewardKey,
+  type BlossomPick,
+  type BlossomReward,
+  type BlossomState,
+  type BlossomStatus
+} from './blossoms';
 export {
   HOME_STAGE_TASKS,
   HOME_STAGE_NAMES,

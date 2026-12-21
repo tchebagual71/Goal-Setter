@@ -2,7 +2,7 @@
  * Everything the villagers module reads from other modules, behind one overridable object so that
  * store logic can be unit-tested with fixtures (tests call `setVillagerEnv`).
  */
-import type { DialogueLine, ItemDef, ItemId, Season, Task, VillagerDef, VillagerId, VillagerQuestTemplate, IslandId } from '../core/types';
+import type { CompletionRecord, DayKey, DialogueLine, ItemDef, ItemId, Season, Task, VillagerDef, VillagerId, VillagerQuestTemplate, IslandId } from '../core/types';
 import { CONTENT, getIsland, getItem, giftTable } from '../content';
 import { isVillagerUnlocked } from '../progression';
 import { selectOpenTasks, tasksCompletedOn, useQuests } from '../quests';
@@ -20,6 +20,10 @@ export interface VillagerEnv {
   isUnlocked: (id: VillagerId) => boolean;
   openTasks: () => readonly Task[];
   tasksToday: () => number;
+  /** Every completion recorded on that day (what quests are credited from). */
+  completionsOn: (day: DayKey) => readonly CompletionRecord[];
+  /** The task behind a completion, if it still exists. */
+  taskById: (id: string) => Task | null;
   streak: () => number;
   playerName: () => string;
   hour: () => number;
@@ -44,6 +48,8 @@ const defaultEnv: VillagerEnv = {
   isUnlocked: (id) => isVillagerUnlocked(id),
   openTasks: () => selectOpenTasks(useQuests.getState()),
   tasksToday: () => tasksCompletedOn(useQuests.getState(), todayKey()),
+  completionsOn: (day) => useQuests.getState().completions.filter((c) => c.dayKey === day),
+  taskById: (id) => useQuests.getState().tasks.find((t) => t.id === id) ?? null,
   streak: () => useQuests.getState().streak.current,
   playerName: () => useAvatar.getState().look.name || 'friend',
   hour: () => getClock().hour,

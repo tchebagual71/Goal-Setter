@@ -38,7 +38,9 @@ export function App() {
           dpr={dpr}
           gl={{ antialias: quality !== 'low', powerPreference: 'high-performance', alpha: false }}
           camera={{ fov: 32, near: 0.5, far: 400, position: [0, 18, 22] }}
-          flat={false}
+          // No tone mapping: ACES (r3f's default) renders white snow as grey and washes out the pastel palette.
+          // Light intensities in world/lighting.ts are tuned so a lit surface shows its authored colour.
+          flat
         >
           <Suspense fallback={null}>
             <WorldScene player={<PlayerAvatar />}>

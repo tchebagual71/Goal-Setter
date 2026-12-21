@@ -4,6 +4,7 @@ import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { inputState } from '../../core/input';
 import { getSettings } from '../../core/settings';
+import { frameActivity } from '../../core/three/FrameGovernor';
 import { cameraOffset, dampFactor, pitchForDistance } from '../camera';
 import { homeCameraFit, homeCameraTarget } from '../home';
 import { currentHomeArea, playerRuntime, useWorld, worldRuntime } from '../store';
@@ -72,6 +73,15 @@ export function CameraRig() {
     };
     // Safari's own pinch gesture events (page zoom) — never wanted over the world.
     const onGesture = (e: Event) => e.preventDefault();
+    // A long-press on the world (holding a tap-to-walk, resting a thumb) must not pop the browser's context
+    // menu, image callout or text selection.
+    const onContextMenu = (e: Event) => e.preventDefault();
+    const prevCallout = el.style.getPropertyValue('-webkit-touch-callout');
+    const prevSelect = el.style.userSelect;
+    el.style.setProperty('-webkit-touch-callout', 'none');
+    el.style.setProperty('-webkit-user-select', 'none');
+    el.style.userSelect = 'none';
+    el.addEventListener('contextmenu', onContextMenu);
     el.addEventListener('wheel', onWheel, { passive: false });
     el.addEventListener('pointerdown', onDown);
     el.addEventListener('gesturestart', onGesture);
@@ -82,6 +92,10 @@ export function CameraRig() {
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
       el.style.touchAction = prevTouchAction;
+      el.style.setProperty('-webkit-touch-callout', prevCallout);
+      el.style.setProperty('-webkit-user-select', prevSelect);
+      el.style.userSelect = prevSelect;
+      el.removeEventListener('contextmenu', onContextMenu);
       el.removeEventListener('wheel', onWheel);
       el.removeEventListener('pointerdown', onDown);
       el.removeEventListener('gesturestart', onGesture);
@@ -111,6 +125,13 @@ export function CameraRig() {
       tz = t.z;
     }
     const ty = playerRuntime.y * 0.6;
+    // Tell the frame governor whether anything is in motion (it drops the world to ~30 fps when all is still).
+    frameActivity.playerMoving = playerRuntime.moving || worldRuntime.moveTarget !== null || Math.abs(worldRuntime.velX) + Math.abs(worldRuntime.velZ) > 0.01 || Math.hypot(inputState.move.x, inputState.move.y) > 0.08;
+    frameActivity.traveling = world.traveling;
+    frameActivity.cameraMoving =
+      seq.current !== worldRuntime.teleportSeq ||
+      Math.abs(tx - worldRuntime.camX) + Math.abs(tz - worldRuntime.camZ) + Math.abs(ty - camY.current) > 0.004 ||
+      Math.abs(goal - dist.current) > 0.004;
     if (seq.current !== worldRuntime.teleportSeq) {
       // Teleport (boot, save loaded, island travel): snap instead of sweeping across the world.
       seq.current = worldRuntime.teleportSeq;

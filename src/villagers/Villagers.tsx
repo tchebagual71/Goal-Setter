@@ -2,7 +2,7 @@
  * r3f: renders unlocked villagers for the current island with wander / face / react / sleep behavior,
  * proximity reporting for the action button, click-to-talk and reaction bubbles.
  */
-import { useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useFrame, type ThreeEvent } from '@react-three/fiber';
 import { Html } from '@react-three/drei';
 import * as THREE from 'three';
@@ -15,6 +15,7 @@ import { getClock, getIslandLayout, heightAt, isWalkable, playerRuntime, setNear
 import { villagersOnIsland } from '../content';
 import { VillagerModel } from './model/VillagerModel';
 import { SpeechBubble } from './SpeechBubble';
+import { placeBubble, toastBox } from './bubblePlacement';
 import { clockSeconds, useBubbles, villagerRuntime, type VillagerRuntime } from './reactions';
 import { useVillagers } from './store';
 import { villagerSays } from './init';
@@ -26,6 +27,9 @@ export const TALK_RADIUS = 2.2;
 const FACE_RADIUS = 3;
 const WALK_SPEED = 1.05;
 const PERSONAL_SPACE = 0.85;
+/** Villagers do not stop on top of today's tool spots (dig / bug / water spots stay tappable and visible). */
+const SPOT_CLEARANCE = 1.4;
+const projected = new THREE.Vector3();
 
 /** Hour shared by all agents, refreshed once a second. */
 const worldTime = { hour: 12, next: 0 };
@@ -100,6 +104,9 @@ function VillagerAgent({ def, island, home, spots }: AgentProps) {
   }, [def.id, rt]);
 
   const pickTarget = (): Vec2 | null => {
+    const daily = useWorld.getState().spots?.[island] ?? [];
+    const onSpot = (p: Vec2) =>
+      daily.some((s) => Math.hypot(s.x - p.x, s.z - p.z) < SPOT_CLEARANCE || Math.hypot(s.stand.x - p.x, s.stand.z - p.z) < SPOT_CLEARANCE);
     for (let i = 0; i < 6; i++) {
       let p: Vec2;
       if (rng() < 0.45 && spots.length > 0) {
@@ -111,7 +118,7 @@ function VillagerAgent({ def, island, home, spots }: AgentProps) {
         const r = 0.8 + rng() * 3.2;
         p = { x: home.x + Math.cos(a) * r, z: home.z + Math.sin(a) * r };
       }
-      if (isWalkable(island, p.x, p.z)) return p;
+      if (isWalkable(island, p.x, p.z) && !onSpot(p)) return p;
     }
     return null;
   };
@@ -196,6 +203,20 @@ function VillagerAgent({ def, island, home, spots }: AgentProps) {
     g.scale.setScalar(Math.max(0.001, s));
   });
 
+  // Bubble position: above the head, kept on screen and out from under the toast stack.
+  const bubbleEl = useRef<HTMLDivElement>(null);
+  const bubblePosition = useCallback((obj: THREE.Object3D, camera: THREE.Camera, size: { width: number; height: number }): number[] => {
+    projected.setFromMatrixPosition(obj.matrixWorld).project(camera);
+    const anchor = { x: (projected.x * size.width) / 2 + size.width / 2, y: -(projected.y * size.height) / 2 + size.height / 2 };
+    const el = bubbleEl.current;
+    if (!el) return [anchor.x, anchor.y];
+    const width = el.offsetWidth;
+    const p = placeBubble({ anchor, bubble: { width, height: el.offsetHeight }, viewport: size, toasts: toastBox(clockSeconds() * 1000) });
+    const reach = Math.max(0, width / 2 - 26);
+    el.style.setProperty('--vl-tail-x', `${Math.round(Math.max(-reach, Math.min(reach, anchor.x - p.x)))}px`);
+    return [p.x, p.y];
+  }, []);
+
   const onClick = (e: ThreeEvent<MouseEvent>) => {
     e.stopPropagation();
     if (inputState.blocked || useVillagers.getState().talkingTo || !rt.present) return;
@@ -232,8 +253,8 @@ function VillagerAgent({ def, island, home, spots }: AgentProps) {
         }}
       />
       {bubble && !talking && (
-        <Html position={[0, 1.38, 0]} center zIndexRange={[9, 0]} pointerEvents="none" wrapperClass="vl-bubble-wrap">
-          <SpeechBubble key={bubble.key} def={def} text={bubble.text} />
+        <Html position={[0, 1.38, 0]} center zIndexRange={[9, 0]} pointerEvents="none" wrapperClass="vl-bubble-wrap" calculatePosition={bubblePosition}>
+          <SpeechBubble key={bubble.key} def={def} text={bubble.text} boxRef={bubbleEl} />
         </Html>
       )}
     </group>

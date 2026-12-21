@@ -1,7 +1,8 @@
 import { bus, type GameEvents } from '../core/events';
 import { addDays, dayKeyToMs, setFrozenTime } from '../core/time';
 import { __resetQuestsInitForTests, initQuests } from './index';
-import { selectStats, selectTodayTasks } from './selectors';
+import { snoozePatch } from './schedule';
+import { isGoalReady, selectAnytimeTasks, selectStats, selectTodayTasks } from './selectors';
 import { createInitialQuestsData, MAX_COMPLETIONS, resetQuests, setDropTableSource, setQuestsRng, useQuests } from './store';
 import { makeItem, scriptedRng } from './test-helpers';
 
@@ -63,7 +64,8 @@ describe('tasks CRUD', () => {
   it('new tasks go to the top of the open list', () => {
     const a = q().addTask({ title: 'A' });
     const b = q().addTask({ title: 'B' });
-    expect(selectTodayTasks(q(), DAY).map((t) => t.id)).toEqual([b.id, a.id]);
+    expect(selectAnytimeTasks(q(), DAY).map((t) => t.id)).toEqual([b.id, a.id]);
+    expect(selectTodayTasks(q(), DAY)).toEqual([]);
   });
 
   it('updateTask validates: empty title ignored, notes capped, status untouched', () => {
@@ -91,9 +93,9 @@ describe('tasks CRUD', () => {
     const b = q().addTask({ title: 'B' });
     const c = q().addTask({ title: 'C' }); // order: C, B, A
     q().reorderTask(c.id, 2);
-    expect(selectTodayTasks(q(), DAY).map((t) => t.title)).toEqual(['B', 'A', 'C']);
+    expect(selectAnytimeTasks(q(), DAY).map((t) => t.title)).toEqual(['B', 'A', 'C']);
     q().reorderTask(a.id, 0);
-    expect(selectTodayTasks(q(), DAY).map((t) => t.id)).toEqual([a.id, b.id, c.id]);
+    expect(selectAnytimeTasks(q(), DAY).map((t) => t.id)).toEqual([a.id, b.id, c.id]);
   });
 
   it('toggleSubtask flips and emits', () => {
@@ -246,20 +248,30 @@ describe('undo', () => {
 });
 
 describe('goals', () => {
-  it('goal completes once with reward; reopen on undo; re-complete pays zero', () => {
+  it('finishing every step only makes the goal ready; the explicit completeGoal pays once', () => {
     const g = q().addGoal({ title: 'Run a 5k', landmarkId: 'lm_lighthouse', islandId: 'sprout-cove' });
     expect(g).toMatchObject({ status: 'active', rewardClaimed: false });
     const a = q().addTask({ title: 'Run 1k', goalId: g.id });
     const b = q().addTask({ title: 'Run 3k', goalId: g.id });
     q().completeTask(a.id);
-    expect(q().goals[0].status).toBe('active');
+    expect(isGoalReady(q(), g.id)).toBe(false);
+    expect(q().completeGoal(g.id)).toBe(false);
     log = [];
     const rec = q().completeTask(b.id);
     expect(rec?.reward.bonuses.some((x) => x.kind === 'goalStep')).toBe(true);
+    expect(types()).toEqual(['task:completed', 'streak:changed']);
+    expect(q().goals[0]).toMatchObject({ status: 'active', completedAt: null, rewardClaimed: false });
+    expect(isGoalReady(q(), g.id)).toBe(true);
+
+    expect(q().completeGoal(g.id)).toBe(true);
     expect(types()).toEqual(['task:completed', 'streak:changed', 'goal:completed']);
     const done = q().goals[0];
     expect(done).toMatchObject({ status: 'complete', rewardClaimed: true });
     expect(log[2].payload).toEqual({ goal: done, reward: { coins: 100, stars: 5, xp: 100, items: [] } });
+    // Already complete: a second confirmation does nothing.
+    expect(q().completeGoal(g.id)).toBe(false);
+    expect(isGoalReady(q(), g.id)).toBe(false);
+    expect(types().filter((x) => x === 'goal:completed')).toHaveLength(1);
 
     log = [];
     q().uncompleteTask(b.id);
@@ -268,26 +280,50 @@ describe('goals', () => {
 
     log = [];
     q().completeTask(b.id);
+    expect(types()).toEqual(['task:completed', 'streak:changed']);
+    expect(q().completeGoal(g.id)).toBe(true);
     expect(log.at(-1)).toMatchObject({ type: 'goal:completed', payload: { reward: { coins: 0, stars: 0, xp: 0, items: [] } } });
   });
 
-  it('a goal with no tasks never completes; recurring goal steps spawn plain tasks', () => {
+  it('a one-step goal cannot be farmed: nothing is paid or built until the player confirms', () => {
+    const g = q().addGoal({ title: 'Tiny', landmarkId: 'lm', islandId: 'sprout-cove' });
+    const a = q().addTask({ title: 'Only step', goalId: g.id });
+    q().completeTask(a.id);
+    expect(types()).not.toContain('goal:completed');
+    expect(isGoalReady(q(), g.id)).toBe(true);
+    // Adding another step un-readies it; undoing a step of a ready goal emits no goal event.
+    const b = q().addTask({ title: 'One more', goalId: g.id });
+    expect(isGoalReady(q(), g.id)).toBe(false);
+    expect(q().completeGoal(g.id)).toBe(false);
+    q().completeTask(b.id);
+    log = [];
+    q().uncompleteTask(b.id);
+    expect(types()).toEqual(['task:uncompleted', 'streak:changed']);
+    expect(q().goals[0]).toMatchObject({ status: 'active', rewardClaimed: false });
+  });
+
+  it('a goal with no tasks is never ready; recurring goal steps spawn plain tasks', () => {
     const g = q().addGoal({ title: 'Habit', landmarkId: 'lm', islandId: 'blossom-key' });
+    expect(isGoalReady(q(), g.id)).toBe(false);
+    expect(q().completeGoal(g.id)).toBe(false);
+    expect(q().completeGoal('missing')).toBe(false);
     const t = q().addTask({ title: 'Meditate', goalId: g.id, recurrence: { kind: 'daily', interval: 1 } });
     const rec = q().completeTask(t.id);
     const spawned = q().tasks.find((x) => x.id === rec?.spawnedTaskId);
     expect(spawned?.goalId).toBeNull();
-    expect(q().goals[0].status).toBe('complete');
+    expect(q().goals[0].status).toBe('active');
+    expect(isGoalReady(q(), g.id)).toBe(true);
   });
 
-  it('deleting the last unfinished step completes the goal', () => {
+  it('deleting the last unfinished step makes the goal ready, not complete', () => {
     const g = q().addGoal({ title: 'G', landmarkId: 'lm', islandId: 'sprout-cove' });
     const a = q().addTask({ title: 'A', goalId: g.id });
     const b = q().addTask({ title: 'B', goalId: g.id });
     q().completeTask(a.id);
     q().deleteTask(b.id);
-    expect(q().goals[0].status).toBe('complete');
-    expect(types()).toContain('goal:completed');
+    expect(q().goals[0].status).toBe('active');
+    expect(types()).not.toContain('goal:completed');
+    expect(isGoalReady(q(), g.id)).toBe(true);
   });
 
   it('deleteGoal detaches or deletes its tasks', () => {
@@ -348,5 +384,58 @@ describe('recurring undo after editing the completed instance', () => {
     expect(useQuests.getState().uncompleteTask(t.id)).toBe(true);
     expect(useQuests.getState().tasks.length).toBe(before - 1);
     expect(useQuests.getState().tasks.filter((x) => x.status === 'open' && x.title.includes('ferns')).length).toBe(1);
+  });
+});
+
+describe('pin for a day and quick scheduling', () => {
+  it('a day pin joins Today for that day only and lapses silently afterwards', () => {
+    const a = q().addTask({ title: 'A' });
+    const b = q().addTask({ title: 'B', pinnedDay: DAY });
+    expect(b.pinnedDay).toBe(DAY);
+    expect(a.pinnedDay).toBeUndefined();
+    expect(selectTodayTasks(q(), DAY).map((t) => t.id)).toEqual([b.id]);
+    q().updateTask(a.id, snoozePatch('pinToday', DAY));
+    expect(selectTodayTasks(q(), DAY).map((t) => t.id)).toEqual([b.id, a.id]);
+    expect(selectAnytimeTasks(q(), DAY)).toEqual([]);
+
+    const next = addDays(DAY, 1);
+    expect(selectTodayTasks(q(), next)).toEqual([]);
+    expect(selectAnytimeTasks(q(), next).map((t) => t.id)).toEqual([b.id, a.id]);
+
+    q().updateTask(a.id, snoozePatch('unpinToday', DAY));
+    expect('pinnedDay' in q().tasks.find((t) => t.id === a.id)!).toBe(false);
+    q().updateTask(b.id, { pinnedDay: 'nonsense' });
+    expect(q().tasks.find((t) => t.id === b.id)?.pinnedDay).toBeUndefined();
+    expect(q().addTask({ title: 'C', pinnedDay: '2024-02-31' }).pinnedDay).toBeUndefined();
+  });
+
+  it('snooze patches: tomorrow, next week and clear date', () => {
+    const t = q().addTask({ title: 'Call', dueDate: addDays(DAY, -3), pinned: true, pinnedDay: DAY });
+    q().updateTask(t.id, snoozePatch('tomorrow', DAY));
+    expect(q().tasks[0]).toMatchObject({ dueDate: addDays(DAY, 1), pinned: false });
+    expect(q().tasks[0].pinnedDay).toBeUndefined();
+    expect(selectTodayTasks(q(), DAY)).toEqual([]);
+    q().updateTask(t.id, snoozePatch('nextWeek', DAY));
+    expect(q().tasks[0].dueDate).toBe(addDays(DAY, 7));
+    q().updateTask(t.id, { pinnedDay: DAY });
+    q().updateTask(t.id, snoozePatch('clearDate', DAY));
+    expect(q().tasks[0].dueDate).toBeNull();
+    expect(selectAnytimeTasks(q(), DAY).map((x) => x.id)).toEqual([t.id]);
+  });
+
+  it('a today pin stays with the finished occurrence of a recurring task and survives undo', () => {
+    const t = q().addTask({ title: 'Stretch', recurrence: { kind: 'daily', interval: 1 }, pinnedDay: DAY });
+    const rec = q().completeTask(t.id);
+    const spawned = q().tasks.find((x) => x.id === rec?.spawnedTaskId);
+    expect(spawned && 'pinnedDay' in spawned).toBe(false);
+    expect(q().uncompleteTask(t.id)).toBe(true);
+    expect(q().tasks).toHaveLength(1);
+    expect(q().tasks[0]).toMatchObject({ id: t.id, status: 'open', pinnedDay: DAY });
+
+    // A spawned occurrence the player pinned is theirs now: undo keeps it.
+    const rec2 = q().completeTask(t.id);
+    q().updateTask(rec2!.spawnedTaskId!, { pinnedDay: DAY });
+    q().uncompleteTask(t.id);
+    expect(q().tasks).toHaveLength(2);
   });
 });

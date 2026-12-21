@@ -241,6 +241,12 @@ describe('complete → undo symmetry', () => {
     q().completeTask(a.id);
     const coinsBefore = p().coins;
     const rec = q().completeTask(b.id);
+    // Finishing the last step only makes the goal ready: nothing is paid or built until the player confirms.
+    expect(of('goal:completed')).toHaveLength(0);
+    expect(of('landmark:built')).toHaveLength(0);
+    expect(p().coins - coinsBefore).toBe(rec?.reward.coins);
+    expect(q().goals[0].status).toBe('active');
+    expect(q().completeGoal(g.id)).toBe(true);
     expect(of('goal:completed')).toHaveLength(1);
     expect(of('landmark:built')).toHaveLength(1);
     const goalBonus = p().coins - coinsBefore - (rec?.reward.coins ?? 0);
@@ -251,10 +257,27 @@ describe('complete → undo symmetry', () => {
     expect(q().goals[0].status).toBe('active');
     const coinsMid = p().coins;
     const rec2 = q().completeTask(b.id);
+    expect(q().goals[0].status).toBe('active');
+    expect(q().completeGoal(g.id)).toBe(true);
     expect(q().goals[0].status).toBe('complete');
+    expect(of('goal:completed')).toHaveLength(2);
     expect(p().coins - coinsMid).toBe(rec2?.reward.coins);
     expect(of('landmark:built')).toHaveLength(1);
     expect(p().landmarks).toHaveLength(1);
+  });
+
+  it('a one-step goal cannot be farmed for landmarks or rewards by completing and undoing its step', () => {
+    useProgress.setState({ levelRewardedUpTo: 99 });
+    const g = q().addGoal({ title: 'Tiny', landmarkId: 'lm_any', islandId: 'sprout-cove' });
+    const t = q().addTask({ title: 'Only step', goalId: g.id });
+    const before = snapshot();
+    for (let i = 0; i < 3; i++) {
+      q().completeTask(t.id);
+      q().uncompleteTask(t.id);
+    }
+    expect(of('goal:completed')).toHaveLength(0);
+    expect(p().landmarks).toHaveLength(0);
+    expect(snapshot()).toEqual(before);
   });
 
   it('villager quest: completes, undo reopens and blocks the claim', () => {

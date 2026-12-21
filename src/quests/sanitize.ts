@@ -132,7 +132,8 @@ export function parseTask(x: unknown): Task | null {
     createdAt,
     completedAt: status === 'done' ? num(x.completedAt, createdAt) : null,
     order: num(x.order, 0),
-    pinned: bool(x.pinned)
+    pinned: bool(x.pinned),
+    ...(isValidDayKey(x.pinnedDay) ? { pinnedDay: x.pinnedDay } : {})
   };
 }
 

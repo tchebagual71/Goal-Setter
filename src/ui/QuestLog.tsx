@@ -1,25 +1,34 @@
 /** The Quest Log panel: your real to-do list, organized into tabs. */
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { bus } from '../core/events';
 import { relativeDayLabel } from '../core/time';
 import { TASK_CATEGORIES, type CompletionRecord, type Task } from '../core/types';
 import { Button, CoinIcon, Panel, StarIcon, Tabs } from '../core/ui/kit';
 import { useUI } from '../core/ui-store';
-import { selectOpenTasks, selectTodayTasks, selectUpcomingTasks, useQuests, type QuestsState } from '../quests';
+import { selectAnytimeTasks, selectOpenTasks, selectReadyGoals, selectTodayTasks, selectUpcomingTasks, snoozePatch, useQuests, type QuestsState } from '../quests';
+import { BonusQuestSummary } from '../villagers';
 import { GoalsView } from './Goals';
-import { CATEGORY_LABEL, useToday } from './hooks';
+import { CATEGORY_LABEL, pluralize, useToday } from './hooks';
 import { CATEGORY_ICON, Icon } from './icons';
 import { useUIPrefs, type CategoryFilter, type QuestLogTab } from './store';
 import { TaskRow } from './TaskRow';
 
-const TAB_LABEL: Record<QuestLogTab, string> = { today: 'Today', upcoming: 'Upcoming', all: 'All', goals: 'Goals', done: 'Done' };
+const TAB_LABEL: Record<QuestLogTab, string> = { today: 'Today', anytime: 'Anytime', upcoming: 'Upcoming', all: 'All', goals: 'Goals', done: 'Done' };
 
 const EMPTY_COPY: Record<Exclude<QuestLogTab, 'goals'>, { title: string; body: string }> = {
   today: { title: 'All clear for today!', body: 'Your island is humming happily. Add something small whenever you feel like it.' },
+  anytime: { title: 'Nothing waiting in Anytime', body: 'Tasks without a date rest here until you feel like doing them. No rush.' },
   upcoming: { title: 'Nothing on the horizon', body: 'Give a task a due date and it will wait for you here.' },
   all: { title: 'Your quest log is empty', body: 'Every real-life task you add becomes a quest. Start with something tiny!' },
   done: { title: 'No finished quests yet', body: 'Check off a task and it will be celebrated here.' }
 };
+
+/** How many Anytime tasks the Today tab previews under today's list (the Anytime tab shows them all). */
+export const ANYTIME_PREVIEW = 5;
+/** The gentle daily pick: at most this many tasks get pinned for today in one go. */
+export const PICK_TODAY_MAX = 3;
+/** How many Anytime tasks the pick card offers. */
+const PICK_TODAY_OFFER = 12;
 
 function byOrder(a: Task, b: Task): number {
   return a.order - b.order || a.createdAt - b.createdAt;
@@ -28,6 +37,7 @@ function byOrder(a: Task, b: Task): number {
 /** Tasks for a quest-log tab (before the category filter). */
 export function tasksForTab(s: QuestsState, tab: QuestLogTab, today: string): Task[] {
   if (tab === 'today') return selectTodayTasks(s, today);
+  if (tab === 'anytime') return selectAnytimeTasks(s, today);
   if (tab === 'upcoming') return selectUpcomingTasks(s, today);
   if (tab === 'all') return [...selectOpenTasks(s)].sort(byOrder);
   return [];
@@ -42,6 +52,7 @@ export function QuestLogPanel() {
   const setQuickAdd = useUI((s) => s.setQuickAdd);
 
   const todayCount = useMemo(() => selectTodayTasks(qs, today).length, [qs, today]);
+  const readyGoals = useMemo(() => selectReadyGoals(qs).length, [qs]);
   const list = useMemo(() => tasksForTab(qs, tab, today), [qs, tab, today]);
   const filtered = filter === 'all' ? list : list.filter((t) => t.category === filter);
 
@@ -51,11 +62,18 @@ export function QuestLogPanel() {
       <span data-testid={`questlog-tab-${id}`} className="ql-tablabel">
         {TAB_LABEL[id]}
         {id === 'today' && todayCount > 0 && <span className="ql-tabcount">{todayCount}</span>}
+        {id === 'goals' && readyGoals > 0 && (
+          <span className="ql-tabcount ql-tabcount--ready" data-testid="questlog-goals-ready">
+            <Icon name="sparkle" size={12} />
+            <span className="sr-only">{pluralize(readyGoals, 'goal')} ready to build</span>
+          </span>
+        )}
       </span>
     )
   }));
 
   const showFilter = tab !== 'goals' && tab !== 'done';
+  const showList = showFilter && tab !== 'today';
 
   return (
     <Panel
@@ -86,16 +104,15 @@ export function QuestLogPanel() {
 
       {tab === 'goals' && <GoalsView />}
       {tab === 'done' && <DoneList today={today} />}
-      {showFilter &&
+      {tab === 'today' && (
+        <>
+          <BonusQuestSummary />
+          <TodayView today={today} filter={filter} />
+        </>
+      )}
+      {showList &&
         (filtered.length === 0 ? (
-          <div className="ti-empty ql-empty">
-            <EmptyIsland />
-            <p className="ql-empty__title">{filter !== 'all' && list.length > 0 ? `No ${CATEGORY_LABEL[filter]} quests here` : EMPTY_COPY[tab].title}</p>
-            <p className="ql-empty__body">{filter !== 'all' && list.length > 0 ? 'Try another category, or add one.' : EMPTY_COPY[tab].body}</p>
-            <Button onClick={() => setQuickAdd(true)}>
-              <Icon name="plus" size={18} /> Add a task
-            </Button>
-          </div>
+          <EmptyState tab={tab} filtered={filter !== 'all' && list.length > 0} filter={filter} />
         ) : (
           <ul className="ql-list" aria-label={`${TAB_LABEL[tab]} tasks`}>
             {filtered.map((t, i) => (
@@ -124,6 +141,187 @@ export function QuestLogPanel() {
           </ul>
         ))}
     </Panel>
+  );
+}
+
+function EmptyState({ tab, filtered, filter }: { tab: Exclude<QuestLogTab, 'goals'>; filtered: boolean; filter: CategoryFilter }) {
+  const setQuickAdd = useUI((s) => s.setQuickAdd);
+  return (
+    <div className="ti-empty ql-empty">
+      <EmptyIsland />
+      <p className="ql-empty__title">{filtered && filter !== 'all' ? `No ${CATEGORY_LABEL[filter]} quests here` : EMPTY_COPY[tab].title}</p>
+      <p className="ql-empty__body">{filtered ? 'Try another category, or add one.' : EMPTY_COPY[tab].body}</p>
+      <Button onClick={() => setQuickAdd(true)}>
+        <Icon name="plus" size={18} /> Add a task
+      </Button>
+    </div>
+  );
+}
+
+/**
+ * The Today tab: what is due or pinned for today, then a short preview of Anytime (so any task can still be
+ * checked off in two taps). On a day with nothing set for today it offers the gentle "Pick up to 3" card once.
+ */
+function TodayView({ today, filter }: { today: string; filter: CategoryFilter }) {
+  const qs = useQuests();
+  const handledDay = useUIPrefs((s) => s.pickTodayHandledDay);
+  const setPrefs = useUIPrefs((s) => s.setPrefs);
+  const [picking, setPicking] = useState(false);
+
+  const todayAll = useMemo(() => selectTodayTasks(qs, today), [qs, today]);
+  const anytimeAll = useMemo(() => selectAnytimeTasks(qs, today), [qs, today]);
+  const match = (t: Task) => filter === 'all' || t.category === filter;
+  const todays = todayAll.filter(match);
+  const anytime = anytimeAll.filter(match);
+  const offerPick = todayAll.length === 0 && anytimeAll.length > 0 && handledDay !== today;
+
+  if (todayAll.length === 0 && anytimeAll.length === 0) return <EmptyState tab="today" filtered={false} filter={filter} />;
+  if (todays.length === 0 && anytime.length === 0) return <EmptyState tab="today" filtered filter={filter} />;
+
+  return (
+    <div className="ql-today">
+      {offerPick && (
+        <PickTodayCard
+          tasks={anytimeAll.slice(0, PICK_TODAY_OFFER)}
+          picking={picking}
+          onStart={() => setPicking(true)}
+          onCancel={() => setPicking(false)}
+          onHandled={(ids) => {
+            for (const id of ids) useQuests.getState().updateTask(id, snoozePatch('pinToday', today));
+            setPicking(false);
+            setPrefs({ pickTodayHandledDay: today });
+          }}
+        />
+      )}
+      {todays.length > 0 ? (
+        <ul className="ql-list" aria-label="Today tasks">
+          {todays.map((t) => (
+            <TaskRow key={t.id} task={t} today={today} />
+          ))}
+        </ul>
+      ) : (
+        !offerPick && (
+          <p className="ql-today__clear" data-testid="today-clear">
+            <Icon name="sparkle" size={16} />
+            {todayAll.length === 0 ? 'Nothing set for today. Pick from Anytime whenever you like.' : `No ${filter === 'all' ? '' : `${CATEGORY_LABEL[filter]} `}quests for today.`}
+          </p>
+        )
+      )}
+      {anytime.length > 0 && !(offerPick && picking) && (
+        <section className="ql-anytime" aria-label="Anytime" data-testid="today-anytime">
+          <h3 className="ql-section">
+            Anytime · {anytime.length}
+            <span className="ql-section__hint">no date, no rush</span>
+          </h3>
+          <ul className="ql-list" aria-label="Anytime tasks">
+            {anytime.slice(0, ANYTIME_PREVIEW).map((t) => (
+              <TaskRow key={t.id} task={t} today={today} />
+            ))}
+          </ul>
+          {anytime.length > ANYTIME_PREVIEW && (
+            <Button variant="ghost" small className="ql-anytime__all" data-testid="today-anytime-all" onClick={() => setPrefs({ questLogTab: 'anytime' })}>
+              See all {anytime.length} in Anytime <Icon name="right" size={14} />
+            </Button>
+          )}
+        </section>
+      )}
+    </div>
+  );
+}
+
+interface PickTodayCardProps {
+  tasks: Task[];
+  picking: boolean;
+  onStart: () => void;
+  onCancel: () => void;
+  /** The player answered (ids may be empty = "not today"); the card stays away for the rest of the day. */
+  onHandled: (ids: string[]) => void;
+}
+
+/** A small, skippable invitation to pin up to three Anytime tasks for today. Shown at most once a day. */
+function PickTodayCard({ tasks, picking, onStart, onCancel, onHandled }: PickTodayCardProps) {
+  const [chosen, setChosen] = useState<string[]>([]);
+  const picked = chosen.filter((id) => tasks.some((t) => t.id === id));
+  const full = picked.length >= PICK_TODAY_MAX;
+
+  const toggle = (id: string) => {
+    bus.emit('ui:sfx', { name: 'toggle' });
+    setChosen((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : cur.length >= PICK_TODAY_MAX ? cur : [...cur, id]));
+  };
+
+  return (
+    <section className="ql-pick" aria-label={`Pick up to ${PICK_TODAY_MAX} for today`} data-testid="pick-today-card">
+      <div className="ql-pick__head">
+        <span className="ql-pick__icon" aria-hidden="true">
+          <Icon name="sun" size={22} />
+        </span>
+        <div className="ql-pick__text">
+          <h3 className="ql-pick__title">Pick up to {PICK_TODAY_MAX} for today?</h3>
+          <p className="ql-pick__body">{picking ? 'Tap the ones that feel right. The rest will keep.' : 'Today is wide open. Choose a few, or just enjoy the island.'}</p>
+        </div>
+      </div>
+      {picking && (
+        <ul className="ql-pick__list">
+          {tasks.map((t) => {
+            const on = picked.includes(t.id);
+            return (
+              <li key={t.id}>
+                <button
+                  type="button"
+                  className="ql-pick__opt"
+                  aria-pressed={on}
+                  disabled={!on && full}
+                  data-testid="pick-today-option"
+                  data-task-id={t.id}
+                  onClick={() => toggle(t.id)}
+                >
+                  <span className="ql-pick__box" aria-hidden="true">
+                    {on && <Icon name="pin" size={14} />}
+                  </span>
+                  <span className="ql-pick__name">{t.title}</span>
+                  <span className={`ql-chip ql-chip--size ql-chip--size-${t.size}`}>
+                    <span className="sr-only">Size </span>
+                    {t.size}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <div className="ql-pick__actions">
+        {picking ? (
+          <>
+            <Button small sfx="chime" disabled={picked.length === 0} data-testid="pick-today-confirm" onClick={() => onHandled(picked)}>
+              <Icon name="pin" size={16} />
+              {picked.length === 0 ? 'Pin for today' : `Pin ${picked.length} for today`}
+            </Button>
+            <Button
+              variant="ghost"
+              small
+              onClick={() => {
+                setChosen([]);
+                onCancel();
+              }}
+            >
+              Back
+            </Button>
+            <span className="ql-pick__count" aria-live="polite">
+              {picked.length}/{PICK_TODAY_MAX} picked
+            </span>
+          </>
+        ) : (
+          <>
+            <Button small data-testid="pick-today-start" onClick={onStart}>
+              <Icon name="pin" size={16} /> Pick for today
+            </Button>
+            <Button variant="ghost" small data-testid="pick-today-skip" onClick={() => onHandled([])}>
+              Not today
+            </Button>
+          </>
+        )}
+      </div>
+    </section>
   );
 }
 

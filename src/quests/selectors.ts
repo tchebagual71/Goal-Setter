@@ -1,6 +1,6 @@
 /** Pure selectors over quests state. They allocate new arrays: memoize in components (useMemo / useShallow). */
 import { addDays, daysBetween, todayKey } from '../core/time';
-import { TASK_CATEGORIES, type DayKey, type Task, type TaskCategory } from '../core/types';
+import { TASK_CATEGORIES, type DayKey, type Goal, type Task, type TaskCategory } from '../core/types';
 import type { QuestsData, QuestStats } from './types';
 
 type TasksOnly = Pick<QuestsData, 'tasks'>;
@@ -19,12 +19,26 @@ export function selectOpenTasks(s: TasksOnly): Task[] {
   return s.tasks.filter((t) => t.status === 'open').sort(byOrder);
 }
 
-/** Overdue + due today + pinned + undated open tasks. Overdue first, then pinned, then manual order. */
+/** True while the task is pinned for `today`: a day pin for exactly that day, or the sticky "Next up" pin. */
+export function isPinnedToday(task: Task, today: DayKey = todayKey()): boolean {
+  return task.pinned || task.pinnedDay === today;
+}
+
+/** True if an open task belongs in Today: overdue, due today, or pinned for today. Day pins from other days are ignored. */
+export function isForToday(task: Task, today: DayKey = todayKey()): boolean {
+  if (task.status !== 'open') return false;
+  return isPinnedToday(task, today) || (task.dueDate !== null && daysBetween(today, task.dueDate) <= 0);
+}
+
+/** Overdue + due today + pinned for today. Overdue first, then pinned, then manual order. Undated tasks live in Anytime. */
 export function selectTodayTasks(s: TasksOnly, today: DayKey = todayKey()): Task[] {
-  const rank = (t: Task) => (isOverdue(t, today) ? 0 : t.pinned ? 1 : 2);
-  return s.tasks
-    .filter((t) => t.status === 'open' && (t.dueDate === null || t.pinned || daysBetween(today, t.dueDate) <= 0))
-    .sort((a, b) => rank(a) - rank(b) || byOrder(a, b));
+  const rank = (t: Task) => (isOverdue(t, today) ? 0 : isPinnedToday(t, today) ? 1 : 2);
+  return s.tasks.filter((t) => isForToday(t, today)).sort((a, b) => rank(a) - rank(b) || byOrder(a, b));
+}
+
+/** Open tasks with no due date that are not pinned for today, in manual order. */
+export function selectAnytimeTasks(s: TasksOnly, today: DayKey = todayKey()): Task[] {
+  return s.tasks.filter((t) => t.status === 'open' && t.dueDate === null && !isPinnedToday(t, today)).sort(byOrder);
 }
 
 /** Open tasks due after today, soonest first. */
@@ -84,8 +98,26 @@ export function selectStats(s: Pick<QuestsData, 'dailyCounts' | 'categoryCounts'
   };
 }
 
-/** The pinned task (or first today task) shown in the HUD "next up" chip. */
+/**
+ * The task shown in the HUD "next up" chip: the sticky-pinned task, else the first Today task,
+ * else the first Anytime task (so a one-tap completion is always on offer while anything is open).
+ */
 export function selectNextUp(s: TasksOnly, today: DayKey = todayKey()): Task | null {
   const pinned = selectOpenTasks(s).find((t) => t.pinned);
-  return pinned ?? selectTodayTasks(s, today)[0] ?? null;
+  return pinned ?? selectTodayTasks(s, today)[0] ?? selectAnytimeTasks(s, today)[0] ?? null;
+}
+
+/**
+ * A goal is "ready" when it is still active, has at least one step and every step is done.
+ * It stays ready until the player confirms with `completeGoal` (or adds / reopens a step).
+ */
+export function isGoalReady(s: Pick<QuestsData, 'tasks' | 'goals'>, goalId: string): boolean {
+  const goal = s.goals.find((g) => g.id === goalId);
+  if (!goal || goal.status !== 'active') return false;
+  const { done, total } = goalProgress(s, goalId);
+  return total > 0 && done === total;
+}
+
+export function selectReadyGoals(s: Pick<QuestsData, 'tasks' | 'goals'>): Goal[] {
+  return s.goals.filter((g) => isGoalReady(s, g.id));
 }

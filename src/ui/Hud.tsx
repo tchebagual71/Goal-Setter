@@ -7,6 +7,7 @@ import { homeHintText, homeProgress, homeProgressText, levelForXp, useProgress }
 import { comboMultiplier, selectNextUp, tasksCompletedOn, useQuests } from '../quests';
 import { useGameClock } from '../world';
 import { formatHour, useAnimatedNumber, useToday } from './hooks';
+import { formatCompact, formatExact } from './hudFormat';
 import { Icon, SEASON_ICON } from './icons';
 import { useMenuBadges } from './Menu';
 import { useUILocal } from './store';
@@ -36,11 +37,19 @@ function MenuButton() {
 function Coins() {
   const coins = useProgress((s) => s.coins);
   const shown = useAnimatedNumber(coins);
+  const exact = formatExact(coins);
   return (
-    <div className={`hud-pill hud-pill--coins${shown !== coins ? ' is-counting' : ''}`} data-testid="hud-coins" data-value={coins} role="status" aria-label={`${coins} coins`}>
+    <div
+      className={`hud-pill hud-pill--coins${shown !== coins ? ' is-counting' : ''}`}
+      data-testid="hud-coins"
+      data-value={coins}
+      role="status"
+      aria-label={`${exact} coins`}
+      title={`${exact} coins`}
+    >
       <CoinIcon size={20} />
       <span className="hud-pill__n" aria-hidden="true">
-        {shown.toLocaleString()}
+        {formatCompact(shown)}
       </span>
     </div>
   );
@@ -49,11 +58,19 @@ function Coins() {
 function Stars() {
   const stars = useProgress((s) => s.stars);
   const shown = useAnimatedNumber(stars, 500);
+  const exact = formatExact(stars);
   return (
-    <div className={`hud-pill hud-pill--stars${shown !== stars ? ' is-counting' : ''}`} data-testid="hud-stars" data-value={stars} role="status" aria-label={`${stars} lifetime stars`}>
+    <div
+      className={`hud-pill hud-pill--stars${shown !== stars ? ' is-counting' : ''}`}
+      data-testid="hud-stars"
+      data-value={stars}
+      role="status"
+      aria-label={`${exact} lifetime stars`}
+      title={`${exact} lifetime stars`}
+    >
       <StarIcon size={20} />
       <span className="hud-pill__n" aria-hidden="true">
-        {shown}
+        {formatCompact(shown)}
       </span>
     </div>
   );
@@ -99,10 +116,14 @@ function LevelRing() {
 function ClockChip() {
   const clock = useGameClock();
   const night = clock.phase === 'night' || clock.phase === 'dusk';
+  const [time, ampm] = formatHour(clock.hour).split(' ');
   return (
-    <div className="hud-chip hud-clock" role="status" aria-label={`${formatHour(clock.hour)}, ${clock.season}`}>
+    <div className="hud-chip hud-clock" role="status" aria-label={`${formatHour(clock.hour)}, ${clock.season}`} title={`${formatHour(clock.hour)}, ${clock.season}`}>
       <Icon name={night ? 'moon' : 'sun'} size={16} />
-      <span aria-hidden="true">{formatHour(clock.hour)}</span>
+      <span aria-hidden="true">
+        {time}
+        <span className="hud-clock__ampm"> {ampm}</span>
+      </span>
       <Icon name={SEASON_ICON[clock.season]} size={16} className={`hud-season hud-season--${clock.season}`} />
     </div>
   );
@@ -115,7 +136,7 @@ function StreakChip() {
   return (
     <div className={`hud-chip hud-streak${streak.current > 0 ? ' is-on' : ''}`} data-testid="hud-streak" data-value={streak.current} role="status" aria-label={label} title={label}>
       <Icon name="flame" size={18} />
-      <span aria-hidden="true">{streak.current}</span>
+      <span aria-hidden="true">{formatCompact(streak.current)}</span>
       <span className={`hud-grace${grace ? ' is-full' : ''}`} aria-hidden="true" title={grace ? 'Grace day ready' : 'Grace day used'} />
     </div>
   );
@@ -201,6 +222,7 @@ function NextUp() {
 export function Hud() {
   return (
     <header className="hud" aria-label="Island status">
+      {/* Wallet + level on the left, clock top-right, status chips on their own right-aligned row (wraps on phones). */}
       <div className="hud-top">
         <div className="hud-left">
           <MenuButton />
@@ -210,13 +232,11 @@ export function Hud() {
           </div>
           <LevelRing />
         </div>
-        <div className="hud-right">
-          <ClockChip />
-          <div className="hud-right__row">
-            <ComboChip />
-            <HomeChip />
-            <StreakChip />
-          </div>
+        <ClockChip />
+        <div className="hud-chips">
+          <ComboChip />
+          <HomeChip />
+          <StreakChip />
         </div>
       </div>
       <NextUp />

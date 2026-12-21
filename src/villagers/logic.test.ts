@@ -2,20 +2,23 @@ import { describe, expect, it } from 'vitest';
 import { mulberry32 } from '../core/rng';
 import type { VillagerQuest } from '../core/types';
 import { candidates, chooseLine, fill, isBirthday, reactionContext } from './logic/lines';
-import { buildConversation, type ConversationInput } from './logic/conversation';
+import { buildConversation, questDetail, type ConversationInput } from './logic/conversation';
+import { CONTENT } from '../content';
+
+const QUEST_TEMPLATES = CONTENT.questTemplates;
 import {
   CLAIM_GRACE_DAYS,
-  MAX_ACTIVE_QUESTS,
-  acceptOffer,
   applyCompletion,
   canOffer,
   completionMatches,
   expireQuests,
+  fillQuestText,
   generateQuest,
   hourLabel,
   pickDailyOfferers,
   revertCompletion,
   rollQuestItem,
+  syncDay,
   templateWeight
 } from './logic/quests';
 import { FIXTURE_GIFTS, FIXTURE_LINES, FIXTURE_TEMPLATES, fixtureRecord, fixtureReward, fixtureVillager } from './testFixtures';
@@ -111,8 +114,6 @@ describe('conversation building', () => {
     lastTalkDay: '2026-06-14',
     complete: null,
     active: null,
-    offer: null,
-    canAccept: true,
     rng: mulberry32(7),
     ...over
   });
@@ -140,28 +141,31 @@ describe('conversation building', () => {
     expect(buildConversation(base({ openTaskCount: 0 }), say).steps[1].context).toBe('noTasks');
   });
 
-  it('offers a quest with accept / later choices', () => {
-    const offer = quest({ status: 'offered' });
-    const c = buildConversation(base({ offer }), say);
-    expect(c.steps.map((s) => s.context)).toContain('questOffer');
-    expect(c.choices?.map((x) => x.action)).toEqual(['acceptQuest', 'declineQuest']);
-    expect(c.choices?.[0].questId).toBe(offer.id);
-  });
-
-  it('does not offer when the active list is full', () => {
-    const c = buildConversation(base({ offer: quest({ status: 'offered' }), canAccept: false }), say);
+  it('first chat of the day tells the player about the tracked quest: nothing to accept', () => {
+    const c = buildConversation(base({ active: quest({ progress: 0 }) }), say);
+    expect(c.steps.map((s) => s.context)).toEqual(expect.arrayContaining(['questOffer', 'questDetail', 'farewell']));
     expect(c.choices).toBeUndefined();
-    expect(c.steps.map((s) => s.context)).not.toContain('questOffer');
+    const detail = c.steps.find((s) => s.context === 'questDetail')?.text ?? '';
+    expect(detail).toContain('It counts by itself');
+    expect(detail).not.toContain('already at');
   });
 
-  it('reports progress on an active quest', () => {
+  it('first chat mentions what was already done today before meeting the villager', () => {
     const c = buildConversation(base({ active: quest({ progress: 1 }) }), say);
-    expect(c.steps.map((s) => s.context)).toEqual(expect.arrayContaining(['questProgress', 'questDetail', 'farewell']));
-    expect(c.steps.find((s) => s.context === 'questDetail')?.text).toContain('1/2');
+    expect(c.steps.find((s) => s.context === 'questDetail')?.text).toContain('already at 1/2 today');
   });
 
-  it('offers claim on a complete quest', () => {
-    const c = buildConversation(base({ complete: quest({ status: 'complete', progress: 2 }), offer: quest({ id: 'x', status: 'offered' }) }), say);
+  it('reports progress on later chats', () => {
+    const c = buildConversation(base({ lastTalkDay: '2026-06-15', active: quest({ progress: 1 }) }), say);
+    expect(c.steps.map((s) => s.context)).toEqual(expect.arrayContaining(['questProgress', 'questDetail', 'farewell']));
+    expect(c.steps.map((s) => s.context)).not.toContain('questOffer');
+    expect(c.steps.find((s) => s.context === 'questDetail')?.text).toContain('1/2');
+    expect(c.choices).toBeUndefined();
+  });
+
+  it('offers claim on a complete quest, even on the very first chat', () => {
+    const c = buildConversation(base({ lastTalkDay: null, complete: quest({ status: 'complete', progress: 2 }), active: quest({ id: 'x' }) }), say);
+    expect(c.choices?.map((x) => x.action)).toEqual(['claimQuest', 'close']);
     expect(c.choices?.[0]).toMatchObject({ action: 'claimQuest', questId: 'vq_1' });
   });
 });
@@ -173,7 +177,7 @@ describe('quest generation', () => {
     const a = generateQuest(def, FIXTURE_TEMPLATES, '2026-06-15');
     const b = generateQuest(def, FIXTURE_TEMPLATES, '2026-06-15');
     expect(a).toEqual(b);
-    expect(a?.status).toBe('offered');
+    expect(a?.status).toBe('active');
     expect(a?.expiresDay).toBe('2026-06-15');
   });
 
@@ -219,6 +223,16 @@ describe('quest generation', () => {
     expect(hourLabel(12)).toBe('noon');
     expect(hourLabel(9)).toBe('9am');
     expect(hourLabel(15)).toBe('3pm');
+    expect(hourLabel(0)).toBe('midnight');
+    expect(hourLabel(24)).toBe('midnight');
+    expect(hourLabel(16)).toBe('4pm');
+    expect(hourLabel(9.5)).toBe('9:30am');
+    expect(hourLabel(12.25)).toBe('12:15pm');
+    expect(hourLabel(0.5)).toBe('12:30am');
+  });
+
+  it('new quests are tracked from the start: no accept step', () => {
+    expect(generateQuest(def, FIXTURE_TEMPLATES, '2026-06-15')).toMatchObject({ status: 'active', progress: 0, countedCompletionIds: [] });
   });
 
   it('rolls quest items from the gift table', () => {
@@ -242,9 +256,10 @@ describe('quest progress, undo, expiry', () => {
     expect(res.changes[0].kind).toBe('completed');
   });
 
-  it('ignores offered quests and other days', () => {
-    expect(applyCompletion([quest({ status: 'offered' })], fixtureRecord(), null).changes).toHaveLength(0);
-    expect(applyCompletion([quest()], fixtureRecord({ dayKey: '2026-06-16' }), null).changes).toHaveLength(0);
+  it('ignores other days, claimed and expired quests', () => {
+    expect(applyCompletion([quest()], fixtureRecord({ dayKey: '2026-06-16' }), null).touched).toBe(false);
+    expect(applyCompletion([quest({ status: 'claimed' })], fixtureRecord(), null).touched).toBe(false);
+    expect(applyCompletion([quest({ status: 'expired' })], fixtureRecord(), null).touched).toBe(false);
   });
 
   it('matches each kind correctly', () => {
@@ -262,23 +277,12 @@ describe('quest progress, undo, expiry', () => {
     expect(completionMatches(quest({ kind: 'goalStep' }), fixtureRecord(), null)).toBe(false);
   });
 
-  it('combo quests track tasks completed today', () => {
-    const q = quest({ kind: 'comboReach', target: 3 });
-    const res = applyCompletion([q], fixtureRecord({ reward: fixtureReward({ tasksToday: 3 }) }), null);
-    expect(res.quests[0].status).toBe('complete');
-    const undone = revertCompletion(res.quests, fixtureRecord({ id: res.quests[0].countedCompletionIds[0], reward: fixtureReward({ tasksToday: 3 }) }));
-    expect(undone.quests[0]).toMatchObject({ status: 'active', progress: 2 });
-  });
-
-  it('undoing an EARLIER counted completion of a combo quest only drops progress by one (regression)', () => {
-    const q = quest({ kind: 'comboReach', target: 4 });
-    const r1 = fixtureRecord({ reward: fixtureReward({ tasksToday: 1 }) });
-    const r2 = fixtureRecord({ reward: fixtureReward({ tasksToday: 2 }) });
-    const r3 = fixtureRecord({ reward: fixtureReward({ tasksToday: 3 }) });
-    let list = [q];
-    for (const r of [r1, r2, r3]) list = applyCompletion(list, r, null).quests;
-    expect(list[0].progress).toBe(3);
-    expect(revertCompletion(list, r1).quests[0].progress).toBe(2);
+  it('combo quests follow the number of tasks completed today', () => {
+    const recs = [fixtureRecord(), fixtureRecord(), fixtureRecord()];
+    let list = [quest({ kind: 'comboReach', target: 3 })];
+    for (const r of recs) list = applyCompletion(list, r, null).quests;
+    expect(list[0]).toMatchObject({ status: 'complete', progress: 3 });
+    expect(revertCompletion(list, recs[0]).quests[0]).toMatchObject({ status: 'active', progress: 2 });
   });
 
   it('undo reverts progress and reopens complete quests, but never claimed ones', () => {
@@ -289,26 +293,158 @@ describe('quest progress, undo, expiry', () => {
     expect(reverted.quests[0]).toMatchObject({ status: 'active', progress: 1, countedCompletionIds: [r1.id] });
     expect(reverted.changes[0].kind).toBe('reopened');
     const claimed = [{ ...done[0], status: 'claimed' as const }];
-    expect(revertCompletion(claimed, r2).changes).toHaveLength(0);
-    expect(revertCompletion(done, fixtureRecord()).changes).toHaveLength(0);
+    expect(revertCompletion(claimed, r2).touched).toBe(false);
+    expect(revertCompletion(claimed, r2).quests[0]).toEqual(claimed[0]);
+    expect(revertCompletion(done, fixtureRecord()).touched).toBe(false);
   });
 
-  it('accepts offers up to the max', () => {
-    const offers = [quest({ id: 'a', status: 'offered' }), quest({ id: 'b', status: 'active' }), quest({ id: 'c', status: 'active' }), quest({ id: 'd', status: 'complete' })];
-    expect(acceptOffer(offers, 'a', '2026-06-15', 0)).toBeNull();
-    const fewer = offers.slice(0, 3);
-    const next = acceptOffer(fewer, 'a', '2026-06-15', 0);
-    expect(next?.find((q) => q.id === 'a')?.status).toBe('active');
-    expect(MAX_ACTIVE_QUESTS).toBe(3);
-    expect(acceptOffer(fewer, 'missing', '2026-06-15', 0)).toBeNull();
-    expect(acceptOffer([quest({ id: 'old', status: 'offered', expiresDay: '2026-06-14' })], 'old', '2026-06-15', 0)).toBeNull();
+  it('remembers completions beyond the target, so undoing one of them keeps the quest complete', () => {
+    const recs = [fixtureRecord(), fixtureRecord(), fixtureRecord()];
+    let list = [quest()]; // target 2
+    let last = applyCompletion(list, recs[0], null);
+    for (const r of recs) {
+      last = applyCompletion(list, r, null);
+      list = last.quests;
+    }
+    expect(list[0]).toMatchObject({ status: 'complete', progress: 2 });
+    expect(list[0].countedCompletionIds).toHaveLength(3);
+    expect(last.touched).toBe(true);
+    expect(last.changes).toHaveLength(0); // nothing visible changed
+    const one = revertCompletion(list, recs[0]);
+    expect(one.quests[0]).toMatchObject({ status: 'complete', progress: 2 });
+    expect(one.changes).toHaveLength(0);
+    const two = revertCompletion(one.quests, recs[1]);
+    expect(two.quests[0]).toMatchObject({ status: 'active', progress: 1, countedCompletionIds: [recs[2].id] });
+    expect(two.changes[0].kind).toBe('reopened');
+    expect(revertCompletion(two.quests, recs[2]).quests[0]).toMatchObject({ status: 'active', progress: 0, countedCompletionIds: [] });
+  });
+});
+
+describe('automatic tracking (syncDay)', () => {
+  const none = () => null;
+
+  it('credits tasks completed earlier today, before the quest existed or the villager was met', () => {
+    const early = [fixtureRecord(), fixtureRecord()];
+    const res = syncDay([quest({ target: 3 })], '2026-06-15', early, none);
+    expect(res.touched).toBe(true);
+    expect(res.quests[0]).toMatchObject({ status: 'active', progress: 2, countedCompletionIds: early.map((r) => r.id) });
+    expect(res.changes[0].kind).toBe('progress');
+    const done = syncDay([quest({ target: 2 })], '2026-06-15', early, none);
+    expect(done.quests[0].status).toBe('complete');
+    expect(done.changes[0].kind).toBe('completed');
   });
 
-  it('seeds combo progress from today but leaves one task to do', () => {
-    const next = acceptOffer([quest({ id: 'k', kind: 'comboReach', target: 3, status: 'offered' })], 'k', '2026-06-15', 5);
-    expect(next?.[0].progress).toBe(2);
+  it('only counts completions that match the quest, and only from its own day', () => {
+    const recs = [
+      fixtureRecord({ category: 'health' }),
+      fixtureRecord({ category: 'work' }),
+      fixtureRecord({ category: 'health', dayKey: '2026-06-14' })
+    ];
+    const q = quest({ kind: 'completeCategory', params: { category: 'health' }, target: 3 });
+    expect(syncDay([q], '2026-06-15', recs, none).quests[0]).toMatchObject({ progress: 1, countedCompletionIds: [recs[0].id] });
   });
 
+  it('looks the task up for subtask quests', () => {
+    const r = fixtureRecord();
+    const q = quest({ kind: 'completeWithSubtasks', target: 1 });
+    expect(syncDay([q], '2026-06-15', [r], () => ({ subtasks: [{ id: 's', title: 'x', done: true }] })).quests[0].status).toBe('complete');
+    expect(syncDay([q], '2026-06-15', [r], none).touched).toBe(false);
+  });
+
+  it('is idempotent and leaves other days, claimed and expired quests alone', () => {
+    const recs = [fixtureRecord(), fixtureRecord()];
+    const first = syncDay([quest({ target: 3 })], '2026-06-15', recs, none);
+    const again = syncDay(first.quests, '2026-06-15', recs, none);
+    expect(again.touched).toBe(false);
+    expect(again.quests[0]).toBe(first.quests[0]);
+    const others = [
+      quest({ id: 'old', status: 'complete', progress: 2, offeredDay: '2026-06-14', expiresDay: '2026-06-14' }),
+      quest({ id: 'k', status: 'claimed', progress: 2 }),
+      quest({ id: 'e', status: 'expired' })
+    ];
+    expect(syncDay(others, '2026-06-15', recs, none).touched).toBe(false);
+  });
+
+  it('drops credit whose completion no longer exists and reopens the quest', () => {
+    const r = fixtureRecord();
+    const q = quest({ status: 'complete', progress: 2, countedCompletionIds: [r.id, 'rec_gone'] });
+    const res = syncDay([q], '2026-06-15', [r], none);
+    expect(res.quests[0]).toMatchObject({ status: 'active', progress: 1, countedCompletionIds: [r.id] });
+    expect(res.changes[0].kind).toBe('reopened');
+  });
+
+  it('old saves: a combo quest seeded without records is recounted from today, not double counted', () => {
+    const recs = [fixtureRecord(), fixtureRecord()];
+    const legacy = quest({ kind: 'comboReach', target: 3, progress: 2, countedCompletionIds: [] });
+    expect(syncDay([legacy], '2026-06-15', recs, none).quests[0]).toMatchObject({ status: 'active', progress: 2 });
+    // Outside its own day nothing is recounted, and seeded progress survives later events.
+    const next = applyCompletion([legacy], fixtureRecord(), null).quests[0];
+    expect(next).toMatchObject({ status: 'complete', progress: 3 });
+  });
+});
+
+describe('quest copy', () => {
+  const ARTEFACTS: [RegExp, string][] = [
+    [/[{}]/, 'unfilled token'],
+    [/\b1 (?:[\w-]+ )?(?:tasks|steps)\b/, 'plural after 1'],
+    [/\b(?:[2-9]|\d{2,}) (?:[\w-]+ )?(?:task|step)\b(?!s)/, 'singular after 2+'],
+    [/(?:noon|midnight|am|pm):\d\d/, 'clock suffix after a time label'],
+    [/\b(?:\d+|noon|midnight):00\b/, 'raw :00 time'],
+    [/\bany\b/, 'missing category or size'],
+    [/ {2}|\.\.|\s[.,!]/, 'spacing or punctuation']
+  ];
+
+  it('every template reads cleanly for 1, 2 and many', () => {
+    expect(QUEST_TEMPLATES.length).toBeGreaterThanOrEqual(16);
+    for (const t of QUEST_TEMPLATES) {
+      for (const count of [1, 2, 3, 5, 12]) {
+        const values = { count, category: t.params?.category ?? ('self-care' as const), size: t.params?.size ?? ('L' as const), hour: t.params?.hour ?? 12 };
+        for (const text of [fillQuestText(t.title, values), fillQuestText(t.description, values)]) {
+          for (const [re, what] of ARTEFACTS) expect(re.test(text), `${t.id} (${count}): ${what} in "${text}"`).toBe(false);
+        }
+        const title = fillQuestText(t.title, values);
+        if (/\{count\}/.test(t.title)) expect(title).toContain(String(count));
+      }
+    }
+  });
+
+  it('every quest a real villager can get reads cleanly, in the title, the panel and the dialogue', () => {
+    for (const t of QUEST_TEMPLATES) {
+      for (const personality of ['cheerful', 'grumpy'] as const) {
+        for (let seed = 0; seed < 6; seed++) {
+          const q = generateQuest(fixtureVillager({ personality, favoriteCategory: 'social' }), [{ ...t, personalities: [] }], '2026-06-15', mulberry32(seed));
+          expect(q).not.toBeNull();
+          if (!q) continue;
+          for (const text of [q.title, q.description, questDetail(q)]) {
+            for (const [re, what] of ARTEFACTS) expect(re.test(text), `${t.id}: ${what} in "${text}"`).toBe(false);
+          }
+        }
+      }
+    }
+  });
+
+  it('agrees with the count whatever the template wrote', () => {
+    expect(fillQuestText('Be kind to you: {count} {category} task', { count: 2, category: 'self-care' })).toBe('Be kind to you: 2 self-care tasks');
+    expect(fillQuestText('Friendship spark: {count} {category} tasks', { count: 1, category: 'social' })).toBe('Friendship spark: 1 social task');
+    expect(fillQuestText('Friendship spark: {count} {category} task', { count: 2, category: 'social' })).toBe('Friendship spark: 2 social tasks');
+    expect(fillQuestText('Finish {count} task{s}', { count: 1 })).toBe('Finish 1 task');
+    expect(fillQuestText('Finish {count} task{s}', { count: 4 })).toBe('Finish 4 tasks');
+    expect(fillQuestText('{count} goal step', { count: 3 })).toBe('3 goal steps');
+    expect(fillQuestText('Reach a {count}-task combo', { count: 3 })).toBe('Reach a 3-task combo');
+    expect(fillQuestText('{count} task with subtasks', { count: 1 })).toBe('1 task with subtasks');
+    expect(fillQuestText('{count} tasks', { count: 11 })).toBe('11 tasks');
+    expect(fillQuestText('{count} tasks', { count: 21 })).toBe('21 tasks');
+  });
+
+  it('formats times as words, never "noon:00"', () => {
+    expect(fillQuestText('{count} task before {hour}:00', { count: 1, hour: 12 })).toBe('1 task before noon');
+    expect(fillQuestText('{count} tasks before {hour}:00', { count: 2, hour: 16 })).toBe('2 tasks before 4pm');
+    expect(fillQuestText('before {hour}', { count: 2, hour: 9 })).toBe('before 9am');
+    expect(fillQuestText('before {hour}', { count: 2 })).toBe('before noon');
+  });
+});
+
+describe('quest expiry and offers', () => {
   it('expires stale quests, keeps completed ones claimable for the grace period', () => {
     const qs = [
       quest({ id: 'o', status: 'offered' }),

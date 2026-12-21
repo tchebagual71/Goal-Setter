@@ -9,6 +9,7 @@ interface Quest {
   villagerId: string;
   kind: string;
   status: string;
+  title: string;
   target: number;
   progress: number;
   params: { category?: string; size?: 'S' | 'M' | 'L'; hour?: number };
@@ -51,8 +52,8 @@ async function walkUpAndTalk(page: Page): Promise<string> {
   throw new Error('No villager reachable');
 }
 
-/** Add tasks (store) that satisfy the quest, then check them off through the quest log UI. */
-async function satisfy(page: Page, q: Quest): Promise<void> {
+/** Add tasks (store) that satisfy the quest, then check them off through the quest log UI. Returns the checked ids. */
+async function satisfy(page: Page, q: Quest): Promise<string[]> {
   const ids = await page.evaluate((quest) => {
     const t = window.__tidy as Record<string, { getState: () => Record<string, (...a: unknown[]) => { id: string }> }>;
     const qs = t.quests.getState();
@@ -66,7 +67,7 @@ async function satisfy(page: Page, q: Quest): Promise<void> {
     for (let i = 0; i < n + (goalId ? 1 : 0); i++) {
       out.push(
         qs.addTask({
-          title: `For the bonus quest ${i + 1}`,
+          title: `For ${quest.id.slice(-8)} ${i + 1}`,
           size: quest.params.size ?? 'S',
           ...(quest.params.category ? { category: quest.params.category } : {}),
           ...(quest.kind === 'clearOverdue' ? { dueDate: yesterday } : {}),
@@ -78,74 +79,127 @@ async function satisfy(page: Page, q: Quest): Promise<void> {
     return out;
   }, q);
   await page.getByTestId('btn-questlog').click();
+  await page.getByTestId('questlog-tab-all').click();
+  const checked: string[] = [];
   for (const id of ids) {
     const done = await readStore<string>(page, 'villagers', `(s.quests.find((x) => x.id === ${JSON.stringify(q.id)}) || {}).status`);
     if (done === 'complete') break;
     await taskRow(page, id).getByTestId('task-check').click();
     await expect.poll(() => taskStatus(page, id)).toBe('done');
+    checked.push(id);
     await dismissCelebrations(page, 300);
   }
   await page.keyboard.press('Escape');
+  return checked;
 }
 
-test('villagers: talk, accept a bonus quest, finish it with real tasks, claim the reward', async ({ page }) => {
+const questById = async (page: Page, id: string) => (await quests(page)).find((q) => q.id === id);
+
+test('villagers: bonus quests track by themselves, credit tasks done before the first chat, and are claimed from the villager', async ({ page }) => {
   await freshGame(page, { fast: true });
   await freezeAtNoon(page, 0, 9); // morning, so "before noon" quests can be met too
 
-  const villagerId = await walkUpAndTalk(page);
-  const box = page.getByTestId('dialogue-box');
+  // Today's quests exist and are tracked from the start of the day: nobody was talked to, nothing was accepted.
+  const tracked = await quests(page);
+  expect(tracked.length).toBeGreaterThan(0);
+  expect(tracked.every((q) => q.status === 'active' && q.progress === 0)).toBe(true);
+  expect(await readStore<number>(page, 'villagers', 'Object.keys(s.lastTalkDay).length')).toBe(0);
+  for (const q of tracked) {
+    expect(q.title).not.toMatch(/\b1 (?:[\w-]+ )?tasks\b|\b[2-9] (?:[\w-]+ )?task\b(?!s)|noon:00|[{}]/);
+  }
 
-  // Advance through the lines until choices appear or the chat ends.
-  let accepted: string | null = null;
-  for (let i = 0; i < 20; i++) {
+  // They are listed, with progress, without walking anywhere: Menu > Bonus Quests. There is no Accept.
+  await page.getByTestId('menu-btn').click();
+  await page.getByTestId('menu-villagerQuests').click();
+  await expect(page.getByTestId('vquests-panel')).toBeVisible();
+  await expect(page.getByTestId('vquest-card')).toHaveCount(tracked.length);
+  await expect(page.locator('[data-testid^="vquest-accept-"]')).toHaveCount(0);
+  const firstCard = page.locator(`[data-testid="vquest-card"][data-quest-id="${tracked[0].id}"]`);
+  await expect(firstCard.getByTestId('vquest-progress')).toHaveText(`0/${tracked[0].target}`);
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('vquests-panel')).toHaveCount(0);
+
+  // Do the real tasks FIRST. Every quest fills up on its own.
+  let lastChecked: { quest: Quest; taskId: string } | null = null;
+  for (const q of tracked) {
+    const now = (await questById(page, q.id))!;
+    if (now.status === 'complete') continue;
+    const checked = await satisfy(page, now);
+    await expect.poll(async () => (await questById(page, q.id))?.status).toBe('complete');
+    if (checked.length) lastChecked = { quest: q, taskId: checked[checked.length - 1] };
+  }
+  expect(lastChecked).not.toBeNull();
+
+  // Undo takes the credit back and reopens the quest; doing the task again completes it again.
+  const { quest: undoQuest, taskId } = lastChecked!;
+  const completeBefore = (await questById(page, undoQuest.id))!;
+  await page.evaluate((id) => (window.__tidy as { quests: { getState: () => { uncompleteTask: (i: string) => boolean } } }).quests.getState().uncompleteTask(id), taskId);
+  await expect.poll(async () => (await questById(page, undoQuest.id))?.status).toBe('active');
+  expect((await questById(page, undoQuest.id))!.progress).toBe(completeBefore.target - 1);
+  await page.evaluate((id) => (window.__tidy as { quests: { getState: () => { completeTask: (i: string) => unknown } } }).quests.getState().completeTask(id), taskId);
+  await expect.poll(async () => (await questById(page, undoQuest.id))?.status).toBe('complete');
+  await dismissCelebrations(page);
+
+  // Nothing has been paid out yet: the reward waits for the claim.
+  expect((await quests(page)).some((q) => q.status === 'claimed')).toBe(false);
+
+  // Now meet a villager for the first time: they already know, and hand over the reward.
+  const villagerId = await walkUpAndTalk(page);
+  const mine = (await quests(page)).find((q) => q.villagerId === villagerId && q.status === 'complete');
+  expect(mine, 'the villager we met has a finished quest').toBeTruthy();
+  const box = page.getByTestId('dialogue-box');
+  const before = await coins(page);
+  let claimedInChat = false;
+  for (let i = 0; i < 20 && !claimedInChat; i++) {
     if ((await box.count()) === 0) break;
     const choices = await readStore<{ action: string; questId?: string }[] | null>(page, 'villagers', 's.dialogue && s.dialogue.index === s.dialogue.lines.length - 1 ? (s.dialogue.choices ?? null) : null');
-    if (choices && choices.length && (await page.getByTestId('dialogue-choice-0').count()) === 0) {
-      // Last line still typing: one tap shows the whole line (and the replies).
-      await page.getByTestId('dialogue-advance').click();
-      await expect(page.getByTestId('dialogue-choice-0')).toBeVisible();
-    }
     if (choices && choices.length) {
-      const idx = choices.findIndex((c) => c.action === 'acceptQuest');
-      if (idx >= 0) {
-        accepted = choices[idx].questId ?? null;
-        await page.getByTestId(`dialogue-choice-${idx}`).click();
-      } else {
-        await page.getByTestId('dialogue-choice-0').click();
+      if ((await page.getByTestId('dialogue-choice-0').count()) === 0) {
+        // Last line still typing: one tap shows the whole line (and the replies).
+        await page.getByTestId('dialogue-advance').click();
       }
-      continue;
+      await expect(page.getByTestId('dialogue-choice-0')).toBeVisible();
+      expect(choices.map((c) => c.action)).toEqual(['claimQuest', 'close']);
+      expect(choices[0].questId).toBe(mine!.id);
+      await expect(page.getByTestId('dialogue-choice-0')).toHaveText('Claim reward');
+      await page.getByTestId('dialogue-choice-0').click();
+      claimedInChat = true;
+      break;
     }
     await page.getByTestId('dialogue-advance').click();
   }
-  await expect(box).toHaveCount(0, { timeout: 15_000 }).catch(async () => {
-    while ((await box.count()) > 0) await page.getByTestId('dialogue-advance').click();
-  });
+  expect(claimedInChat).toBe(true);
+  await expect.poll(async () => (await questById(page, mine!.id))?.status).toBe('claimed');
+  await expect.poll(() => coins(page)).toBeGreaterThan(before);
+  expect(await dismissCelebrations(page)).toContain('questClaim');
+  for (let i = 0; i < 6 && (await box.count()) > 0; i++) await page.getByTestId('dialogue-advance').click().catch(() => undefined);
+  await expect(box).toHaveCount(0);
   expect(await readStore<number>(page, 'villagers', `s.friendship[${JSON.stringify(villagerId)}] ?? 0`)).toBeGreaterThan(0);
 
-  // No offer in the chat? Accept one from the Bonus Quests panel instead.
-  if (!accepted) {
+  // A reward that was claimed stays claimed when a task behind it is undone.
+  const coinsClaimed = await coins(page);
+  const countedTask = await page.evaluate((qid) => {
+    const t = window.__tidy as { villagers: { getState: () => { quests: { id: string; countedCompletionIds: string[] }[] } }; quests: { getState: () => { completions: { id: string; taskId: string; reward: { coins: number } }[]; uncompleteTask: (i: string) => boolean } } };
+    const counted = t.villagers.getState().quests.find((x) => x.id === qid)?.countedCompletionIds ?? [];
+    const rec = t.quests.getState().completions.find((c) => counted.includes(c.id));
+    if (!rec) return null;
+    t.quests.getState().uncompleteTask(rec.taskId);
+    return { coins: rec.reward.coins };
+  }, mine!.id);
+  expect(countedTask).not.toBeNull();
+  expect((await questById(page, mine!.id))?.status).toBe('claimed');
+  // Only that task's own reward went back, never the quest reward.
+  await expect.poll(() => coins(page)).toBe(Math.max(0, coinsClaimed - countedTask!.coins));
+
+  // Any other finished quest can be claimed from the Bonus Quests panel (the villager's portrait card).
+  const other = (await quests(page)).find((q) => q.status === 'complete');
+  if (other) {
     await page.getByTestId('menu-btn').click();
     await page.getByTestId('menu-villagerQuests').click();
-    await expect(page.getByTestId('vquests-panel')).toBeVisible();
-    const accept = page.locator('[data-testid^="vquest-accept-"]:not([disabled])').first();
-    await expect(accept).toBeVisible();
-    accepted = ((await accept.getAttribute('data-testid')) ?? '').replace('vquest-accept-', '');
-    await accept.click();
-    await page.keyboard.press('Escape');
+    const beforeOther = await coins(page);
+    await page.getByTestId(`vquest-claim-${other.id}`).click();
+    await expect.poll(async () => (await questById(page, other.id))?.status).toBe('claimed');
+    await expect.poll(() => coins(page)).toBeGreaterThan(beforeOther);
+    expect(await dismissCelebrations(page)).toContain('questClaim');
   }
-  await expect.poll(async () => (await quests(page)).find((q) => q.id === accepted)?.status).toBe('active');
-  const quest = (await quests(page)).find((q) => q.id === accepted)!;
-
-  await satisfy(page, quest);
-  await expect.poll(async () => (await quests(page)).find((q) => q.id === accepted)?.status).toBe('complete');
-
-  // Claim from the Bonus Quests panel.
-  await page.getByTestId('menu-btn').click();
-  await page.getByTestId('menu-villagerQuests').click();
-  const before = await coins(page);
-  await page.getByTestId(`vquest-claim-${accepted}`).click();
-  await expect.poll(async () => (await quests(page)).find((q) => q.id === accepted)?.status).toBe('claimed');
-  await expect.poll(() => coins(page)).toBeGreaterThan(before);
-  const kinds = await dismissCelebrations(page);
-  expect(kinds).toContain('questClaim');
 });

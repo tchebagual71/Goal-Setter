@@ -3,6 +3,7 @@ import { useFrame } from '@react-three/fiber';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { getSettings } from '../../core/settings';
+import { frameGovernor } from '../../core/three/FrameGovernor';
 import { toonMaterial } from '../../core/three/toon';
 import type { IslandId, Season } from '../../core/types';
 import { useGameClock } from '../clock';
@@ -78,8 +79,9 @@ function Water({ data }: { data: IslandData }) {
       foam.current.scale.set(s, 1, s);
     }
     frame.current++;
-    // Waves are subtle: update every other frame to halve the CPU cost.
-    if (frame.current % 2 === 1 || !ref.current) return;
+    // Waves are subtle: update every other frame to halve the CPU cost (every frame at the governor's idle ~30 fps,
+    // so they never drop to 15).
+    if ((frame.current % 2 === 1 && !frameGovernor.throttled) || !ref.current) return;
     const attr = ref.current.geometry.getAttribute('position') as THREE.BufferAttribute;
     const arr = attr.array as Float32Array;
     const amp = built.amp;

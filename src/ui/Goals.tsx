@@ -1,11 +1,11 @@
 /** Goals: big multi-task ambitions that build a permanent landmark when finished. */
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { CONTENT, getIsland, getLandmark } from '../content';
 import { bus } from '../core/events';
 import { ISLAND_IDS, type Goal, type IslandId, type LandmarkDef } from '../core/types';
 import { Button, Panel, StarIcon } from '../core/ui/kit';
 import { isIslandUnlocked, isLandmarkUnlocked, useProgress } from '../progression';
-import { goalProgress, useQuests } from '../quests';
+import { goalProgress, isGoalReady, useQuests } from '../quests';
 import { useToday } from './hooks';
 import { Icon } from './icons';
 import { typingHandlers } from './store';
@@ -50,7 +50,7 @@ export function GoalsView() {
   return (
     <div className="gl-view">
       <div className="gl-intro">
-        <p>Goals are big things made of several tasks. Finish every step and a landmark rises on your island, forever.</p>
+        <p>Goals are big things made of several tasks. Finish every step, say the word, and a landmark rises on your island, forever.</p>
         <Button onClick={() => setCreating(true)}>
           <Icon name="flag" size={18} /> New goal
         </Button>
@@ -87,7 +87,9 @@ function GoalCard({ goal }: { goal: Goal }) {
   const today = useToday();
   const [open, setOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [focusAdder, setFocusAdder] = useState(0);
   const progress = goalProgress(qs, goal.id);
+  const ready = isGoalReady(qs, goal.id);
   const landmark = getLandmark(goal.landmarkId);
   const steps = useMemo(() => qs.tasks.filter((t) => t.goalId === goal.id), [qs.tasks, goal.id]);
   const openSteps = steps.filter((t) => t.status === 'open');
@@ -96,7 +98,7 @@ function GoalCard({ goal }: { goal: Goal }) {
   const islandName = getIsland(goal.islandId).name;
 
   return (
-    <li className={`gl-card${complete ? ' gl-card--complete' : ''}`}>
+    <li className={`gl-card${complete ? ' gl-card--complete' : ''}${ready ? ' gl-card--ready' : ''}`} data-testid="goal-card" data-goal-id={goal.id} data-state={complete ? 'complete' : ready ? 'ready' : 'active'}>
       <button type="button" className="gl-card__head" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
         <LandmarkBadge landmark={landmark} />
         <span className="gl-card__text">
@@ -105,6 +107,10 @@ function GoalCard({ goal }: { goal: Goal }) {
             {complete ? (
               <>
                 <Icon name="sparkle" size={14} /> Built on {islandName}
+              </>
+            ) : ready ? (
+              <>
+                <Icon name="sparkle" size={14} /> Every step done. Ready to build!
               </>
             ) : (
               <>
@@ -119,6 +125,28 @@ function GoalCard({ goal }: { goal: Goal }) {
         </span>
         <Icon name={open ? 'up' : 'down'} size={18} />
       </button>
+      {ready && (
+        <div className="gl-ready" data-testid="goal-ready">
+          <p className="gl-ready__text">
+            You finished every step of “{goal.title}”. Is that everything? Then {landmark?.name ?? 'your landmark'} can rise on {islandName}!
+          </p>
+          <div className="gl-ready__actions">
+            <Button data-testid="goal-build" className="gl-ready__build" onClick={() => useQuests.getState().completeGoal(goal.id)}>
+              <Icon name="sparkle" size={18} /> That’s everything — build it!
+            </Button>
+            <Button
+              variant="secondary"
+              data-testid="goal-add-more"
+              onClick={() => {
+                setOpen(true);
+                setFocusAdder((n) => n + 1);
+              }}
+            >
+              <Icon name="plus" size={16} /> Add more steps
+            </Button>
+          </div>
+        </div>
+      )}
       {open && (
         <div className="gl-card__body">
           {goal.notes && <p className="gl-notes">{goal.notes}</p>}
@@ -134,7 +162,7 @@ function GoalCard({ goal }: { goal: Goal }) {
               <Icon name="check" size={14} /> Done: {doneSteps.map((t) => t.title).join(', ')}
             </p>
           )}
-          {!complete && <StepAdder goalId={goal.id} />}
+          {!complete && <StepAdder goalId={goal.id} focusSignal={focusAdder} />}
           {progress.total === 0 && !complete && <p className="te-hint">Add at least one step to get this goal going.</p>}
           <div className="gl-card__actions">
             {confirmDelete ? (
@@ -166,8 +194,15 @@ function GoalCard({ goal }: { goal: Goal }) {
   );
 }
 
-function StepAdder({ goalId, autoFocus = false }: { goalId: string; autoFocus?: boolean }) {
+function StepAdder({ goalId, autoFocus = false, focusSignal = 0 }: { goalId: string; autoFocus?: boolean; focusSignal?: number }) {
   const [title, setTitle] = useState('');
+  const inputRef = useRef<HTMLInputElement>(null);
+  // "Add more steps" bumps the signal: bring the field into view and focus it.
+  useEffect(() => {
+    if (focusSignal <= 0) return;
+    inputRef.current?.focus();
+    inputRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [focusSignal]);
   const add = () => {
     const t = title.trim();
     if (!t) return;
@@ -187,6 +222,7 @@ function StepAdder({ goalId, autoFocus = false }: { goalId: string; autoFocus?: 
       </label>
       <input
         id={`gl-step-${goalId}`}
+        ref={inputRef}
         className="ti-input"
         placeholder="Add a step…"
         value={title}

@@ -15,6 +15,11 @@ export interface DailySpot {
 }
 
 export const MAX_SPOTS_PER_DAY = 4;
+/**
+ * Spots keep this far from every villager home position (`layout.villagerSpots`, where a villager stands when
+ * idle and returns to at night), so a spot is never under a villager or hidden inside their talk circle.
+ */
+export const VILLAGER_CLEARANCE = 2.6;
 
 function nearObstacle(data: IslandData, x: number, z: number, pad: number): boolean {
   for (const o of data.obstacles) if (Math.hypot(x - o.x, z - o.z) < o.r + pad) return true;
@@ -32,6 +37,7 @@ function landOk(data: IslandData, x: number, z: number, taken: readonly Vec2[]):
   const L = data.layout;
   for (const p of [L.plaza, L.shop, L.dock, L.playerSpawn]) if (Math.hypot(p.x - x, p.z - z) < 3.2) return false;
   for (const s of L.landmarkSlots) if (Math.hypot(s.x - x, s.z - z) < 3.2) return false;
+  for (const v of L.villagerSpots) if (Math.hypot(v.x - x, v.z - z) < VILLAGER_CLEARANCE) return false;
   if (L.home && Math.hypot(L.home.x - x, L.home.z - z) < 4.2) return false;
   for (const t of taken) if (Math.hypot(t.x - x, t.z - z) < 3) return false;
   return true;

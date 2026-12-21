@@ -1,16 +1,28 @@
 /* Celebration overlay. OWNER: juice. Classes prefixed cel-. */
 
-.cel-root {
+/* Stacking: backdrop 80 < confetti canvas 85 (juice/fx/confetti.ts) < card 86. Onboarding stays above at 90. */
+.cel-backdrop {
   position: fixed;
   inset: 0;
   z-index: 80;
+  pointer-events: none;
+  animation: cel-backdrop-in 220ms ease-out both;
+  background: radial-gradient(ellipse at 50% 45%, rgba(255, 246, 220, 0.55), rgba(74, 63, 53, 0.32));
+}
+.cel-backdrop--reduced {
+  animation-name: cel-fade;
+  animation-duration: 260ms;
+}
+
+.cel-root {
+  position: fixed;
+  inset: 0;
+  z-index: 86;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: calc(16px + var(--safe-top)) calc(16px + var(--safe-right)) calc(16px + var(--safe-bottom)) calc(16px + var(--safe-left));
   pointer-events: auto;
-  animation: cel-backdrop-in 220ms ease-out both;
-  background: radial-gradient(ellipse at 50% 45%, rgba(255, 246, 220, 0.55), rgba(74, 63, 53, 0.32));
 }
 
 .cel-dismiss {

@@ -10,7 +10,7 @@ const duck = vi.fn();
 vi.mock('../juice', () => ({ playBabble: (...a: unknown[]) => babble(...a), duckMusic: (on: boolean) => duck(on) }));
 
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { SPECIES, AVATAR_STYLES } from '../core/types';
+import { SPECIES, AVATAR_STYLES, type CompletionRecord } from '../core/types';
 import { inputState } from '../core/input';
 import { useSettings } from '../core/settings';
 import { setFrozenTime } from '../core/time';
@@ -21,12 +21,18 @@ import { DialogueBox } from './DialogueBox';
 import { VillagerQuestsPanel } from './VillagerQuestsPanel';
 import { VillagerFace } from './VillagerPortrait';
 import { SPECIES_SPECS, hatParts } from './model/parts';
-import { FIXTURE_GIFTS, FIXTURE_LINES, FIXTURE_TEMPLATES, fixtureVillager } from './testFixtures';
+import { FIXTURE_GIFTS, FIXTURE_LINES, FIXTURE_TEMPLATES, fixtureRecord, fixtureVillager } from './testFixtures';
+import { BonusQuestSummary } from './BonusQuestSummary';
+import { SpeechBubble } from './SpeechBubble';
+import { MIN_LABEL_CONTRAST, contrastRatio, labelInk } from './contrast';
+import { useUI } from '../core/ui-store';
 
 const villagers = [fixtureVillager()];
+let records: CompletionRecord[] = [];
 
 beforeEach(() => {
   cleanup();
+  records = [];
   setFrozenTime(new Date(2026, 5, 15, 10).getTime());
   setVillagerEnv({
     villagers: () => villagers,
@@ -36,6 +42,8 @@ beforeEach(() => {
     isUnlocked: () => true,
     openTasks: () => [],
     tasksToday: () => 0,
+    completionsOn: (day) => records.filter((r) => r.dayKey === day),
+    taskById: () => null,
     streak: () => 1,
     playerName: () => 'Ada',
     hour: () => 10,
@@ -49,7 +57,8 @@ beforeEach(() => {
 afterAll(() => setFrozenTime(null));
 
 describe('DialogueBox', () => {
-  it('shows lines, advances, offers choices, blocks input and ducks music', () => {
+  it('shows lines, advances, offers the claim, blocks input and ducks music', () => {
+    records = [1, 2, 3, 4].map(() => fixtureRecord({ category: 'health' }));
     render(<DialogueBox />);
     expect(screen.queryByTestId('dialogue-box')).toBeNull();
     act(() => useVillagers.getState().startTalk('v_test'));
@@ -60,15 +69,50 @@ describe('DialogueBox', () => {
     while (!screen.queryByTestId('dialogue-choice-0') && guard++ < 10) {
       fireEvent.click(screen.getByTestId('dialogue-advance'));
     }
-    expect(screen.getByTestId('dialogue-choice-0').textContent).toBe('Accept');
+    expect(screen.getByTestId('dialogue-choice-0').textContent).toBe('Claim reward');
     fireEvent.click(screen.getByTestId('dialogue-choice-0'));
-    expect(useVillagers.getState().quests.some((q) => q.status === 'active')).toBe(true);
+    expect(useVillagers.getState().quests.some((q) => q.status === 'claimed')).toBe(true);
     act(() => {
       fireEvent.keyDown(window, { key: 'Escape' });
     });
     expect(screen.queryByTestId('dialogue-box')).toBeNull();
     expect(inputState.blocked).toBe(false);
     expect(duck).toHaveBeenLastCalledWith(false);
+  });
+
+  it('a quest in progress is explained without any accept button', () => {
+    render(<DialogueBox />);
+    act(() => useVillagers.getState().startTalk('v_test'));
+    let guard = 0;
+    while (screen.queryByTestId('dialogue-box') && guard++ < 12) {
+      expect(screen.queryByTestId('dialogue-choice-0')).toBeNull();
+      fireEvent.click(screen.getByTestId('dialogue-advance'));
+    }
+    expect(screen.queryByTestId('dialogue-box')).toBeNull();
+    expect(useVillagers.getState().quests[0].status).toBe('active');
+  });
+
+  it('name tag and bubble name use an ink that is readable on the accent', () => {
+    const rgb = (hex: string) => {
+      const n = parseInt(hex.slice(1), 16);
+      return `rgb(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255})`;
+    };
+    for (const accent of ['#ffffff', '#fdf6e9', '#4a4f55']) {
+      cleanup();
+      const def = fixtureVillager({ colors: { body: '#c99a6b', accent, eyes: '#3a2a22' } });
+      setVillagerEnv({ villagers: () => [def], lines: () => FIXTURE_LINES, templates: () => [], completionsOn: () => [], taskById: () => null, isUnlocked: () => true, openTasks: () => [], tasksToday: () => 0, streak: () => 1, playerName: () => 'Ada', hour: () => 10, season: () => 'summer', random: mulberry32(5) });
+      render(<DialogueBox />);
+      act(() => useVillagers.getState().startTalk('v_test'));
+      const tag = screen.getByTestId('dialogue-box').querySelector('.dlg-tag') as HTMLElement;
+      expect(tag.style.color).toBe(rgb(labelInk(accent).color));
+      expect(contrastRatio(labelInk(accent).color, accent)).toBeGreaterThanOrEqual(MIN_LABEL_CONTRAST);
+      expect(tag.classList.contains('dlg-tag--ink')).toBe(accent !== '#4a4f55');
+      act(() => useVillagers.getState().endTalk());
+      cleanup();
+      render(<SpeechBubble def={def} text="Hello!" />);
+      const name = screen.getByTestId('villager-bubble').querySelector('.vl-bubble__name') as HTMLElement;
+      expect(name.style.color).toBe(rgb(labelInk(accent).color));
+    }
   });
 
   it('types with babble at normal speed and completes instantly on tap', () => {
@@ -94,13 +138,18 @@ describe('DialogueBox', () => {
 });
 
 describe('VillagerQuestsPanel', () => {
-  it('lists offers, accepts, and claims ready quests', () => {
+  it('lists today\'s quests with progress and no accept step, then claims a ready one', () => {
+    records = [fixtureRecord({ category: 'health' })];
     useVillagers.getState().refreshDaily();
     render(<VillagerQuestsPanel />);
     expect(screen.getByTestId('vquests-panel')).toBeTruthy();
     const q = useVillagers.getState().quests[0];
-    fireEvent.click(screen.getByTestId(`vquest-accept-${q.id}`));
-    expect(useVillagers.getState().quests[0].status).toBe('active');
+    expect(document.querySelector('[data-testid^="vquest-accept-"]')).toBeNull();
+    const card = screen.getByTestId('vquest-card');
+    expect(card.getAttribute('data-status')).toBe('active');
+    expect(screen.getByTestId('vquest-progress').textContent).toBe(`${q.progress}/${q.target}`);
+    expect(q.progress).toBe(1); // the task done before the quest existed
+    expect(screen.queryByTestId(`vquest-claim-${q.id}`)).toBeNull();
     act(() => useVillagers.setState({ quests: [{ ...useVillagers.getState().quests[0], status: 'complete', progress: q.target }] }));
     fireEvent.click(screen.getByTestId(`vquest-claim-${q.id}`));
     expect(useVillagers.getState().quests[0].status).toBe('claimed');
@@ -109,6 +158,30 @@ describe('VillagerQuestsPanel', () => {
   it('shows an empty state', () => {
     render(<VillagerQuestsPanel />);
     expect(screen.getByText(/No bonus quests right now/)).toBeTruthy();
+  });
+});
+
+describe('BonusQuestSummary', () => {
+  it('renders nothing without quests', () => {
+    const { container } = render(<BonusQuestSummary />);
+    expect(container.innerHTML).toBe('');
+  });
+
+  it('lists tracked quests with progress and opens the Bonus Quests panel', () => {
+    records = [fixtureRecord({ category: 'health' })];
+    useVillagers.getState().refreshDaily();
+    render(<BonusQuestSummary />);
+    const q = useVillagers.getState().quests[0];
+    const row = screen.getByTestId('vquest-summary-item');
+    expect(row.getAttribute('data-status')).toBe('active');
+    expect(row.textContent).toContain(`1/${q.target}`);
+    expect(row.textContent).toContain(q.title);
+    act(() => useVillagers.setState({ quests: [{ ...q, status: 'complete', progress: q.target }] }));
+    expect(screen.getByTestId('vquest-summary-item').textContent).toContain('Claim!');
+    useUI.getState().closeAll();
+    fireEvent.click(screen.getByTestId('vquest-summary-item'));
+    expect(useUI.getState().panel).toBe('villagerQuests');
+    useUI.getState().closeAll();
   });
 });
 

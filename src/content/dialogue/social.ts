@@ -3,11 +3,11 @@ import type { LineTable } from './types';
 
 export const SOCIAL_LINES: LineTable = {
   questOffer: [
-    'Psst, {player}! I have a little challenge for you, if you want it.',
-    'I had an idea! Want to try a bonus quest today? No pressure!',
-    'Would you help me with something? It is mostly about doing your own stuff, ha!',
+    'Psst, {player}! I have a little challenge going for you today.',
+    'I had an idea! A bonus quest for today. No pressure at all!',
+    'I am cheering for something today. It is mostly about doing your own stuff, ha!',
     'Ooh, I have a quest! It comes with a treat at the end.',
-    'Fancy a mini challenge? Only if it sounds fun to you.'
+    'I thought up a mini challenge! It counts by itself, so only if it sounds fun to you.'
   ],
   questProgress: [
     'Only {count} to go! You are getting so close.',

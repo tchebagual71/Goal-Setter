@@ -1,14 +1,14 @@
 /** Quick-add: the 2-tap way to put a real task into the quest log. */
 import { useEffect, useRef, useState } from 'react';
 import { bus } from '../core/events';
-import { todayKey } from '../core/time';
+import { addDays, todayKey } from '../core/time';
 import { TASK_CATEGORIES, type Task, type TaskCategory, type TaskDraft, type TaskSize } from '../core/types';
 import { Button, Panel } from '../core/ui/kit';
 import { useUI } from '../core/ui-store';
 import { useQuests } from '../quests';
 import { CATEGORY_LABEL, SIZE_LABEL } from './hooks';
-import { CATEGORY_ICON, Icon } from './icons';
-import { typingHandlers, useUILocal, useUIPrefs } from './store';
+import { CATEGORY_ICON, Icon, type IconName } from './icons';
+import { typingHandlers, useUILocal, useUIPrefs, type QuickAddDue } from './store';
 
 export const SUGGESTIONS: { title: string; category: TaskCategory }[] = [
   { title: 'Drink a glass of water', category: 'health' },
@@ -20,6 +20,12 @@ export const SUGGESTIONS: { title: string; category: TaskCategory }[] = [
 ];
 
 const MAX_TITLE = 120;
+
+/** Optional due-date chips; at most one is on (tapping the active one turns it off). */
+const DUE_CHIPS: { id: Exclude<QuickAddDue, 'none'>; label: string; icon: IconName }[] = [
+  { id: 'today', label: 'Due today', icon: 'calendar' },
+  { id: 'tomorrow', label: 'Tomorrow', icon: 'sun' }
+];
 
 export interface QuickAddFormProps {
   /** Called after each successful add. */
@@ -40,7 +46,7 @@ export function QuickAddForm({ onAdded, allowMore = true, submitLabel = 'Add', s
   const [category, setCategory] = useState<TaskCategory | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pulse, setPulse] = useState(0);
-  const today = useUIPrefs((s) => s.quickAddToday);
+  const due = useUIPrefs((s) => s.quickAddDue);
   const setPrefs = useUIPrefs((s) => s.setPrefs);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -60,7 +66,7 @@ export function QuickAddForm({ onAdded, allowMore = true, submitLabel = 'Add', s
   const buildDraft = (t: string): TaskDraft => ({
     title: t,
     size,
-    dueDate: today ? todayKey() : null,
+    dueDate: due === 'today' ? todayKey() : due === 'tomorrow' ? addDays(todayKey(), 1) : null,
     ...(category ? { category } : {})
   });
 
@@ -176,16 +182,22 @@ export function QuickAddForm({ onAdded, allowMore = true, submitLabel = 'Add', s
               </button>
             ))}
           </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={today}
-            className={`qa-today${today ? ' is-on' : ''}`}
-            onClick={() => setPrefs({ quickAddToday: !today })}
-          >
-            <Icon name="calendar" size={16} />
-            Due today
-          </button>
+          <div className="qa-due" role="group" aria-label="Due date">
+            {DUE_CHIPS.map((d) => (
+              <button
+                key={d.id}
+                type="button"
+                role="switch"
+                aria-checked={due === d.id}
+                data-testid={`quickadd-due-${d.id}`}
+                className={`qa-today${due === d.id ? ' is-on' : ''}`}
+                onClick={() => setPrefs({ quickAddDue: due === d.id ? 'none' : d.id })}
+              >
+                <Icon name={d.icon} size={16} />
+                {d.label}
+              </button>
+            ))}
+          </div>
           {allowMore && (
             <Button variant="ghost" small data-testid="quickadd-more" onClick={moreDetails}>
               More details

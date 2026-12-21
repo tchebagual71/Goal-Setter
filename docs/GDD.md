@@ -34,7 +34,8 @@ any existing game's assets, characters, logos or layouts.
  explore, decorate, dress up  ◄── spend coins (shop) / claim star unlocks (islands, villagers, landmarks, tools)
 ```
 
-Big goals (a set of tasks) build a **permanent landmark** on an island when all their tasks are done.
+Big goals (a set of tasks) build a **permanent landmark** on an island once all their tasks are done and the
+player says "that's everything — build it!".
 
 ## 3. Setting & tone
 
@@ -59,25 +60,41 @@ Voice: warm, playful, encouraging, short sentences. Villagers celebrate effort, 
 
 **Task fields:** title, notes, due date (optional), category (home, work, health, learning, social,
 errands, creative, self-care), size **S / M / L**, optional recurrence (daily, weekdays, weekly on chosen
-weekdays, monthly; every N), optional subtasks, optional goal, pinned flag.
+weekdays, monthly; every N), optional subtasks, optional goal, a sticky "Next up" pin, and an optional
+"today" pin for one specific day.
 
 **Recurring tasks:** completing one records the completion and creates the next occurrence with the next
 due date (based on the due date, or today if none/overdue). Undo removes the spawned occurrence.
 
 **Goals:** a title, notes, the landmark to build and the island to build it on. Tasks are attached to a goal.
-A goal completes when it has at least one task and all its tasks are done → `goal:completed` → landmark built
-with a ceremony. Undoing a goal task reopens the goal, but the landmark and the one-time reward stay
-(never punish); re-completing doesn't pay twice.
+When a goal has at least one task and all its tasks are done it becomes **ready**: the goal card celebrates
+and offers **"That's everything — build it!"** next to **"Add more steps"**. Only that confirmation completes
+the goal → `goal:completed` → landmark built with a ceremony. (A goal never completes on its own, so a
+one-step goal can't be farmed and a goal is never closed before the player has listed everything.) Undoing a
+task of a built goal reopens the goal, but the landmark and the one-time reward stay (never punish);
+confirming again doesn't pay twice.
 
-**Quest log tabs:** Today (due today, overdue, pinned, and undated open tasks), Upcoming, All, Goals, Done
-(today + history, each with an uncheck/undo). Category filter chips. Overdue tasks are shown in soft orange
-with "ready when you are".
+**Quest log tabs:** Today, Anytime, Upcoming, All, Goals, Done (today + history, each with an uncheck/undo).
+Category filter chips. Overdue tasks are shown in soft orange with "ready when you are".
+
+- **Today** is only what is due today, overdue, or pinned for today. Under it sits a short preview of Anytime
+  (5 rows, "See all") so every task stays two taps from done.
+- **Anytime** holds every open task with no date: no date, no rush. It is not a backlog to feel bad about.
+- **Pin for today:** any task can be pinned for today. The pin belongs to that day; tomorrow it has simply
+  lapsed and the task is back where it was, with no "missed" wording anywhere.
+- **Pick up to 3 for today:** on a day where Today is empty and Anytime is not, opening the quest log offers
+  a small card to choose up to three Anytime tasks to pin. "Not today" dismisses it; either way it does not
+  come back that day.
+- **Snooze / reschedule without the editor:** each task row has a "more" button (long-press on touch) with
+  Today (pin) / Not today, Tomorrow, Next week, Clear date and Edit. Every move shows a toast with
+  "Put back". Everything is keyboard operable.
 
 **Two-tap rule:**
 - Add: tap the floating **+** → quick-add sheet with the title field focused → type → tap **Add** (or Enter).
-  Quick-add offers optional size chips and "Today" toggle inline; full editor reachable via "More details".
+  Quick-add offers optional size chips and "Due today" / "Tomorrow" chips inline; full editor reachable via
+  "More details".
 - Complete: tap the **quest log** button → tap a task's checkbox. Also: the HUD "next up" chip has a
-  checkbox (1 tap).
+  checkbox (1 tap); it shows the pinned task, else the first Today task, else the first Anytime task.
 - Undo: the completion toast has **Undo** (6 s); any done task can be unchecked from the Done tab.
 
 ## 5. Rewards & economy
@@ -101,7 +118,8 @@ Bonuses (each listed as a line in the celebration):
 - **Overdue cleared:** +10 coins, +5 XP ("Better late than great!" positive framing).
 - **Subtasks:** +2 coins per completed subtask (max +10).
 - **Goal step:** +5 coins, +5 XP when the task belongs to a goal.
-- **Goal complete:** +100 coins, +5 stars, +100 XP (once per goal) — emitted on `goal:completed`.
+- **Goal complete:** +100 coins, +5 stars, +100 XP (once per goal) — emitted on `goal:completed`, i.e. when
+  the player confirms "build it".
 - **Rare drop:** chance S 6 %, M 12 %, L 20 % (+5 % on the first task of the day). Rarity weights:
   common 50, uncommon 30, rare 14, epic 5, legendary 1. Picks an item whose `sources` include `drop`.
 
@@ -145,6 +163,18 @@ seeded by day), Furniture, Outfits, Tools, Seasonal. Prices 40–1200 coins.
 persist and are obstacles. Indoor pieces (furniture, decor, lighting, collectibles) go in the player's home;
 garden pieces (outdoor items) go in an island's decor area; plants and standing wall pieces go in either.
 Picking a piece in the wrong place answers with a friendly nudge, never an error.
+
+**Star Blossoms** (past the last node): the tree never runs out. After the last fixed node (200★), every
+25 lifetime stars opens one **Star Blossom**, claimed in the Star Tree as a choice of **one reward out of three**.
+The rewards are the 24-piece *Starbloom* set (furniture, decor and lighting, garden pieces and plants, outfit
+pieces) that cannot be bought, dropped or gifted; a blossom never offers something already chosen, and the same
+three are offered however often the panel is reopened. When fewer than three keepsakes are left a 400-coin bundle
+joins the choice, and once the set is complete every blossom pays the bundle, so there is always a next one.
+Past 200★ the Star Tree keeps a line pinned at the top ("12★ to your next Star Blossom") and shows the next
+blossom with a progress bar; it never says "everything unlocked". Blossoms waiting to be claimed light the same
+menu badge and toast as any unlock, and claiming one gets a celebration card revealing the keepsake.
+Blossoms count the highest star total ever reached: undoing a completion never takes a blossom or its reward
+back, and earning those stars again never grants the same blossom twice.
 
 ### 6.1 Home
 
@@ -197,12 +227,23 @@ friendship unlocks extra lines and more generous gift odds.
 **Reactions:** on every completion the nearest villager on the island hops, plays a happy emote, and shows a
 speech bubble line (`taskCompleted`, `bigTaskCompleted` for L, `streak`, `comboHigh`, `overdueCleared`...).
 
-**Bonus quests:** each unlocked villager may offer one quest per day (max 3 active). Quests *wrap real tasks*:
-"Finish 3 tasks today", "Clear something overdue", "Do 2 health tasks", "Complete an L task", "Do a task
+**Bonus quests:** each unlocked villager may have one quest per day (max 3 open at once; up to 3 start by
+themselves each morning, others when you chat with a villager who has none). Quests *wrap real tasks*:
+"Finish 3 tasks today", "Clear something overdue", "Do 2 health tasks", "Complete 1 big task", "1 task
 before noon", "Finish a task with subtasks", "Make progress on a goal", "Reach a 4-task combo".
-Progress updates from `task:completed`, reverts on `task:uncompleted`. Completed → claim from the villager
-or the Bonus Quests panel for coins/stars (+chance of an item). Unclaimed quests expire at day end, but a
-completed one stays claimable for 3 more days.
+**There is nothing to accept.** A quest counts by itself from the start of the day: every matching task
+finished today counts, also the ones done before the player ever talked to the villager, so doing your
+tasks first and visiting later is never a mistake. Undoing a task takes exactly that task's credit back
+(a finished quest reopens if it falls below its target). Talking to the villager shows the progress
+("already at 1/2 today") and, once the quest is done, offers **Claim reward**: the reward (coins/stars,
++chance of an item) is handed over at that moment, by the villager or from the Bonus Quests panel, never
+silently. A claimed reward stays claimed whatever is undone afterwards. Unfinished quests simply end with
+the day (no message, nothing lost); a finished one stays claimable for 3 more days.
+The Bonus Quests panel (Island Menu) lists today's quests with their progress without walking anywhere.
+
+**Readability:** villager name tags pick dark or white text by contrast with the villager's accent colour
+(at least 4.5:1). Reaction bubbles are as wide as their text (up to 264 px), stay on screen and move out
+from under toasts.
 
 ## 8. World
 
@@ -230,7 +271,8 @@ cheer (on completion), wave (on talk), sit. **Wardrobe** panel: owned outfit ite
 
 - **HUD** (top): coins, stars, level ring; right: clock + season icon, streak flame (with grace pip), combo
   counter when ≥ 2 today. **Next-up chip** under it with a checkbox.
-- **Bottom right:** big **+** (quick-add) and **Quest Log** button with today's count badge.
+- **Bottom right:** big **+** (quick-add) and **Quest Log** button with today's count badge (Today only:
+  due, overdue or pinned; never the Anytime pile).
 - **Bottom left:** virtual joystick on touch devices.
 - **Contextual action button** (Talk / Shop / Travel / Use tool) when near something.
 - **Menu** (top-left button): Wardrobe, Shop, Catalog, Decorate, Star Tree, Travel, Bonus Quests, Stats,
@@ -240,7 +282,8 @@ cheer (on completion), wave (on talk), sit. **Wardrobe** panel: owned outfit ite
   task (suggestion chips) → complete it → celebration → claim your first star unlock hint.
 - **Settings:** volumes (master/music/sfx/voice), haptics, motion (auto/full/reduced), hemisphere, graphics
   quality, text speed, export save, import save, restore backup, reset game (confirm).
-- **Stats:** tasks done (today/week/all), best streak, by category, goals completed.
+- **Stats:** tasks done (today/week/all), best streak, by category, goals completed, level, lifetime stars,
+  and coins earned from every source (tasks, goals, level-ups; never shown below the wallet balance).
 
 Accessibility: every control is a real button with a label; focus rings; panels trap focus and close on
 Escape; color is never the only signal (icons + text); reduced motion disables screen shake/confetti bursts
@@ -274,4 +317,4 @@ cached, no per-frame React state updates (mutable refs + `useFrame`), geometry c
 ## 13. Content targets
 
 8 islands · 20 villagers · 150+ items (≥ 50 outfit pieces, ≥ 70 furniture/decor/plants/lighting,
-6 tools, ≥ 20 collectibles) · 8+ landmarks · 300+ dialogue lines · 16+ villager quest templates.
+6 tools, ≥ 20 collectibles, 24 Star Blossom exclusives) · 8+ landmarks · 300+ dialogue lines · 16+ villager quest templates.

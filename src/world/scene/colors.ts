@@ -60,11 +60,13 @@ export function propTint(type: PropType, def: IslandDef, flowers: readonly strin
       out.set(pickIn(greens(def), t)).offsetHSL(0, 0.05, jitter);
       return seasonal(out, s, t, true);
     case 'blossom': {
-      const pink = pickIn(blossoms(def), t);
-      if (s === 'spring') return out.set(pink).offsetHSL(0, 0.05, 0.03 + jitter);
-      if (s === 'summer') return out.set(pink).lerp(tmp2.set(pickIn(greens(def), t)), 0.55);
-      if (s === 'autumn') return out.set(pickIn(AUTUMN, t)).lerp(tmp2.set(pink), 0.2);
-      return out.set('#f3e6ee').offsetHSL(0, 0, jitter);
+      // Blossom trees are the island's signature: they stay pink all year and only shift a little with the season
+      // (lerping toward the foliage green, as summer used to, turns pink into grey).
+      out.set(pickIn(blossoms(def), t));
+      if (s === 'spring') return out.offsetHSL(0, 0.05, 0.03 + jitter);
+      if (s === 'summer') return out.offsetHSL(-0.012, 0.06, -0.02 + jitter);
+      if (s === 'autumn') return out.lerp(tmp2.set(pickIn(AUTUMN, t)), 0.16).offsetHSL(0, 0, jitter);
+      return out.lerp(tmp2.set('#f6eaf1'), 0.4).offsetHSL(0, 0, jitter);
     }
     case 'tuft': {
       out.set(def.palette.grassAlt).offsetHSL(0, 0.05, -0.08 + jitter);

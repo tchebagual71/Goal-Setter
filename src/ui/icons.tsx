@@ -53,7 +53,8 @@ export type IconName =
   | 'people'
   | 'basket'
   | 'catalog'
-  | 'bolt';
+  | 'bolt'
+  | 'more';
 
 const S = { fill: 'none', stroke: 'currentColor', strokeWidth: 2.2, strokeLinecap: 'round', strokeLinejoin: 'round' } as const;
 
@@ -280,7 +281,14 @@ const PATHS: Record<IconName, ReactNode> = {
       <path d="M8 3.5v17M11 8h5.5M11 12h5.5" />
     </g>
   ),
-  bolt: <path {...S} d="M13 3L5 13.5h6L10 21l8-10.5h-6z" />
+  bolt: <path {...S} d="M13 3L5 13.5h6L10 21l8-10.5h-6z" />,
+  more: (
+    <g fill="currentColor">
+      <circle cx="5" cy="12" r="2.1" />
+      <circle cx="12" cy="12" r="2.1" />
+      <circle cx="19" cy="12" r="2.1" />
+    </g>
+  )
 };
 
 export interface IconProps {

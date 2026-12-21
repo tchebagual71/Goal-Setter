@@ -6,12 +6,16 @@
 import { create } from 'zustand';
 import { inputState } from '../core/input';
 import { markDirty, registerSlice } from '../core/save';
+import { isValidDayKey } from '../core/time';
 import { TASK_CATEGORIES, type TaskCategory, type TaskDraft } from '../core/types';
 import { useUI } from '../core/ui-store';
 
-export const QUESTLOG_TABS = ['today', 'upcoming', 'all', 'goals', 'done'] as const;
+export const QUESTLOG_TABS = ['today', 'anytime', 'upcoming', 'all', 'goals', 'done'] as const;
 export type QuestLogTab = (typeof QUESTLOG_TABS)[number];
 export type CategoryFilter = TaskCategory | 'all';
+export const QUICK_ADD_DUE = ['none', 'today', 'tomorrow'] as const;
+/** The due-date chip selected in quick-add. */
+export type QuickAddDue = (typeof QUICK_ADD_DUE)[number];
 
 export interface UIPrefs {
   questLogTab: QuestLogTab;
@@ -20,8 +24,10 @@ export interface UIPrefs {
   onboardingStep: number;
   /** Task created during onboarding step 3. */
   onboardingTaskId: string | null;
-  /** Quick-add "Today" toggle remembers its last state. */
-  quickAddToday: boolean;
+  /** Quick-add "Due today" / "Tomorrow" chips remember their last state. */
+  quickAddDue: QuickAddDue;
+  /** Day key on which the "Pick up to 3 for today" card was answered (picked or skipped): it stays away that day. */
+  pickTodayHandledDay: string | null;
   dismissedHints: string[];
 }
 
@@ -32,7 +38,8 @@ export const DEFAULT_PREFS: UIPrefs = {
   categoryFilter: 'all',
   onboardingStep: 0,
   onboardingTaskId: null,
-  quickAddToday: false,
+  quickAddDue: 'none',
+  pickTodayHandledDay: null,
   dismissedHints: []
 };
 
@@ -53,7 +60,8 @@ function pickPrefs(s: UIPrefs): UIPrefs {
     categoryFilter: s.categoryFilter,
     onboardingStep: s.onboardingStep,
     onboardingTaskId: s.onboardingTaskId,
-    quickAddToday: s.quickAddToday,
+    quickAddDue: s.quickAddDue,
+    pickTodayHandledDay: s.pickTodayHandledDay,
     dismissedHints: s.dismissedHints
   };
 }
@@ -71,7 +79,10 @@ export function sanitizePrefs(data: unknown): UIPrefs {
     out.onboardingStep = Math.max(0, Math.min(ONBOARDING_STEPS - 1, Math.floor(d.onboardingStep)));
   }
   if (typeof d.onboardingTaskId === 'string') out.onboardingTaskId = d.onboardingTaskId;
-  if (typeof d.quickAddToday === 'boolean') out.quickAddToday = d.quickAddToday;
+  if (typeof d.quickAddDue === 'string' && (QUICK_ADD_DUE as readonly string[]).includes(d.quickAddDue)) out.quickAddDue = d.quickAddDue as QuickAddDue;
+  // Saves from before the Tomorrow chip stored a boolean "Today" toggle.
+  else if (d.quickAddToday === true) out.quickAddDue = 'today';
+  if (isValidDayKey(d.pickTodayHandledDay)) out.pickTodayHandledDay = d.pickTodayHandledDay;
   if (Array.isArray(d.dismissedHints)) out.dismissedHints = d.dismissedHints.filter((x): x is string => typeof x === 'string');
   return out;
 }

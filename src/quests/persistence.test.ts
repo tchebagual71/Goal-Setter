@@ -1,6 +1,7 @@
 import { applySaveFile, buildSaveFile, getRegisteredSliceKeys } from '../core/save';
 import { addDays, dayKeyToMs, setFrozenTime } from '../core/time';
 import { hydrateQuests, resetQuests, serializeQuests, setDropTableSource, setQuestsRng, useQuests } from './store';
+import { isGoalReady } from './selectors';
 import { scriptedRng } from './test-helpers';
 
 const DAY = '2024-06-03';
@@ -26,7 +27,7 @@ describe('quests persistence', () => {
   it('round-trips through the save file (JSON)', () => {
     const g = q().addGoal({ title: 'Garden', landmarkId: 'lm', islandId: 'mossy-hollow' });
     const a = q().addTask({ title: 'Dig', goalId: g.id, subtasks: [{ title: 'gloves', done: true }], recurrence: { kind: 'weekly', interval: 1, daysOfWeek: [1, 3] } });
-    q().addTask({ title: 'Plant', dueDate: addDays(DAY, 2), size: 'L', category: 'creative', pinned: true });
+    q().addTask({ title: 'Plant', dueDate: addDays(DAY, 2), size: 'L', category: 'creative', pinned: true, pinnedDay: DAY });
     q().completeTask(a.id);
     const snapshot = serializeQuests();
     const json = JSON.stringify(buildSaveFile());
@@ -34,6 +35,29 @@ describe('quests persistence', () => {
     expect(q().tasks).toHaveLength(0);
     applySaveFile(JSON.parse(json));
     expect(serializeQuests()).toEqual(snapshot);
+  });
+
+  it('old saves: completed goals stay completed, day pins are optional and validated', () => {
+    hydrateQuests({
+      tasks: [
+        { id: 'a', title: 'Old step', status: 'done', completedAt: 5, goalId: 'built' },
+        { id: 'b', title: 'Step', status: 'done', completedAt: 6, goalId: 'open' },
+        { id: 'c', title: 'Pinned', pinnedDay: DAY },
+        { id: 'd', title: 'Bad pin', pinnedDay: '2024-13-40' }
+      ],
+      goals: [
+        { id: 'built', title: 'Built', landmarkId: 'lm', islandId: 'sprout-cove', status: 'complete', completedAt: 9, rewardClaimed: true },
+        { id: 'open', title: 'Open', landmarkId: 'lm', islandId: 'sprout-cove', status: 'active' }
+      ]
+    });
+    expect(q().goals.find((g) => g.id === 'built')).toMatchObject({ status: 'complete', completedAt: 9, rewardClaimed: true });
+    expect(isGoalReady(q(), 'built')).toBe(false);
+    // An active goal whose steps are all done waits for the player's confirmation.
+    expect(q().goals.find((g) => g.id === 'open')).toMatchObject({ status: 'active', rewardClaimed: false });
+    expect(isGoalReady(q(), 'open')).toBe(true);
+    expect(q().tasks.find((t) => t.id === 'c')?.pinnedDay).toBe(DAY);
+    expect('pinnedDay' in q().tasks.find((t) => t.id === 'd')!).toBe(false);
+    expect('pinnedDay' in q().tasks.find((t) => t.id === 'a')!).toBe(false);
   });
 
   it('hydrate tolerates malformed data and drops bad entries', () => {

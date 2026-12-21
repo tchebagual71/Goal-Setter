@@ -95,18 +95,25 @@ interface QuestsState {
   addTask(draft: TaskDraft): Task;                         // emits task:added
   updateTask(id, patch): void;                             // emits task:updated
   deleteTask(id): void;                                    // emits task:deleted (completions kept)
-  completeTask(id): CompletionRecord | null;               // computes reward, commits, emits task:completed (+goal:completed, streak:changed)
-  uncompleteTask(id): boolean;                             // undo latest completion of that task; emits task:uncompleted (+goal:reopened)
+  completeTask(id): CompletionRecord | null;               // computes reward, commits, emits task:completed, streak:changed (never goal:completed)
+  uncompleteTask(id): boolean;                             // undo latest completion of that task; emits task:uncompleted (+goal:reopened if the goal was complete)
   undoLastCompletion(): boolean;
   toggleSubtask(taskId, subtaskId): void;                  // emits subtask:toggled
   reorderTask(id, toIndex): void;
   addGoal(draft: GoalDraft): Goal;                         // emits goal:added
   updateGoal(id, patch): void;
+  completeGoal(id): boolean;                               // player's explicit "build it": only for a ready goal; emits goal:completed
   deleteGoal(id, deleteTasks: boolean): void;              // tasks detach (goalId=null) unless deleteTasks
 }
 // selectors (pure, take state):
 export function selectOpenTasks(s): Task[];
-export function selectTodayTasks(s, today?: DayKey): Task[]; // overdue + due today + pinned + undated open
+export function selectTodayTasks(s, today?: DayKey): Task[]; // overdue + due today + pinned for today (NOT undated tasks)
+export function selectAnytimeTasks(s, today?: DayKey): Task[]; // open, no due date, not pinned for today
+export function isPinnedToday(task, today?): boolean;        // task.pinnedDay === today, or the sticky `pinned` flag
+export function isForToday(task, today?): boolean;
+export function isGoalReady(s, goalId): boolean;             // active, ≥ 1 step, every step done (derived, not stored)
+export function selectReadyGoals(s): Goal[];
+export function snoozePatch(action: SnoozeAction, today?): TaskPatch; // 'pinToday' | 'unpinToday' | 'tomorrow' | 'nextWeek' | 'clearDate'
 export function selectUpcomingTasks(s, today?): Task[];
 export function selectDoneTasks(s): Task[];
 export function selectOverdue(s, today?): Task[];
@@ -193,16 +200,20 @@ interface VillagersState {
   lastTalkDay: Record<VillagerId, DayKey>;
   talkingTo: VillagerId | null;
   dialogue: { villagerId: VillagerId; lines: string[]; index: number; choices?: DialogueChoice[] } | null;
-  acceptQuest(id: string): void;
-  claimQuest(id: string): void;              // emits villagerQuest:claimed + reward:grant
+  claimQuest(id: string): void;              // only for status 'complete'; emits villagerQuest:claimed + reward:grant
+  refreshDaily(): void;                      // expire, start today's quests (once a day), credit today's completions
+  syncQuests(): void;                        // re-credit today's completions to today's quests (idempotent)
   startTalk(id: VillagerId): void;
   advanceDialogue(): void;
   endTalk(): void;
 }
 export function Villagers(): JSX.Element;               // r3f: unlocked villagers on current island (+ reaction bubbles)
 export function VillagerModel(props: { def: VillagerDef; anim?: 'idle' | 'walk' | 'hop' | 'talk' | 'sleep' }): JSX.Element;
-export function DialogueBox(): JSX.Element;             // DOM: typewriter + babble, choices (accept quest, etc.)
-export function VillagerQuestsPanel(): JSX.Element;     // Panel: active/offered/claimable quests
+export function DialogueBox(): JSX.Element;             // DOM: typewriter + babble, choices (claim reward / later)
+export function VillagerQuestsPanel(): JSX.Element;     // Panel: ready-to-claim quests + today's quests with progress
+export function BonusQuestSummary(): JSX.Element | null; // DOM: compact list of the same quests for other surfaces; null when none
+export function selectTrackedQuests(s, today?: DayKey): VillagerQuest[]; // ready to claim first, then today's in progress
+export function labelInk(background: string): { color: string; dark: boolean; contrast: number }; // readable text on an accent
 export function VillagerPortrait(props: { villagerId: VillagerId; size?: number }): JSX.Element; // DOM SVG face
 export function startTalk(id: VillagerId): void;
 export function claimableQuestCount(): number;
@@ -212,6 +223,23 @@ export function initVillagers(): void;
 Villagers call `setNearby({kind:'villager', id}, dist)` each frame-ish (throttled) for the closest villager within 2.2 m.
 Unlocked villagers = `progression.isVillagerUnlocked(id)`.
 Dialogue sound: `juice.playBabble(char, voice)` per typed character (throttled).
+
+**Bonus quests are tracked automatically; there is no accept step.** A quest is created with status `'active'`
+(daily for up to 3 villagers on `save:loaded` / `day:changed`; for a villager who has none when talked to or when
+they move in, while fewer than `MAX_ACTIVE_QUESTS` = 3 are open) and from that moment counts every matching
+completion of its day, **including the ones recorded before it existed or before the player met the villager**
+(`syncDay` reads `useQuests().completions` of today through the quests index). `progress = min(target,
+countedCompletionIds.length)`; completions beyond the target are remembered, so undo is exact. `'active'` →
+`'complete'` when the target is reached (`villagerQuest:completed`, toast with a Claim action) and back to `'active'`
+if an undo drops it below. The reward is granted only by `claimQuest` (dialogue choice "Claim reward" or the panel's
+Claim button) → `'claimed'`; a claimed quest is never changed again, whatever is undone later. Unfinished quests end
+with their day (`'expired'`, silently); a complete one stays claimable for 3 more days.
+Status `'offered'` and the event `villagerQuest:accepted` are no longer produced (both still exist in core types).
+`villagerQuest:offered` now means "a tracked quest started" and may be followed at once by `villagerQuest:completed`.
+Name tags (`.dlg-tag`, `.vl-bubble__name`) take their text colour from `labelInk(accent)` (>= 4.5:1 on every accent).
+Reaction bubbles size to their text (`max-content`, max 264 px / 72vw), stay inside the viewport while their villager
+is on screen and slide below the UI's toast stack (`.ui-toasts`, read from the DOM) instead of sitting under it.
+Wandering villagers do not stop within 1.4 m of today's tool spots (`useWorld().spots`).
 
 ### 4.5 Progression — `src/progression/index.tsx`
 
@@ -238,7 +266,7 @@ interface ProgressState {
 export function grant(reward: RewardBundle, source): void;      // used internally for bus events
 export function levelForXp(xp: number): { level: number; into: number; needed: number };
 export function getUnlockTree(): UnlockNode[];                  // all nodes sorted by cost
-export function availableUnlocks(): UnlockNode[];               // stars >= cost && not claimed
+export function availableUnlocks(): UnlockNode[];               // stars >= cost && not claimed, plus one `blossom:<n>` stand-in per unclaimed Star Blossom (menu badge counts this)
 export function isIslandUnlocked(id: IslandId): boolean;        // sprout-cove always true; else claimed node
 export function isVillagerUnlocked(id: VillagerId): boolean;
 export function isLandmarkUnlocked(id: string): boolean;
@@ -322,16 +350,26 @@ ID conventions: villagers `v_<name>`, items `<category>_<name>` (e.g. `furniture
 ### Task completion
 1. UI: checkbox → `useQuests.getState().completeTask(id)`.
 2. Quests computes `RewardBreakdown` (base, bonuses, combo, streak, drop) → commits task + `CompletionRecord`
-   → emits `task:completed { task, record }` (and `goal:completed` if it finished a goal, `streak:changed`).
+   → emits `task:completed { task, record }`, then `streak:changed`. A goal whose steps are now all done becomes
+   *ready* (`isGoalReady`); it completes only when the player confirms (see "Goal completion").
 3. Progression grants coins/stars/xp/items → may emit `level:up`, `unlock:available`, `gift:received`.
-4. Villagers: nearest villager reacts (bubble + hop); villager quest progress → maybe `villagerQuest:completed`.
+4. Villagers: nearest villager reacts (bubble + hop); every tracked quest of today counts the completion (no accept
+   needed) → `villagerQuest:progress`, maybe `villagerQuest:completed`.
 5. Avatar: player cheers. Juice: celebration card + confetti + sting + haptic. UI: toast with **Undo**.
+
+### Goal completion
+All steps done → the goal is *ready* (derived; `Goal.status` stays `'active'`). The Goals UI shows "That's everything —
+build it!" and "Add more steps"; UI also toasts a pointer to it when the last step was finished elsewhere. Only
+`completeGoal(id)` emits `goal:completed { goal, reward }` (reward once per goal, zero afterwards) → progression
+grants + builds the landmark, juice plays the goal celebration. Adding or reopening a step simply un-readies it.
 
 ### Undo
 `uncompleteTask(id)` → task back to open, record removed, spawned recurrence removed → `task:uncompleted
 { task, record }` → progression subtracts reward (coins clamp 0) & removes still-unused drop/gift items;
-villagers decrement quest progress where `countedCompletionIds` includes `record.id` (unless claimed);
-juice plays the soft `undo` sound; goal reopens if needed (`goal:reopened`).
+villagers remove `record.id` from `countedCompletionIds` of in-progress and ready-to-claim quests (progress is
+recounted; a ready quest reopens if it drops below its target; **claimed quests are never touched**);
+juice plays the soft `undo` sound; a goal that was already *complete* reopens (`goal:reopened`; landmark and
+reward stay); a goal that was only ready just stops being ready (no event).
 
 ### Unlock claim
 Stars cross a threshold → progression emits `unlock:available` → UI badges the menu/Star Tree + toast →
@@ -351,27 +389,34 @@ taps (`world:groundTap`) move the ghost; toolbar Rotate / Place / Store / Done.
 | key | owner | contents |
 |-----|-------|----------|
 | `settings` | core | `Settings` |
-| `quests` | quests | tasks, goals, completions (cap 5000, oldest trimmed but day counts kept in `dailyCounts`), streak |
-| `progression` | progression | wallet, inventory, discovered, claimedUnlocks, placed, landmarks, gift counters |
+| `quests` | quests | tasks (optional `pinnedDay`), goals, completions (cap 5000, oldest trimmed but day counts kept in `dailyCounts`), streak |
+| `progression` | progression | wallet, inventory, discovered, claimedUnlocks, placed, landmarks, gift counters, home, blossoms |
 | `avatar` | avatar | look, equipped |
-| `villagers` | villagers | quests, friendship, lastTalkDay, lastQuestDay |
+| `villagers` | villagers | quests, friendship, lastTalkDay, lastQuestDay, dailyOfferDay. Old saves: `'offered'` quests load as `'active'`; today's quests are recounted from today's completions on load; a stored `declined` list is ignored |
 | `world` | world | currentIsland, spots (day key + remaining spots) |
-| `ui` | ui | quest-log filters, onboarding step, dismissed hints |
+| `ui` | ui | quest-log tab/filter, onboarding step, quick-add due chip (`quickAddDue`), `pickTodayHandledDay`, dismissed hints |
 
 `hydrate(data, version)` must tolerate missing fields (merge onto defaults).
 
 ## 7. E2E selectors (data-testid)
 
 UI: `fab-add`, `quickadd-input`, `quickadd-submit`, `quickadd-size-S|M|L`, `quickadd-more`, `btn-questlog`,
-`questlog-panel`, `questlog-tab-today|upcoming|all|goals|done`, `task-row` (+ `data-task-id`), `task-check`
-(inside a row), `task-undo` (done rows), `next-up-check`, `toast-undo`, `hud-coins`, `hud-stars`, `hud-level`,
+`questlog-panel`, `questlog-tab-today|anytime|upcoming|all|goals|done`, `task-row` (+ `data-task-id`), `task-check`
+(inside a row), `task-more` / `task-menu` / `task-menu-today|tomorrow|nextweek|clear|edit` (row quick menu),
+`today-anytime`, `today-anytime-all`, `today-clear`, `pick-today-card`, `pick-today-start|skip|confirm`,
+`pick-today-option` (+ `data-task-id`), `quickadd-due-today|tomorrow`, `goal-card` (+ `data-goal-id`,
+`data-state="active|ready|complete"`), `goal-ready`, `goal-build`, `goal-add-more`, `questlog-goals-ready`,
+`stat-<label>` (e.g. `stat-coins-earned`), `toast-action` (any toast action other than Undo),
+`task-undo` (done rows), `next-up-check`, `toast-undo`, `hud-coins`, `hud-stars`, `hud-level`,
 `hud-streak`, `menu-btn`, `menu-<panelId>` (e.g. `menu-shop`, `menu-starTree`, `menu-travel`, `menu-wardrobe`,
 `menu-decorate`), `travel-island-<islandId>`, `onboarding`, `onboarding-next`, `onboarding-skip`, `action-btn`,
 `task-editor`, `task-editor-save`, `task-editor-title`, `settings-export`, `settings-import-input`, `settings-reset`.
 Progression: `shop-panel`, `shop-buy-<itemId>`, `startree-panel`, `startree-claim-<nodeId>` (node ids contain `:`),
 `inventory-panel`, `inventory-item-<itemId>`, `catalog-panel`, `decorate-place`, `decorate-rotate`, `decorate-done`.
 Avatar: `wardrobe-panel`, `wardrobe-item-<itemId>`, `creator-name`, `creator-done`.
-Villagers: `dialogue-box`, `dialogue-advance`, `dialogue-choice-<n>`, `vquests-panel`, `vquest-claim-<questId>`.
+Villagers: `dialogue-box`, `dialogue-advance`, `dialogue-choice-<n>`, `vquests-panel`, `vquest-card` (+ `data-quest-id`,
+`data-status`), `vquest-progress` (inside a card, text `n/target`), `vquest-claim-<questId>`, `vquest-summary`,
+`vquest-summary-item` (+ `data-quest-id`, `data-status`), `villager-bubble`.
 Juice: `celebration` (overlay root, `data-kind`), `celebration-dismiss`.
 
 `?e2e` in the URL installs `window.__tidy` (core/test-hooks.ts) with time controls; modules may add entries
@@ -384,8 +429,10 @@ Recorded from module hand-backs; these are part of the contract.
 **Quests**
 - `QuestsState` adds `dailyCounts: Record<DayKey, number>` and `categoryCounts: Record<TaskCategory, number>` (never trimmed, so stats/streaks survive the 5000-record completion cap). `tasksCompletedOn` reads `dailyCounts`; `selectStats(s, today?)`.
 - Extra exports: `selectNextUp`, `selectGoalTasks`, `isDueToday`, `describeRecurrence`, `nextOccurrenceDue`, `comboMultiplier`, `dropChanceFor`, `pickDrop`, `RARITY_WEIGHTS`, `GOAL_COMPLETE_REWARD`.
-- Event order: complete → `task:completed`, `streak:changed`, `goal:completed` (zero reward if already claimed). Undo → `task:uncompleted`, `streak:changed`, `goal:reopened`.
-- `addTask`/`addGoal` throw on an empty trimmed title (UI blocks empty submits). Spawned recurrences do not emit `task:added` and are not attached to the goal. Deleting a goal's last open task completes the goal if ≥ 1 task is done.
+- Event order: complete → `task:completed`, `streak:changed`; later, on the player's confirmation (`completeGoal`), `goal:completed` (zero reward if already claimed). Undo → `task:uncompleted`, `streak:changed`, `goal:reopened` (only if the goal was complete).
+- `addTask`/`addGoal` throw on an empty trimmed title (UI blocks empty submits). Spawned recurrences do not emit `task:added` and are not attached to the goal. Deleting a goal's last open task makes the goal ready if ≥ 1 task is done (it no longer completes it).
+- **Goals never auto-complete.** "Ready" is derived (`isGoalReady`: active, ≥ 1 step, all done); `Goal.status` is still only `'active' | 'complete'`, so saves with completed goals load unchanged, and an old active goal whose steps are all done loads as ready.
+- **Today vs Anytime.** `Task.pinnedDay?: DayKey | null` (also on `TaskDraft`) pins a task for one local day; `updateTask(id, { pinnedDay: null })` clears it (the key is removed). A pin for any other day is ignored by every selector: it lapses silently. Today = overdue + due today + `pinnedDay === today` + sticky `pinned`; undated tasks that are not pinned for today are Anytime. `selectNextUp` falls back to the first Anytime task when Today is empty, so the HUD chip always offers a one-tap completion. A recurring task's next occurrence never inherits `pinnedDay`.
 - Goal rewards travel only in `goal:completed.reward` (never also via `reward:grant`).
 
 **World**
@@ -395,13 +442,15 @@ Recorded from module hand-backs; these are part of the contract.
 
 **Avatar** — extra exports: `OutfitIcon`, `OutfitItemIcon`, `HairIcon`, `LookPickers`, `NameField`, `patternMaterial`, `slotForItemId`, `starterOutfit`, `outfitVisual`, `AvatarController`.
 
-**Villagers** — `VillagersState` adds `choose(choice)`, `declineQuest(id)`, `refreshDaily()`, `declined`, `dailyOfferDay`. Test id `vquest-accept-<questId>`.
+**Villagers** — `VillagersState` adds `choose(choice)`, `refreshDaily()`, `syncQuests()`, `dailyOfferDay`. Removed with the accept step: `acceptQuest`, `declineQuest`, `declined`, dialogue choice actions `acceptQuest` / `declineQuest` (`DialogueChoice.action` is `'claimQuest' | 'close' | 'more'`) and test id `vquest-accept-<questId>`. Quest template copy: counted nouns are written in the plural and `{hour}` without a clock suffix; `fillQuestText` makes them agree with the count and formats the time.
 
 **Progression** — extra exports: `useDecor`, `buyBlocker`, `nextUnlock`, `getUnlockNode`, `isToolUnlocked`, `discoveredCount`, `landmarkPosition`, `xpToNext`, `totalXpForLevel`, `GrantSource`. Level rewards are paid once per level (`levelRewardedUpTo`). Unlock nodes may cost more than 190★ (v_orbin at 200★).
 
 **Juice** — extra exports: `confettiRain`, `sparkleAt`, `triggerWorldBurst`, `useCelebration`, `dismissCelebration`, `HapticPattern`. Juice plays `add`, `open`, `equip`, `place` and purchase feedback from events; modules must not also emit `ui:sfx` for those. Cost-0 unlocks get no celebration.
 
 **Content** — extra exports: `CONTEXT_TOKENS`, `UNIVERSAL_TOKENS`, `DIALOGUE_CONTEXTS`, `CONTENT_TARGETS`. Guide villager: `v_pemmi`.
+
+**UI (quest log)** — the Today tab lists Today, then previews up to 5 Anytime rows (`ANYTIME_PREVIEW`; "See all" opens the Anytime tab) so any task is still completable in two taps. When Today is empty and Anytime is not, a "Pick up to 3 for today?" card is offered; picking or "Not today" stores `pickTodayHandledDay` and it is not shown again that day. The quest-log badge and the Today tab count are Today only. Task rows have a "more" button (also long-press / context menu) opening an inline `role="menu"`: Today / Not today, Tomorrow, Next week, Clear date, Edit; each move toasts with "Put back". Quick-add has exclusive "Due today" / "Tomorrow" chips (`quickAddDue`, replacing the boolean `quickAddToday`). Stats "Coins earned" = task rewards + goal rewards + level-up coins, floored at the wallet balance (progression exposes no lifetime-coins figure yet).
 
 **UI** — toasts at z 55 (above panels). Onboarding hides while a celebration is showing. Kit `Panel` takes `shortcuts: 'all' | 'add' | 'none'` (header Add-task / Quest-log buttons, test ids `panel-add-task`, `panel-questlog`) so the two-tap rule holds inside every panel; only the topmost panel handles Escape/Tab.
 
@@ -431,3 +480,37 @@ Recorded from module hand-backs; these are part of the contract.
 - **Test ids**: `home-hint` (HUD, `data-remaining`), `home-style-btn`, `home-style-panel`, `home-wall-<id>`,
   `home-floor-<id>`, `inventory-home-note`; inventory tiles carry `data-place="indoor|garden|both"`; the action button
   reads "Home plot" / "Go home" / "Go outside". `window.__tidy` adds `enterHome`, `exitHome`, `homeDoorFront`.
+
+### Star Blossoms (the repeating track past the last Star Tree node)
+
+- **Rules** (`progression/blossoms.ts`, pure): the track starts at `base` = the costliest fixed node, never below
+  200★ (200★ today). Blossom N is earned at `base + 25·N` lifetime stars. Earned = `floor((starsBest − base) / 25)`
+  where `starsBest` is the highest lifetime star count ever seen, so undoing a completion never takes a blossom or
+  its reward back and re-earning the same stars never grants it again. Claimable = earned − claimed.
+- **Claiming**: blossoms are claimed in order; each offers up to three rewards, the player keeps one. The offer is
+  a pure function of the save's seed, the blossom index and the exclusives already taken (same three on every
+  open and after a reload). Rewards come from items with `sources: ['blossom']` (24 "Starbloom" exclusives in
+  `content/items/blossoms.ts`: 6 furniture, 6 decor/lighting, 6 garden/plant, 6 outfit pieces; never sold, dropped
+  or gifted). An exclusive is never offered twice; when fewer than three remain a 400-coin bundle fills in, and once
+  all are owned every blossom pays the bundle, so the track never ends.
+- **Types** (`core/types.ts`): `ItemDef.sources` adds `'blossom'`. No new `UnlockKind`, event or `CelebrationKind`.
+- **State**: slice field `blossoms: { starsBest, seed, picks: { index, reward }[] }` (`reward` =
+  `{ kind: 'item', itemId } | { kind: 'coins', coins }`). Claimed blossoms are also listed in `claimedUnlocks` as
+  `blossom:<n>`. Hydrate tolerates saves without the field (their current stars become `starsBest`, so a veteran
+  finds the blossoms already earned), drops malformed picks, keeps each blossom index and each exclusive at most
+  once, renumbers picks 1..n and rebuilds the `blossom:<n>` ids from them.
+- **API**: `useProgress().claimBlossom(index, choice)` (`choice` = `blossomRewardKey(reward)`: `item:<itemId>` or
+  `coins`; false unless `index` is the next unclaimed earned blossom and the choice is on offer). Exports:
+  `blossomStatus()` (`{ base, earned, claimed, claimable, claimIndex, nextIndex, nextCost, toGo, progress, started }`),
+  `claimableBlossoms()`, `currentBlossomOffer()`, `blossomTrackBase()`, `blossomProgressText(status)`,
+  `isBlossomNodeId`, `blossomRewardKey`, `BLOSSOM_STEP`, `BLOSSOM_COINS`, types `BlossomState`, `BlossomPick`,
+  `BlossomReward`, `BlossomStatus`. `getUnlockTree()` / `nextUnlock()` stay fixed-nodes-only; `claimUnlock` ignores
+  `blossom:` ids.
+- **Signals**: crossing a blossom threshold for the first time emits `unlock:available` with a stand-in node
+  `{ id: 'blossom:<n>', kind: 'feature', targetId: '<n>', label: 'Star Blossom <n>', starCost }` (same toast, sound
+  and badge as any unlock). Claiming an item emits `item:acquired` (source `gift`) and `gift:received` with
+  `fromVillagerId: null` (the gift celebration card reveals the item); claiming coins emits `wallet:changed`, plays
+  `coin` and shows a reward toast. `unlock:claimed` is not emitted for blossoms.
+- **Test ids**: `startree-blossom-progress` (pinned line, "12★ to your next Star Blossom", only past the base),
+  `startree-blossom-next` (the next blossom's row, `data-to-go`), `startree-blossom-<n>` (the reward choice),
+  `blossom-option-<rewardKey>` (`aria-pressed`), `blossom-claim-<n>`, `startree-blossom-claimed-<n>`.

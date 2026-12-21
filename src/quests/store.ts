@@ -1,8 +1,11 @@
 /**
  * Quests store: tasks, goals, completion log, streak. Owns the `quests` save slice.
  *
- * Event order on completion:  task:completed → streak:changed → goal:completed (if it finished a goal)
- * Event order on undo:        task:uncompleted → streak:changed → goal:reopened (if a goal reopened)
+ * Event order on completion:  task:completed → streak:changed
+ * Goals never complete by themselves: once every step is done the goal is "ready" (isGoalReady) and the
+ * player's explicit completeGoal() emits goal:completed (so the order task:completed → streak:changed →
+ * goal:completed still holds).
+ * Event order on undo:        task:uncompleted → streak:changed → goal:reopened (if a completed goal reopened)
  */
 import { create } from 'zustand';
 import { dropTable } from '../content';
@@ -10,7 +13,7 @@ import { bus } from '../core/events';
 import { uid } from '../core/ids';
 import { defaultRng, type Rng } from '../core/rng';
 import { persistStore, registerSlice } from '../core/save';
-import { now, todayKey } from '../core/time';
+import { isValidDayKey, now, todayKey } from '../core/time';
 import type { CompletionRecord, DayKey, Goal, GoalDraft, RewardBundle, Subtask, Task, TaskDraft } from '../core/types';
 import { nextOccurrenceDue, spawnRecurrence } from './recurrence';
 import { computeReward, emptyBundle, GOAL_COMPLETE_REWARD } from './rewards';
@@ -29,7 +32,7 @@ import {
   isSize,
   parseQuestsData
 } from './sanitize';
-import { emptyCategoryCounts, isOverdue } from './selectors';
+import { emptyCategoryCounts, isGoalReady, isOverdue } from './selectors';
 import { deriveStreak, freshStreak, streaksEqual } from './streak';
 import type { GoalPatch, QuestsData, QuestsState, TaskPatch } from './types';
 
@@ -67,7 +70,7 @@ function bumpCount<K extends string>(counts: Record<K, number>, key: K, delta: n
 
 /** The next occurrence of a recurring task completed on `day` (goal steps repeat as plain tasks). */
 export function buildSpawn(task: Task, day: DayKey, at: number): Task {
-  return {
+  const spawn: Task = {
     ...task,
     id: uid('task'),
     dueDate: nextOccurrenceDue(task, day),
@@ -78,12 +81,18 @@ export function buildSpawn(task: Task, day: DayKey, at: number): Task {
     createdAt: at,
     completedAt: null
   };
+  // A "today" pin belongs to the finished occurrence only.
+  delete spawn.pinnedDay;
+  return spawn;
 }
 
 /** True if a spawned occurrence is still exactly as it was created (safe to remove on undo). */
 /** Editable-field fingerprint of a task (used to detect player edits to a spawned recurrence). */
 export function taskFingerprint(t: Task): string {
-  return JSON.stringify([t.status, t.title, t.notes, t.dueDate, t.category, t.size, t.goalId, t.pinned, t.recurrence, t.subtasks.map((st) => [st.title, st.done])]);
+  const parts: unknown[] = [t.status, t.title, t.notes, t.dueDate, t.category, t.size, t.goalId, t.pinned, t.recurrence, t.subtasks.map((st) => [st.title, st.done])];
+  // Appended only when set, so fingerprints stored before day pins existed still match.
+  if (t.pinnedDay) parts.push(t.pinnedDay);
+  return JSON.stringify(parts);
 }
 
 function isUntouchedSpawn(spawned: Task, template: Task): boolean {
@@ -96,6 +105,7 @@ function isUntouchedSpawn(spawned: Task, template: Task): boolean {
     spawned.size === template.size &&
     spawned.goalId === template.goalId &&
     spawned.pinned === template.pinned &&
+    !spawned.pinnedDay &&
     JSON.stringify(spawned.recurrence) === JSON.stringify(template.recurrence) &&
     spawned.subtasks.length === template.subtasks.length &&
     spawned.subtasks.every((st, i) => !st.done && st.title === template.subtasks[i].title)
@@ -112,25 +122,7 @@ function draftSubtasks(x: TaskDraft['subtasks']): Subtask[] {
   return cleanSubtasks((x ?? []).map((s) => ({ title: s.title, done: s.done ?? false })));
 }
 
-type Emit = () => void;
-
 export const useQuests = create<QuestsState>()((set, get) => {
-  /** If the goal now has >= 1 task and all are done, complete it; returns the events to emit. */
-  const completeGoalIfDone = (goalId: string | null, tasks: Task[], goals: Goal[], at: number): { goals: Goal[]; emit: Emit[] } => {
-    if (!goalId) return { goals, emit: [] };
-    const goal = goals.find((g) => g.id === goalId);
-    if (!goal || goal.status !== 'active') return { goals, emit: [] };
-    const own = tasks.filter((t) => t.goalId === goalId);
-    if (own.length === 0 || own.some((t) => t.status !== 'done')) return { goals, emit: [] };
-    const pay = !goal.rewardClaimed;
-    const updated: Goal = { ...goal, status: 'complete', completedAt: at, rewardClaimed: true };
-    const reward: RewardBundle = pay ? { ...GOAL_COMPLETE_REWARD, items: [...GOAL_COMPLETE_REWARD.items] } : emptyBundle();
-    return {
-      goals: goals.map((g) => (g.id === goalId ? updated : g)),
-      emit: [() => bus.emit('goal:completed', { goal: updated, reward })]
-    };
-  };
-
   return {
     ...createInitialQuestsData(),
 
@@ -152,7 +144,8 @@ export const useQuests = create<QuestsState>()((set, get) => {
         createdAt: now(),
         completedAt: null,
         order: minOpenOrder(get().tasks) - 1,
-        pinned: draft.pinned ?? false
+        pinned: draft.pinned ?? false,
+        ...(isValidDayKey(draft.pinnedDay) ? { pinnedDay: draft.pinnedDay } : {})
       };
       set((s) => ({ tasks: [...s.tasks, task] }));
       bus.emit('task:added', { task });
@@ -178,6 +171,10 @@ export const useQuests = create<QuestsState>()((set, get) => {
       }
       if (patch.order !== undefined && Number.isFinite(patch.order)) next.order = patch.order;
       if (patch.pinned !== undefined) next.pinned = !!patch.pinned;
+      if (patch.pinnedDay !== undefined) {
+        if (isValidDayKey(patch.pinnedDay)) next.pinnedDay = patch.pinnedDay;
+        else delete next.pinnedDay;
+      }
       set((s) => ({ tasks: s.tasks.map((t) => (t.id === id ? next : t)) }));
       bus.emit('task:updated', { task: next });
     },
@@ -186,13 +183,9 @@ export const useQuests = create<QuestsState>()((set, get) => {
       const s = get();
       const task = s.tasks.find((t) => t.id === id);
       if (!task) return;
-      const tasks = s.tasks.filter((t) => t.id !== id);
-      // A goal whose only unfinished step was removed is now finished.
-      const hasDoneStep = tasks.some((t) => t.goalId === task.goalId && t.status === 'done');
-      const goalResult = hasDoneStep ? completeGoalIfDone(task.goalId, tasks, s.goals, now()) : { goals: s.goals, emit: [] };
-      set({ tasks, goals: goalResult.goals });
+      // A goal whose only unfinished step was removed becomes ready; the player still confirms it (completeGoal).
+      set({ tasks: s.tasks.filter((t) => t.id !== id) });
       bus.emit('task:deleted', { task });
-      for (const e of goalResult.emit) e();
     },
 
     completeTask: (id) => {
@@ -240,10 +233,9 @@ export const useQuests = create<QuestsState>()((set, get) => {
       const completions = [...s.completions, record];
       if (completions.length > MAX_COMPLETIONS) completions.splice(0, completions.length - MAX_COMPLETIONS);
 
-      const goalResult = completeGoalIfDone(task.goalId, tasks, s.goals, at);
+      // Finishing the last step only makes the goal ready: it completes when the player confirms (completeGoal).
       set({
         tasks,
-        goals: goalResult.goals,
         completions,
         dailyCounts,
         categoryCounts: bumpCount(s.categoryCounts, task.category, 1),
@@ -252,7 +244,6 @@ export const useQuests = create<QuestsState>()((set, get) => {
 
       bus.emit('task:completed', { task: doneTask, record });
       bus.emit('streak:changed', { current: streak.current, best: streak.best, usedGrace: streak.usedGraceToday });
-      for (const e of goalResult.emit) e();
       return record;
     },
 
@@ -375,6 +366,18 @@ export const useQuests = create<QuestsState>()((set, get) => {
       if (patch.islandId !== undefined && isIsland(patch.islandId)) next.islandId = patch.islandId;
       set((s) => ({ goals: s.goals.map((g) => (g.id === id ? next : g)) }));
       bus.emit('goal:updated', { goal: next });
+    },
+
+    completeGoal: (id) => {
+      const s = get();
+      const goal = s.goals.find((g) => g.id === id);
+      if (!goal || !isGoalReady(s, id)) return false;
+      const pay = !goal.rewardClaimed;
+      const updated: Goal = { ...goal, status: 'complete', completedAt: now(), rewardClaimed: true };
+      const reward: RewardBundle = pay ? { ...GOAL_COMPLETE_REWARD, items: [...GOAL_COMPLETE_REWARD.items] } : emptyBundle();
+      set({ goals: s.goals.map((g) => (g.id === id ? updated : g)) });
+      bus.emit('goal:completed', { goal: updated, reward });
+      return true;
     },
 
     deleteGoal: (id, deleteTasks) => {

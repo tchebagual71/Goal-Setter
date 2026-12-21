@@ -5,6 +5,7 @@ import { inputState } from '../core/input';
 import { useSettings } from '../core/settings';
 import { useUI } from '../core/ui-store';
 import { duckMusic } from '../juice';
+import { labelInk } from './contrast';
 import { findVillager } from './env';
 import { useBubbles } from './reactions';
 import { useVillagers, type DialogueChoice } from './store';
@@ -122,16 +123,17 @@ function DialogueInner() {
   if (!dialogue || !def) return null;
 
   const accent = def.colors.accent;
+  const ink = labelInk(accent);
   const h = hearts(friendship);
   const onChoose = (c: DialogueChoice) => {
-    bus.emit('ui:sfx', { name: c.action === 'acceptQuest' ? 'questOffer' : c.action === 'claimQuest' ? 'questComplete' : 'tap' });
+    bus.emit('ui:sfx', { name: c.action === 'claimQuest' ? 'questComplete' : 'tap' });
     useVillagers.getState().choose(c);
   };
 
   return (
     <div className="dlg-root" data-testid="dialogue-box" role="dialog" aria-label={`Talking with ${def.name}`}>
       <div className="dlg-box" style={{ borderColor: accent }}>
-        <div className="dlg-tag" style={{ background: accent }}>
+        <div className={`dlg-tag ${ink.dark ? 'dlg-tag--ink' : ''}`} style={{ background: accent, color: ink.color }}>
           <span className="dlg-tag__face">
             <VillagerFace def={def} size={44} />
           </span>
@@ -139,7 +141,7 @@ function DialogueInner() {
           <span className="dlg-tag__hearts" role="img" aria-label={`Friendship ${h} of 10 hearts`} title={`Friendship ${h}/10`}>
             {Array.from({ length: 5 }, (_, i) => (
               <svg key={i} width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-                <path d="M6 10.5 L1.6 6.2 A2.6 2.6 0 0 1 6 2.8 A2.6 2.6 0 0 1 10.4 6.2 Z" fill={h >= (i + 1) * 2 ? '#ff7a9c' : h >= i * 2 + 1 ? '#ffb8c9' : 'rgba(255,255,255,0.55)'} />
+                <path d="M6 10.5 L1.6 6.2 A2.6 2.6 0 0 1 6 2.8 A2.6 2.6 0 0 1 10.4 6.2 Z" fill={h >= (i + 1) * 2 ? '#e8456f' : h >= i * 2 + 1 ? '#f59ab3' : 'none'} stroke={ink.color} strokeOpacity={0.55} strokeWidth={0.9} strokeLinejoin="round" />
               </svg>
             ))}
           </span>

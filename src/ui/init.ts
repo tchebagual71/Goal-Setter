@@ -3,9 +3,9 @@ import { bus } from '../core/events';
 import { inputState } from '../core/input';
 import { getSettings } from '../core/settings';
 import { useUI } from '../core/ui-store';
-import { useQuests } from '../quests';
+import { isGoalReady, useQuests } from '../quests';
 import { useWorld } from '../world';
-import { useUILocal } from './store';
+import { useUILocal, useUIPrefs } from './store';
 
 const UNDO_TOAST_MS = 6000;
 /** How long an undo toast stays once a celebration that covered it ends. */
@@ -57,6 +57,36 @@ function onCelebrationEnd(): void {
     const ids = [...deferredUndo];
     deferredUndo.clear();
     later(() => ids.forEach((id) => useUI.getState().dismissToast(id)), UNDO_AFTER_CELEBRATION_MS);
+  });
+}
+
+/** True while the goals list is on screen (the ready goal shows its own "build it" button there). */
+function goalsVisible(): boolean {
+  const panel = useUI.getState().panel;
+  return panel === 'goals' || (panel === 'questLog' && useUIPrefs.getState().questLogTab === 'goals');
+}
+
+/**
+ * The last step of a goal was just finished: goals never complete by themselves, so point the player at
+ * the "build it" confirmation (unless they are already looking at it).
+ */
+function announceReadyGoal(goalId: string | null): void {
+  if (!goalId || goalsVisible()) return;
+  const qs = useQuests.getState();
+  if (!isGoalReady(qs, goalId)) return;
+  const goal = qs.goals.find((g) => g.id === goalId);
+  if (!goal) return;
+  useUI.getState().toast({
+    text: `Every step of “${goal.title}” is done. Ready to build?`,
+    tone: 'success',
+    ttlMs: 9000,
+    action: {
+      label: 'Open',
+      run: () => {
+        useUIPrefs.getState().setPrefs({ questLogTab: 'goals' });
+        useUI.getState().openPanel('questLog');
+      }
+    }
   });
 }
 
@@ -113,6 +143,7 @@ export function initUI(): void {
       if (prev) useUI.getState().dismissToast(prev);
       undoToastFor.set(task.id, id);
       later(() => expireUndoToast(id), UNDO_TOAST_MS);
+      announceReadyGoal(task.goalId);
     }),
     bus.on('task:deleted', ({ task }) => dropUndoToast(task.id)),
     bus.on('celebration:start', () => {

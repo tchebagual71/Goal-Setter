@@ -11,7 +11,7 @@ import { chooseLine, isBirthday, type Tokens } from './logic/lines';
 import { buildConversation, type DialogueChoice } from './logic/conversation';
 import {
   MAX_ACTIVE_QUESTS,
-  acceptOffer,
+  MAX_DAILY_OFFERS,
   activeCount,
   applyCompletion,
   canOffer,
@@ -21,7 +21,9 @@ import {
   pickDailyOfferers,
   revertCompletion,
   rollQuestItem,
-  trimHistory
+  syncDay,
+  trimHistory,
+  type QuestChange
 } from './logic/quests';
 
 export type { DialogueChoice } from './logic/conversation';
@@ -42,26 +44,24 @@ export interface VillagersPersisted {
   friendship: Record<VillagerId, number>;
   lastTalkDay: Record<VillagerId, DayKey>;
   lastQuestDay: Record<VillagerId, DayKey>;
-  /** Day the automatic daily offers were last generated. */
+  /** Day the automatic daily quests were last generated. */
   dailyOfferDay: DayKey | null;
 }
 
 export interface VillagersState extends VillagersPersisted {
   talkingTo: VillagerId | null;
   dialogue: DialogueState | null;
-  /** Offers the player said "maybe later" to this session (not re-pitched in talk; still in the panel). */
-  declined: string[];
-  acceptQuest: (id: string) => void;
-  /** Politely pass on an offer (it stays in the panel until it expires tonight). */
-  declineQuest: (id: string) => void;
+  /** Hand over the reward of a finished quest (the only step the player takes: tracking is automatic). */
   claimQuest: (id: string) => void;
   startTalk: (id: VillagerId) => void;
   advanceDialogue: () => void;
   /** Pick a dialogue choice (only valid on the last line). */
   choose: (choice: DialogueChoice) => void;
   endTalk: () => void;
-  /** Expire stale quests and generate today's offers (idempotent per day). */
+  /** Expire stale quests, start today's quests (once per day) and credit today's completions to them. */
   refreshDaily: () => void;
+  /** Re-credit today's completions to today's quests (cheap; safe to call any time). */
+  syncQuests: () => void;
 }
 
 const EMPTY: VillagersPersisted = { quests: [], friendship: {}, lastTalkDay: {}, lastQuestDay: {}, dailyOfferDay: null };
@@ -90,22 +90,32 @@ export function lineFor(def: VillagerDef, context: DialogueContext, extra?: Toke
   return chooseLine({ lines: env.lines() }, def, context, { ...baseTokens(def), ...(extra ?? {}) }, env.random);
 }
 
-function emitChanges(changes: { quest: VillagerQuest; kind: 'progress' | 'completed' | 'reopened' }[]): void {
+function emitChanges(changes: readonly QuestChange[]): void {
   for (const c of changes) {
     if (c.kind === 'completed') bus.emit('villagerQuest:completed', { quest: c.quest });
     else bus.emit('villagerQuest:progress', { quest: c.quest });
   }
 }
 
+function taskOf(record: CompletionRecord): Task | null {
+  return env.taskById(record.taskId);
+}
+
 export const useVillagers = create<VillagersState>((set, get) => {
-  /** Generate an offer for one villager if allowed. Returns the new quest. */
-  const offerFor = (def: VillagerDef, today: DayKey): VillagerQuest | null => {
+  /**
+   * Start a villager's quest for today if they can have one. It is tracked from this moment and is
+   * credited with everything already completed today. `quiet` skips the "quest done" notice (used when
+   * the villager is about to say it in person).
+   */
+  const offerFor = (def: VillagerDef, today: DayKey, quiet = false): VillagerQuest | null => {
     const s = get();
     if (!canOffer(def.id, s.quests, s.lastQuestDay, today)) return null;
-    const q = generateQuest(def, env.templates(), today);
-    if (!q || s.quests.some((x) => x.id === q.id)) return null;
+    const fresh = generateQuest(def, env.templates(), today);
+    if (!fresh || s.quests.some((x) => x.id === fresh.id)) return null;
+    const q = syncDay([fresh], today, env.completionsOn(today), taskOf).quests[0];
     set({ quests: [...s.quests, q], lastQuestDay: { ...s.lastQuestDay, [def.id]: today } });
     bus.emit('villagerQuest:offered', { quest: q });
+    if (q.status === 'complete' && !quiet) bus.emit('villagerQuest:completed', { quest: q });
     return q;
   };
 
@@ -121,43 +131,40 @@ export const useVillagers = create<VillagersState>((set, get) => {
     return { villagerId, lines, index: 0 };
   };
 
+  /** `quietFor`: the villager the player is talking to right now, who will say "it is done" in person. */
+  const refresh = (quietFor?: VillagerId): void => {
+    const today = todayKey();
+    const { quests, expired } = expireQuests(get().quests, today);
+    if (expired.length > 0 || quests.length !== get().quests.length) set({ quests });
+    get().syncQuests();
+    if (get().dailyOfferDay === today) return;
+    set({ dailyOfferDay: today });
+    const s = get();
+    const room = Math.max(0, MAX_ACTIVE_QUESTS - activeCount(s.quests));
+    const eligible = env
+      .villagers()
+      .filter((v) => env.isUnlocked(v.id) && canOffer(v.id, s.quests, s.lastQuestDay, today))
+      .map((v) => v.id);
+    for (const id of pickDailyOfferers(eligible, today, Math.min(MAX_DAILY_OFFERS, room))) {
+      const def = findVillager(id);
+      if (def) offerFor(def, today, id === quietFor);
+    }
+  };
+
   return {
     ...EMPTY,
     talkingTo: null,
     dialogue: null,
-    declined: [],
 
-    refreshDaily: () => {
+    syncQuests: () => {
       const today = todayKey();
-      const { quests, expired } = expireQuests(get().quests, today);
-      if (expired.length > 0 || quests.length !== get().quests.length) set({ quests });
-      if (get().dailyOfferDay === today) return;
-      set({ dailyOfferDay: today });
-      const s = get();
-      const eligible = env
-        .villagers()
-        .filter((v) => env.isUnlocked(v.id) && canOffer(v.id, s.quests, s.lastQuestDay, today))
-        .map((v) => v.id);
-      for (const id of pickDailyOfferers(eligible, today)) {
-        const def = findVillager(id);
-        if (def) offerFor(def, today);
-      }
+      const res = syncDay(get().quests, today, env.completionsOn(today), taskOf);
+      if (!res.touched) return;
+      set({ quests: res.quests });
+      emitChanges(res.changes);
     },
 
-    acceptQuest: (id) => {
-      const today = todayKey();
-      const next = acceptOffer(get().quests, id, today, env.tasksToday());
-      if (!next) return;
-      set({ quests: next });
-      const q = next.find((x) => x.id === id);
-      if (q) bus.emit('villagerQuest:accepted', { quest: q });
-    },
-
-    declineQuest: (id) => {
-      const q = get().quests.find((x) => x.id === id);
-      if (!q || q.status !== 'offered' || get().declined.includes(id)) return;
-      set({ declined: [...get().declined, id] });
-    },
+    refreshDaily: () => refresh(),
 
     claimQuest: (id) => {
       const q = get().quests.find((x) => x.id === id);
@@ -177,8 +184,8 @@ export const useVillagers = create<VillagersState>((set, get) => {
       if (!def) return;
       if (get().talkingTo) get().endTalk();
       const today = todayKey();
-      get().refreshDaily();
-      if (activeCount(get().quests) < MAX_ACTIVE_QUESTS) offerFor(def, today);
+      refresh(id);
+      if (activeCount(get().quests) < MAX_ACTIVE_QUESTS) offerFor(def, today, true);
       const s = get();
       const mine = s.quests.filter((q) => q.villagerId === id);
       const conv = buildConversation(
@@ -190,9 +197,7 @@ export const useVillagers = create<VillagersState>((set, get) => {
           openTaskCount: env.openTasks().length,
           lastTalkDay: s.lastTalkDay[id] ?? null,
           complete: mine.find((q) => q.status === 'complete') ?? null,
-          active: mine.find((q) => q.status === 'active') ?? null,
-          offer: mine.find((q) => q.status === 'offered' && q.expiresDay >= today && !s.declined.includes(q.id)) ?? null,
-          canAccept: activeCount(s.quests) < MAX_ACTIVE_QUESTS,
+          active: mine.find((q) => q.status === 'active' && q.expiresDay >= today) ?? null,
           rng: env.random
         },
         (ctx, extra) => lineFor(def, ctx, extra)
@@ -221,18 +226,6 @@ export const useVillagers = create<VillagersState>((set, get) => {
       const d = get().dialogue;
       if (!d) return;
       switch (choice.action) {
-        case 'acceptQuest': {
-          if (choice.questId) get().acceptQuest(choice.questId);
-          const ok = get().quests.some((q) => q.id === choice.questId && q.status === 'active');
-          const prefix = ok ? 'Yay! I\'ll be cheering for you. Check Bonus Quests anytime.' : 'Looks like your quest list is full. Maybe another time!';
-          set({ dialogue: farewellDialogue(d.villagerId, prefix) });
-          break;
-        }
-        case 'declineQuest': {
-          if (choice.questId) get().declineQuest(choice.questId);
-          set({ dialogue: farewellDialogue(d.villagerId, 'No worries! The offer stands until tonight.') });
-          break;
-        }
         case 'claimQuest': {
           if (choice.questId) get().claimQuest(choice.questId);
           const claimed = get().quests.some((q) => q.id === choice.questId && q.status === 'claimed');
@@ -262,30 +255,39 @@ export const useVillagers = create<VillagersState>((set, get) => {
 /* ---------------- quest event handlers (used by init) ---------------- */
 
 export function handleCompleted(record: CompletionRecord, task: Task | null): void {
-  const { quests, changes } = applyCompletion(useVillagers.getState().quests, record, task);
-  if (changes.length === 0) return;
+  const { quests, changes, touched } = applyCompletion(useVillagers.getState().quests, record, task);
+  if (!touched) return;
   useVillagers.setState({ quests });
   emitChanges(changes);
 }
 
 export function handleUncompleted(record: CompletionRecord): void {
-  const { quests, changes } = revertCompletion(useVillagers.getState().quests, record);
-  if (changes.length === 0) return;
+  const { quests, changes, touched } = revertCompletion(useVillagers.getState().quests, record);
+  if (!touched) return;
   useVillagers.setState({ quests });
   emitChanges(changes);
 }
 
-/** Offer a quest from a newly arrived villager (if they can offer today). */
+/** A newly arrived villager brings a quest along (if there is room today); it is tracked at once. */
 export function offerFromNewVillager(id: VillagerId): void {
   const def = findVillager(id);
   if (!def) return;
   const s = useVillagers.getState();
   const today = todayKey();
-  if (!canOffer(id, s.quests, s.lastQuestDay, today)) return;
-  const q = generateQuest(def, env.templates(), today);
-  if (!q) return;
+  if (activeCount(s.quests) >= MAX_ACTIVE_QUESTS || !canOffer(id, s.quests, s.lastQuestDay, today)) return;
+  const fresh = generateQuest(def, env.templates(), today);
+  if (!fresh || s.quests.some((x) => x.id === fresh.id)) return;
+  const q = syncDay([fresh], today, env.completionsOn(today), taskOf).quests[0];
   useVillagers.setState({ quests: [...s.quests, q], lastQuestDay: { ...s.lastQuestDay, [id]: today } });
   bus.emit('villagerQuest:offered', { quest: q });
+  if (q.status === 'complete') bus.emit('villagerQuest:completed', { quest: q });
+}
+
+/** Quests that follow the player's tasks right now: ready to claim first, then today's in progress. */
+export function selectTrackedQuests(s: Pick<VillagersPersisted, 'quests'>, today: DayKey = todayKey()): VillagerQuest[] {
+  const ready = s.quests.filter((q) => q.status === 'complete');
+  const going = s.quests.filter((q) => q.status === 'active' && q.expiresDay >= today);
+  return [...ready, ...going];
 }
 
 export function claimableQuestCount(): number {
@@ -294,6 +296,7 @@ export function claimableQuestCount(): number {
 
 /* ---------------- persistence ---------------- */
 
+/** 'offered' only exists in saves from before quests were tracked automatically; it loads as 'active'. */
 const QUEST_STATUSES = new Set(['offered', 'active', 'complete', 'claimed', 'expired']);
 const QUEST_KINDS = new Set(['completeCount', 'completeCategory', 'completeSize', 'clearOverdue', 'completeBeforeHour', 'completeWithSubtasks', 'goalStep', 'comboReach']);
 
@@ -339,7 +342,7 @@ export function sanitizeQuest(x: unknown): VillagerQuest | null {
     },
     offeredDay,
     expiresDay,
-    status: status as VillagerQuest['status'],
+    status: status === 'offered' ? 'active' : (status as VillagerQuest['status']),
     countedCompletionIds: Array.isArray(x.countedCompletionIds) ? x.countedCompletionIds.filter((i): i is string => typeof i === 'string') : []
   };
 }

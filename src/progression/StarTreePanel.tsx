@@ -1,13 +1,18 @@
-/** Star Tree: every star-threshold unlock on one path, with Claim buttons for available nodes. */
+/**
+ * Star Tree: every star-threshold unlock on one path, with Claim buttons for available nodes, followed by
+ * the endless Star Blossom track (a reward of the player's choice every 25★ past the last node).
+ */
 import { Fragment, useEffect, useRef, type ReactNode } from 'react';
 import type { ToolKind, UnlockKind, UnlockNode } from '../core/types';
 import { Button, Panel, StarIcon } from '../core/ui/kit';
 import { VillagerPortrait } from '../villagers';
+import { BlossomChoice, ClaimedBlossomRow, NextBlossomRow } from './BlossomRows';
+import { blossomProgressText } from './blossoms';
 import { allItems, itemById, landmarkById, progressionContent, villagerById } from './content-source';
 import { isHomeNodeId } from './home';
 import { ModelSvg, ToolSvg } from './ItemIcon';
 import { isShopItem } from './shop-logic';
-import { getUnlockTree, useProgress } from './store';
+import { blossomStatus, currentBlossomOffer, getUnlockTree, useProgress } from './store';
 import { SHOP_TIER_COSTS } from './unlocks';
 import './progression.css';
 
@@ -144,40 +149,57 @@ function NodeRow({ node, stars, claimed }: { node: UnlockNode; stars: number; cl
 export function StarTreePanel() {
   const stars = useProgress((s) => s.stars);
   const claimedList = useProgress((s) => s.claimedUnlocks);
+  const picks = useProgress((s) => s.blossoms.picks);
+  useProgress((s) => s.blossoms.starsBest);
   const nodes = getUnlockTree();
   const claimed = new Set(claimedList);
   const hereRef = useRef<HTMLLIElement>(null);
-  const available = nodes.filter((n) => !claimed.has(n.id) && n.starCost <= stars).length;
+  const choiceRef = useRef<HTMLLIElement>(null);
+  const blossoms = blossomStatus();
+  const offer = currentBlossomOffer();
+  const available = nodes.filter((n) => !claimed.has(n.id) && n.starCost <= stars).length + blossoms.claimable;
   const hereIndex = nodes.findIndex((n) => n.starCost > stars);
+  const here = (
+    <li className="pg-here" ref={hereRef}>
+      You are here · {stars} ★
+    </li>
+  );
 
   useEffect(() => {
-    hereRef.current?.scrollIntoView?.({ block: 'center' });
+    // Open on what matters most: a blossom waiting to be claimed, else where the player stands.
+    (choiceRef.current ?? hereRef.current)?.scrollIntoView?.({ block: 'center' });
   }, []);
 
   return (
     <Panel title="Star Tree" testId="startree-panel">
+      <p className="pg-tree-intro">
+        Stars come from finishing your real tasks and are never spent. {available > 0 ? `${available} unlock${available === 1 ? '' : 's'} ready to claim!` : 'Keep going to reach the next one.'}
+      </p>
       <div className="pg-tree-head">
         <span className="pg-wallet" aria-label={`${stars} lifetime stars`}>
           <StarIcon /> {stars}
         </span>
-        <p>Stars come from finishing your real tasks and are never spent. {available > 0 ? `${available} unlock${available === 1 ? '' : 's'} ready to claim!` : 'Keep going to reach the next one.'}</p>
+        {blossoms.started ? (
+          <strong className="pg-tree-head__next" data-testid="startree-blossom-progress">
+            {blossomProgressText(blossoms)}
+          </strong>
+        ) : (
+          hereIndex !== -1 && <span className="pg-tree-head__next">{nodes[hereIndex].starCost - stars}★ to your next unlock</span>
+        )}
       </div>
       <ol className="pg-tree" aria-label="Unlocks by star cost">
         {nodes.map((n, i) => (
           <Fragment key={n.id}>
-            {i === hereIndex && (
-              <li className="pg-here" ref={hereRef}>
-                You are here · {stars} ★
-              </li>
-            )}
+            {i === hereIndex && here}
             <NodeRow node={n} stars={stars} claimed={claimed.has(n.id)} />
           </Fragment>
         ))}
-        {hereIndex === -1 && (
-          <li className="pg-here" ref={hereRef}>
-            Everything unlocked · {stars} ★
-          </li>
-        )}
+        {picks.map((p) => (
+          <ClaimedBlossomRow key={p.index} pick={p} base={blossoms.base} />
+        ))}
+        {offer && <BlossomChoice key={offer.index} index={offer.index} options={offer.options} status={blossoms} ref={choiceRef} />}
+        {hereIndex === -1 && here}
+        <NextBlossomRow status={blossoms} />
       </ol>
     </Panel>
   );

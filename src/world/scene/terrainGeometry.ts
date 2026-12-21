@@ -3,8 +3,16 @@ import * as THREE from 'three';
 import type { IslandData } from '../gen/island';
 import { smoothstep } from '../gen/noise';
 import { baseHeight, innerAt, SEA_FLOOR, segDist, terrainHeight, waterlineAt } from '../gen/shape';
+import { splitByField, type Field, type Tri } from './edgeSplit';
 
 const STEP = 1.15;
+const PATH_HALF_WIDTH = 0.78;
+/** Sand reaches up the shore slope to this height. */
+const BEACH_TOP = 0.75;
+const PLAZA_R = 4.3;
+const PLAZA_RING_STEP = 1.3;
+/** Radii where the plaza paving changes tone. */
+const PLAZA_RINGS = [1.3, 2.6, 3.9];
 
 const c = new THREE.Color();
 const tmp = new THREE.Color();
@@ -49,51 +57,62 @@ export function buildTerrain(data: IslandData, snowy: boolean): THREE.BufferGeom
   const deepLimit = SEA_FLOOR + 0.05;
   const plaza = data.layout.plaza;
 
+  // Colour boundaries, as signed fields (negative = inside). Faces are cut along them (see edgeSplit.ts), so path,
+  // plaza and shore edges follow the real curve instead of zig-zagging along the triangle grid.
+  const plazaDist = (x: number, z: number) => Math.hypot(x - plaza.x, z - plaza.z);
+  const pathField: Field = (x, z) => {
+    let best = Infinity;
+    for (const p of data.paths) best = Math.min(best, segDist(p, x, z));
+    return best - (PATH_HALF_WIDTH + (patch(x * 2, z * 2) - 0.5) * 0.4);
+  };
+  // Beach sand: beyond the inner shore line AND below the grass line (so cliffs stay grassy up to their edge).
+  const shoreField: Field = (x, z) => Math.max(innerAt(data, Math.atan2(z, x)) - 0.4 - Math.hypot(x, z), baseHeight(data, x, z) - BEACH_TOP);
+  const pond = data.pond;
+  const fields: Field[] = [shoreField, (x, z) => plazaDist(x, z) - PLAZA_R, ...PLAZA_RINGS.map((r): Field => (x, z) => plazaDist(x, z) - r), pathField];
+  if (pond) fields.push((x, z) => Math.hypot(x - pond.x, z - pond.z) - pond.r - 0.7);
+  /** Farther than this from a boundary (at the centroid) a face cannot touch it. */
+  const REACH = 2.6;
+
   const face = (a: number, b: number, d: number) => {
     const ya = vy[a];
     const yb = vy[b];
     const yd = vy[d];
-    const cx = (vx[a] + vx[b] + vx[d]) / 3;
-    const cz = (vz[a] + vz[b] + vz[d]) / 3;
-    const dist = Math.hypot(cx, cz);
-    if (ya < deepLimit && yb < deepLimit && yd < deepLimit && dist > data.maxR + 5) return;
+    const fx = (vx[a] + vx[b] + vx[d]) / 3;
+    const fz = (vz[a] + vz[b] + vz[d]) / 3;
+    if (ya < deepLimit && yb < deepLimit && yd < deepLimit && Math.hypot(fx, fz) > data.maxR + 5) return;
+    // Sea bed and cliffs are properties of the whole (uncut) face.
     const h = (ya + yb + yd) / 3;
     const slope = (Math.max(ya, yb, yd) - Math.min(ya, yb, yd)) / STEP;
-    const theta = Math.atan2(cz, cx);
-    const inner = innerAt(data, theta);
-    const pondD = data.pond ? Math.hypot(cx - data.pond.x, cz - data.pond.z) - data.pond.r : 99;
-    if (h < -0.04) {
-      c.copy(sand).lerp(deep, smoothstep(-0.05, -2.0, h));
-    } else if (slope > 0.62) {
-      c.copy(rock).offsetHSL(0, 0, (patch(cx * 3, cz * 3) - 0.5) * 0.08);
-    } else if ((dist > inner - 0.4 && h < 0.75) || pondD < 0.7) {
-      c.copy(sand).offsetHSL(0, 0, (patch(cx * 4, cz * 4) - 0.5) * 0.05);
-      if (snowy) c.lerp(snow, 0.45);
-    } else {
-      const pd = Math.hypot(cx - plaza.x, cz - plaza.z);
-      let onPath = false;
-      for (const p of data.paths) {
-        if (segDist(p, cx, cz) < 0.75 + (patch(cx * 2, cz * 2) - 0.5) * 0.5) {
-          onPath = true;
-          break;
+    let parts: Tri[] = [[vx[a], ya, vz[a], vx[b], yb, vz[b], vx[d], yd, vz[d]]];
+    for (const f of fields) if (Math.abs(f(fx, fz)) < REACH) parts = splitByField(parts, f);
+    for (const t of parts) {
+      const cx = (t[0] + t[3] + t[6]) / 3;
+      const cz = (t[2] + t[5] + t[8]) / 3;
+      if (h < -0.04) {
+        c.copy(sand).lerp(deep, smoothstep(-0.05, -2.0, h));
+      } else if (slope > 0.62) {
+        c.copy(rock).offsetHSL(0, 0, (patch(fx * 3, fz * 3) - 0.5) * 0.08);
+      } else if (shoreField(cx, cz) < 0 || (pond !== null && Math.hypot(cx - pond.x, cz - pond.z) - pond.r < 0.7)) {
+        c.copy(sand).offsetHSL(0, 0, (patch(fx * 4, fz * 4) - 0.5) * 0.05);
+        if (snowy) c.lerp(snow, 0.45);
+      } else {
+        const pd = plazaDist(cx, cz);
+        if (pd < PLAZA_R) {
+          c.copy(Math.floor(pd / PLAZA_RING_STEP) % 2 === 0 ? paving : pavingAlt);
+          if (snowy) c.lerp(snow, 0.35);
+        } else if (pathField(cx, cz) < 0) {
+          c.copy(path);
+          if (snowy) c.lerp(snow, 0.4);
+        } else {
+          // Grass tone comes from the uncut face, so a cut never shows as a seam inside the meadow.
+          const p = patch(fx, fz);
+          c.copy(p > 0.55 ? grassAlt : grass).lerp(grassAlt, smoothstep(0.45, 0.65, p) * 0.5);
+          c.offsetHSL(0, 0, (jitter(fx * 2.3, fz * 2.3) - 0.5) * 0.025);
+          if (snowy) c.lerp(snow, data.rules.alwaysSnow ? 0.3 : 0.82);
         }
       }
-      if (pd < 4.3) {
-        c.copy(Math.floor(pd / 1.3) % 2 === 0 ? paving : pavingAlt);
-        if (snowy) c.lerp(snow, 0.35);
-      } else if (onPath) {
-        c.copy(path);
-        if (snowy) c.lerp(snow, 0.4);
-      } else {
-        const p = patch(cx, cz);
-        c.copy(p > 0.55 ? grassAlt : grass).lerp(grassAlt, smoothstep(0.45, 0.65, p) * 0.5);
-        c.offsetHSL(0, 0, (jitter(cx * 2.3, cz * 2.3) - 0.5) * 0.025);
-        if (snowy) c.lerp(snow, data.rules.alwaysSnow ? 0.3 : 0.82);
-      }
-    }
-    for (const k of [a, b, d]) {
-      pos.push(vx[k], vy[k], vz[k]);
-      col.push(c.r, c.g, c.b);
+      for (let k = 0; k < 9; k++) pos.push(t[k]);
+      col.push(c.r, c.g, c.b, c.r, c.g, c.b, c.r, c.g, c.b);
     }
   };
 

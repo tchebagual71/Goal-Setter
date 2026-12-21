@@ -17,6 +17,11 @@ export {
 export {
   selectOpenTasks,
   selectTodayTasks,
+  selectAnytimeTasks,
+  selectReadyGoals,
+  isGoalReady,
+  isPinnedToday,
+  isForToday,
   selectUpcomingTasks,
   selectDoneTasks,
   selectOverdue,
@@ -30,6 +35,7 @@ export {
 } from './selectors';
 export { nextDueDate, nextOccurrenceDue, describeRecurrence } from './recurrence';
 export { deriveStreak } from './streak';
+export { snoozePatch, SNOOZE_ACTIONS, type SnoozeAction } from './schedule';
 export {
   computeReward,
   comboMultiplier,

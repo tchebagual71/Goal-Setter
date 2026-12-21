@@ -1,6 +1,10 @@
 /**
  * Villager bonus quests: generation, progress, undo, claim and expiry. Pure functions over plain data
  * so they can be tested with fixtures; the store wires them to the event bus.
+ *
+ * Quests are tracked automatically from the moment they exist: there is no accept step. A quest counts
+ * every matching completion of its day (also the ones made before the player met the villager), and the
+ * reward is handed over when the player claims it.
  */
 import type {
   CompletionRecord,
@@ -19,9 +23,9 @@ import type {
 import { addDays, daysBetween } from '../../core/time';
 import { hashString, mulberry32, randInt, weightedPick, type Rng } from '../../core/rng';
 
-/** Max quests the player can have accepted at once (offers don't count). */
+/** Max open (in progress or ready to claim) quests at once. */
 export const MAX_ACTIVE_QUESTS = 3;
-/** Villagers that get an automatic offer on a new day (others offer when talked to). */
+/** Villagers whose quest starts by itself on a new day (others bring one up when talked to, if there is room). */
 export const MAX_DAILY_OFFERS = 3;
 /** Completed quests stay claimable this many days after they would have expired. */
 export const CLAIM_GRACE_DAYS = 3;
@@ -42,10 +46,15 @@ const CATEGORY_LABEL: Record<TaskCategory, string> = {
 };
 const SIZE_LABEL: Record<TaskSize, string> = { S: 'small', M: 'medium', L: 'big' };
 
+/** A friendly clock label: "noon", "midnight", "9am", "4pm", "9:30am". Never "noon:00". */
 export function hourLabel(hour: number): string {
-  if (hour === 0 || hour === 24) return 'midnight';
-  if (hour === 12) return 'noon';
-  return hour < 12 ? `${hour}am` : `${hour - 12}pm`;
+  const total = Math.round((((hour % 24) + 24) % 24) * 60) % (24 * 60);
+  const h = Math.floor(total / 60);
+  const m = total % 60;
+  if (m === 0 && h === 0) return 'midnight';
+  if (m === 0 && h === 12) return 'noon';
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return `${h12}${m === 0 ? '' : `:${String(m).padStart(2, '0')}`}${h < 12 ? 'am' : 'pm'}`;
 }
 
 /** Deterministic RNG for a villager's quest on a given day. */
@@ -62,19 +71,36 @@ export function templateWeight(t: VillagerQuestTemplate, def: Pick<VillagerDef, 
   return w;
 }
 
-function fillQuestText(text: string, values: { count: number; category?: TaskCategory; size?: TaskSize; hour?: number }): string {
+export interface QuestTextValues {
+  count: number;
+  category?: TaskCategory;
+  size?: TaskSize;
+  hour?: number;
+}
+
+/** Nouns that follow a count in quest copy; they are made to agree with the number whatever the template wrote. */
+const COUNT_NOUNS = 'task|step|errand|chore|thing|win';
+const COUNT_NOUN_RE = new RegExp(`\\b(\\d+) ((?:[\\w-]+ )?)(${COUNT_NOUNS})s?\\b`, 'g');
+
+/**
+ * Fill a quest template text. Tokens: {count} {category} {size} {hour} and {s} (plural ending for the count).
+ * Besides the tokens, "<n> [adjective] task(s)" is made to agree with n, and a clock suffix written after
+ * {hour} (":00") is dropped because the hour label already reads as a time ("noon", "4pm").
+ */
+export function fillQuestText(text: string, values: QuestTextValues): string {
   const plural = values.count === 1 ? '' : 's';
   return text
+    .replace(/\{hour\}(?::00)?/g, hourLabel(values.hour ?? 12))
     .replace(/\{count\}/g, String(values.count))
     .replace(/\{category\}/g, values.category ? CATEGORY_LABEL[values.category] : 'any')
     .replace(/\{size\}/g, values.size ? SIZE_LABEL[values.size] : 'any')
-    .replace(/\{hour\}/g, values.hour !== undefined ? hourLabel(values.hour) : 'noon')
     .replace(/\{s\}/g, plural)
-    .replace(/\b1 ((?:[\w-]+ )?)tasks\b/g, '1 $1task');
+    .replace(COUNT_NOUN_RE, (_m, n: string, adjective: string, noun: string) => `${n} ${adjective}${noun}${n === '1' ? '' : 's'}`);
 }
 
 /**
- * Generate a quest offer from the templates for this villager and day. Deterministic for a given rng.
+ * Generate a villager's quest for a day from the templates. Deterministic for a given rng. The quest is
+ * tracked straight away (status 'active', no progress yet: see `syncDay` for crediting earlier completions).
  * Returns null when there are no templates.
  */
 export function generateQuest(
@@ -106,7 +132,7 @@ export function generateQuest(
     reward: { coins: Math.max(0, Math.round(t.reward.coins)), stars: Math.max(0, Math.round(t.reward.stars)), xp: 0, items: [] },
     offeredDay: day,
     expiresDay: day,
-    status: 'offered',
+    status: 'active',
     countedCompletionIds: []
   };
 }
@@ -130,7 +156,7 @@ export function activeCount(quests: readonly VillagerQuest[]): number {
   return quests.filter((q) => q.status === 'active' || q.status === 'complete').length;
 }
 
-/** A villager can offer when they have no open (offered/active/complete) quest and haven't offered today. */
+/** A villager can bring a new quest when they have no open quest and haven't had one today. */
 export function canOffer(
   villagerId: VillagerId,
   quests: readonly VillagerQuest[],
@@ -169,58 +195,114 @@ export interface QuestChange {
   kind: 'progress' | 'completed' | 'reopened';
 }
 
-/** Apply a completion to all active quests. Returns the new list plus what changed. */
+/** In progress or ready to claim: the quests that follow the player's completions. */
+export function isTracked(q: Pick<VillagerQuest, 'status'>): boolean {
+  return q.status === 'active' || q.status === 'complete';
+}
+
+/**
+ * A tracked quest with a new set of counted completions. Progress is the number of counted completions
+ * (capped at the target), so completions beyond the target are remembered and an undo stays exact.
+ * `carry` keeps progress that old saves stored without a matching record id.
+ */
+function withCounted(q: VillagerQuest, counted: string[], carry = 0): VillagerQuest {
+  const progress = Math.min(q.target, counted.length + carry);
+  return { ...q, countedCompletionIds: counted, progress, status: progress >= q.target ? 'complete' : 'active' };
+}
+
+/** Progress an old save stored that no counted id accounts for (always 0 for quests made by this version). */
+function carried(q: VillagerQuest): number {
+  return Math.max(0, q.progress - q.countedCompletionIds.length);
+}
+
+function changeKind(before: VillagerQuest, after: VillagerQuest): QuestChange['kind'] | null {
+  if (before.status !== 'complete' && after.status === 'complete') return 'completed';
+  if (before.status === 'complete' && after.status !== 'complete') return 'reopened';
+  return before.progress !== after.progress ? 'progress' : null;
+}
+
+/**
+ * Apply a completion to every tracked quest of that day. Returns the new list plus what visibly changed
+ * (the list can change without a visible change: a completion beyond the target is still remembered).
+ */
 export function applyCompletion(
   quests: readonly VillagerQuest[],
   record: CompletionRecord,
   task: Pick<Task, 'subtasks'> | null
-): { quests: VillagerQuest[]; changes: QuestChange[] } {
+): { quests: VillagerQuest[]; changes: QuestChange[]; touched: boolean } {
   const changes: QuestChange[] = [];
+  let touched = false;
   const next = quests.map((q) => {
-    if (q.status !== 'active') return q;
+    if (!isTracked(q)) return q;
     if (q.countedCompletionIds.includes(record.id)) return q;
     if (record.dayKey < q.offeredDay || record.dayKey > q.expiresDay) return q;
     if (!completionMatches(q, record, task)) return q;
-    const progress = q.kind === 'comboReach' ? Math.min(q.target, Math.max(q.progress, record.reward.tasksToday)) : Math.min(q.target, q.progress + 1);
-    const updated: VillagerQuest = {
-      ...q,
-      progress,
-      countedCompletionIds: [...q.countedCompletionIds, record.id],
-      status: progress >= q.target ? 'complete' : 'active'
-    };
-    changes.push({ quest: updated, kind: updated.status === 'complete' ? 'completed' : 'progress' });
+    const updated = withCounted(q, [...q.countedCompletionIds, record.id], carried(q));
+    touched = true;
+    const kind = changeKind(q, updated);
+    if (kind) changes.push({ quest: updated, kind });
     return updated;
   });
-  return { quests: next, changes };
+  return { quests: next, changes, touched };
 }
 
-/** Revert a completion (undo). Claimed quests are never touched. */
-export function revertCompletion(quests: readonly VillagerQuest[], record: CompletionRecord): { quests: VillagerQuest[]; changes: QuestChange[] } {
+/** Revert a completion (undo). A reward that was already claimed stays claimed: claimed quests are never touched. */
+export function revertCompletion(
+  quests: readonly VillagerQuest[],
+  record: CompletionRecord
+): { quests: VillagerQuest[]; changes: QuestChange[]; touched: boolean } {
   const changes: QuestChange[] = [];
+  let touched = false;
   const next = quests.map((q) => {
-    if (q.status !== 'active' && q.status !== 'complete') return q;
+    if (!isTracked(q)) return q;
     if (!q.countedCompletionIds.includes(record.id)) return q;
-    const counted = q.countedCompletionIds.filter((id) => id !== record.id);
-    // comboReach progress mirrors today's completion count, which drops by one whichever completion is undone.
-    const progress = Math.max(0, q.progress - 1);
-    const wasComplete = q.status === 'complete';
-    const updated: VillagerQuest = { ...q, progress, countedCompletionIds: counted, status: progress >= q.target ? 'complete' : 'active' };
-    changes.push({ quest: updated, kind: wasComplete && updated.status === 'active' ? 'reopened' : 'progress' });
+    const updated = withCounted(
+      q,
+      q.countedCompletionIds.filter((id) => id !== record.id),
+      carried(q)
+    );
+    touched = true;
+    const kind = changeKind(q, updated);
+    if (kind) changes.push({ quest: updated, kind });
     return updated;
   });
-  return { quests: next, changes };
+  return { quests: next, changes, touched };
 }
 
-/** Accept an offer. Returns null if not possible (unknown, not offered, or too many active). */
-export function acceptOffer(quests: readonly VillagerQuest[], id: string, today: DayKey, tasksDoneToday: number): VillagerQuest[] | null {
-  const q = quests.find((x) => x.id === id);
-  if (!q || q.status !== 'offered' || q.expiresDay < today) return null;
-  if (activeCount(quests) >= MAX_ACTIVE_QUESTS) return null;
-  const seeded = q.kind === 'comboReach' ? Math.min(q.target - 1, Math.max(0, tasksDoneToday)) : 0;
-  return quests.map((x) => (x.id === id ? { ...x, status: 'active', expiresDay: today, progress: seeded } : x));
+/**
+ * Bring the quests of `day` in line with that day's completion records: this is what credits tasks done
+ * before the quest existed or before the player talked to the villager, and what repairs quests from old
+ * saves (accepted late, or with progress that was seeded without records). Quests of other days, claimed
+ * and expired quests are left alone. `records` must be all completions of `day`.
+ */
+export function syncDay(
+  quests: readonly VillagerQuest[],
+  day: DayKey,
+  records: readonly CompletionRecord[],
+  taskOf: (record: CompletionRecord) => Pick<Task, 'subtasks'> | null
+): { quests: VillagerQuest[]; changes: QuestChange[]; touched: boolean } {
+  const changes: QuestChange[] = [];
+  let touched = false;
+  const todays = records.filter((r) => r.dayKey === day);
+  const next = quests.map((q) => {
+    if (!isTracked(q) || q.offeredDay !== day || q.expiresDay !== day) return q;
+    const counted = todays.filter((r) => completionMatches(q, r, taskOf(r))).map((r) => r.id);
+    const updated = withCounted(q, counted);
+    const same =
+      updated.progress === q.progress &&
+      updated.status === q.status &&
+      counted.length === q.countedCompletionIds.length &&
+      counted.every((id, i) => id === q.countedCompletionIds[i]);
+    if (same) return q;
+    touched = true;
+    const kind = changeKind(q, updated);
+    if (kind) changes.push({ quest: updated, kind });
+    return updated;
+  });
+  return { quests: touched ? next : [...quests], changes, touched };
 }
 
-/** Expire stale quests for `today`. Offered/active expire after expiresDay; complete ones after the grace period. */
+/** Expire stale quests for `today`. Unfinished ones end with their day; complete ones after the claim grace period. */
 export function expireQuests(quests: readonly VillagerQuest[], today: DayKey): { quests: VillagerQuest[]; expired: VillagerQuest[] } {
   const expired: VillagerQuest[] = [];
   const next = quests.map((q) => {
@@ -243,7 +325,7 @@ export function trimHistory(quests: VillagerQuest[]): VillagerQuest[] {
   return quests.filter((q) => !drop.has(q.id));
 }
 
-/** Choose which villagers get an automatic offer today (deterministic per day). */
+/** Choose which villagers' quests start by themselves today (deterministic per day). */
 export function pickDailyOfferers(eligible: readonly VillagerId[], today: DayKey, max = MAX_DAILY_OFFERS): VillagerId[] {
   const rng = mulberry32(hashString(`vq-day|${today}`));
   const arr = [...eligible].sort();

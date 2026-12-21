@@ -8,7 +8,7 @@ import type { Tokens } from './lines';
 
 export interface DialogueChoice {
   label: string;
-  action: 'acceptQuest' | 'declineQuest' | 'claimQuest' | 'close' | 'more';
+  action: 'claimQuest' | 'close' | 'more';
   questId?: string;
 }
 
@@ -20,12 +20,10 @@ export interface ConversationInput {
   openTaskCount: number;
   /** Last day the player talked to this villager (before this talk). */
   lastTalkDay: DayKey | null;
-  /** This villager's quests in each state, if any. */
+  /** This villager's quest that is ready to claim, if any. */
   complete: VillagerQuest | null;
+  /** This villager's quest for today that is still in progress, if any (it tracks by itself). */
   active: VillagerQuest | null;
-  offer: VillagerQuest | null;
-  /** False when the player already has the max number of accepted quests. */
-  canAccept: boolean;
   rng: Rng;
 }
 
@@ -50,6 +48,12 @@ export function rewardText(q: Pick<VillagerQuest, 'reward'>): string {
 
 export function questDetail(q: VillagerQuest): string {
   return `Bonus quest: ${q.title}. ${q.description} Reward: ${rewardText(q)}.`.replace(/\.\./g, '.');
+}
+
+/** How a quest that is still going is described: it counts on its own, including what is already done today. */
+export function trackingNote(q: Pick<VillagerQuest, 'progress' | 'target'>): string {
+  const sofar = q.progress > 0 ? `You are already at ${q.progress}/${q.target} today! ` : '';
+  return `${sofar}It counts by itself as you finish tasks. Come and see me when it is done!`;
 }
 
 export function openingContext(input: Pick<ConversationInput, 'birthday' | 'hour' | 'season' | 'rng'>): DialogueContext {
@@ -91,19 +95,14 @@ export function buildConversation(input: ConversationInput, say: Say): Conversat
   if (input.active) {
     const q = input.active;
     const left = Math.max(0, q.target - q.progress);
-    steps.push({ context: 'questProgress', text: say('questProgress', { count: String(left) }) });
-    steps.push({ context: 'questDetail', text: `${q.title}: ${q.progress}/${q.target} done.` });
-  } else if (input.offer && input.canAccept) {
-    const q = input.offer;
-    steps.push({ context: 'questOffer', text: say('questOffer', { count: String(q.target) }) });
-    steps.push({ context: 'questDetail', text: questDetail(q) });
-    return {
-      steps,
-      choices: [
-        { label: 'Accept', action: 'acceptQuest', questId: q.id },
-        { label: 'Maybe later', action: 'declineQuest', questId: q.id }
-      ]
-    };
+    if (input.lastTalkDay !== input.today) {
+      // First chat of the day: the villager tells the player about the quest. Nothing to accept.
+      steps.push({ context: 'questOffer', text: say('questOffer', { count: String(q.target) }) });
+      steps.push({ context: 'questDetail', text: `${questDetail(q)} ${trackingNote(q)}` });
+    } else {
+      steps.push({ context: 'questProgress', text: say('questProgress', { count: String(left) }) });
+      steps.push({ context: 'questDetail', text: `${q.title}: ${q.progress}/${q.target} done.` });
+    }
   }
   steps.push({ context: 'farewell', text: say('farewell') });
   return { steps };
