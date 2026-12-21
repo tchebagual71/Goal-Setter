@@ -1,0 +1,49 @@
+/**
+ * Root composition. OWNER: lead (src/core).
+ * The 3D world lives in one <Canvas>; every module contributes scene children or DOM overlays.
+ */
+import { Canvas } from '@react-three/fiber';
+import { Suspense, useEffect } from 'react';
+import { PlayerAvatar } from '../avatar';
+import { CelebrationOverlay, WorldEffects } from '../juice';
+import { Landmarks, PlacedDecor } from '../progression';
+import { UIRoot } from '../ui';
+import { DialogueBox, Villagers } from '../villagers';
+import { WorldScene } from '../world';
+import { useSettings } from './settings';
+
+export function App() {
+  const reduced = useSettings((s) => s.settings.reducedMotion);
+  const quality = useSettings((s) => s.settings.quality);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('reduced-motion', reduced);
+  }, [reduced]);
+
+  const dpr: [number, number] = quality === 'low' ? [0.75, 1] : quality === 'high' ? [1, 2] : [1, 1.75];
+
+  return (
+    <>
+      <div id="game-canvas" style={{ position: 'fixed', inset: 0 }} aria-hidden="true">
+        <Canvas
+          dpr={dpr}
+          gl={{ antialias: quality !== 'low', powerPreference: 'high-performance', alpha: false }}
+          camera={{ fov: 32, near: 0.5, far: 400, position: [0, 18, 22] }}
+          flat={false}
+        >
+          <Suspense fallback={null}>
+            <WorldScene player={<PlayerAvatar />}>
+              <Villagers />
+              <PlacedDecor />
+              <Landmarks />
+              <WorldEffects />
+            </WorldScene>
+          </Suspense>
+        </Canvas>
+      </div>
+      <UIRoot />
+      <DialogueBox />
+      <CelebrationOverlay />
+    </>
+  );
+}

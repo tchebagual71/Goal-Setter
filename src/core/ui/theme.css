@@ -1,0 +1,330 @@
+/* Tidy Isles shared theme. OWNER: lead (src/core). Modules use these variables & base classes. */
+:root {
+  --c-bg: #fdf6e9;
+  --c-panel: #fffaf0;
+  --c-panel-2: #f6ecd8;
+  --c-ink: #4a3f35;
+  --c-ink-soft: #7d6e60;
+  --c-line: #e7d8bd;
+  --c-mint: #8fd3c7;
+  --c-mint-deep: #4fb3a2;
+  --c-sky: #a7d8f0;
+  --c-peach: #ffb38a;
+  --c-pink: #f7a8c4;
+  --c-lemon: #ffd166;
+  --c-lilac: #c3b1e1;
+  --c-leaf: #8cc97a;
+  --c-coin: #f2b632;
+  --c-star: #ffcf3f;
+  --c-danger: #e76f6f;
+  --c-overdue: #e9965b;
+  --cat-home: #f4a259;
+  --cat-work: #6c9bd2;
+  --cat-health: #7cc68c;
+  --cat-learning: #b18ad8;
+  --cat-social: #f28bb0;
+  --cat-errands: #e3b95b;
+  --cat-creative: #5cc6c6;
+  --cat-self-care: #e99aa0;
+  --rarity-common: #b8ad9f;
+  --rarity-uncommon: #7cc68c;
+  --rarity-rare: #6cb4ee;
+  --rarity-epic: #b48ae6;
+  --rarity-legendary: #ffb43b;
+  --radius: 22px;
+  --radius-sm: 14px;
+  --shadow: 0 6px 0 rgba(120, 90, 60, 0.14), 0 10px 28px rgba(120, 90, 60, 0.16);
+  --shadow-sm: 0 3px 0 rgba(120, 90, 60, 0.15);
+  --font: 'Nunito', 'Quicksand', 'Varela Round', ui-rounded, 'SF Pro Rounded', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --tap: 44px;
+  color-scheme: light;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+  background: var(--c-bg);
+  color: var(--c-ink);
+  font-family: var(--font);
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
+  touch-action: manipulation;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 3px solid var(--c-mint-deep);
+  outline-offset: 2px;
+}
+
+.sr-only {
+  position: absolute !important;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ---- kit: buttons ---- */
+.ti-btn {
+  appearance: none;
+  border: none;
+  min-height: var(--tap);
+  padding: 0 18px;
+  border-radius: 999px;
+  background: var(--c-mint);
+  color: #24433d;
+  font-weight: 800;
+  font-size: 16px;
+  letter-spacing: 0.2px;
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  transition: transform 0.12s ease, filter 0.12s ease, box-shadow 0.12s ease;
+  user-select: none;
+}
+.ti-btn:hover {
+  filter: brightness(1.04);
+}
+.ti-btn:active {
+  transform: translateY(2px) scale(0.98);
+  box-shadow: 0 1px 0 rgba(120, 90, 60, 0.15);
+}
+.ti-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  transform: none;
+}
+.ti-btn--secondary {
+  background: var(--c-panel-2);
+  color: var(--c-ink);
+}
+.ti-btn--peach {
+  background: var(--c-peach);
+  color: #5a2e12;
+}
+.ti-btn--lemon {
+  background: var(--c-lemon);
+  color: #5a4210;
+}
+.ti-btn--danger {
+  background: #f6c1c1;
+  color: #7a2424;
+}
+.ti-btn--ghost {
+  background: transparent;
+  box-shadow: none;
+  color: var(--c-ink-soft);
+}
+.ti-btn--small {
+  min-height: 34px;
+  padding: 0 12px;
+  font-size: 14px;
+}
+.ti-icon-btn {
+  appearance: none;
+  border: none;
+  width: var(--tap);
+  height: var(--tap);
+  border-radius: 50%;
+  background: var(--c-panel);
+  box-shadow: var(--shadow-sm);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  color: var(--c-ink);
+  transition: transform 0.12s ease;
+  padding: 0;
+}
+.ti-icon-btn:active {
+  transform: scale(0.92);
+}
+
+/* ---- kit: panel (modal sheet) ---- */
+.ti-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(74, 63, 53, 0.28);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  z-index: 50;
+  animation: ti-fade 0.18s ease;
+}
+@media (min-width: 760px) {
+  .ti-backdrop {
+    align-items: center;
+  }
+}
+.ti-panel {
+  width: min(640px, 100%);
+  max-height: min(88dvh, 820px);
+  background: var(--c-panel);
+  border-radius: var(--radius) var(--radius) 0 0;
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: var(--safe-bottom);
+  animation: ti-rise 0.24s cubic-bezier(0.2, 1.2, 0.4, 1);
+  border: 3px solid #fff;
+}
+@media (min-width: 760px) {
+  .ti-panel {
+    border-radius: var(--radius);
+    padding-bottom: 0;
+  }
+}
+.ti-panel__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 14px 10px 20px;
+  border-bottom: 2px dashed var(--c-line);
+}
+.ti-panel__title {
+  font-size: 22px;
+  font-weight: 900;
+  margin: 0;
+  flex: 1;
+}
+.ti-panel__body {
+  padding: 14px 18px 18px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  flex: 1;
+}
+.ti-panel__foot {
+  padding: 12px 18px 14px;
+  border-top: 2px dashed var(--c-line);
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+}
+
+/* ---- kit: tabs ---- */
+.ti-tabs {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 2px 2px 10px;
+  scrollbar-width: none;
+}
+.ti-tab {
+  appearance: none;
+  border: none;
+  min-height: 38px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: var(--c-panel-2);
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  color: var(--c-ink-soft);
+}
+.ti-tab[aria-selected='true'] {
+  background: var(--c-mint);
+  color: #24433d;
+}
+
+/* ---- kit: chips, cards, inputs ---- */
+.ti-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--c-panel-2);
+  font-size: 13px;
+  font-weight: 800;
+}
+.ti-card {
+  background: #fff;
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-sm);
+  padding: 12px;
+}
+.ti-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.ti-field > label,
+.ti-label {
+  font-weight: 800;
+  font-size: 14px;
+  color: var(--c-ink-soft);
+}
+.ti-input {
+  width: 100%;
+  min-height: var(--tap);
+  border-radius: var(--radius-sm);
+  border: 2px solid var(--c-line);
+  background: #fff;
+  padding: 8px 12px;
+  font-size: 16px;
+  outline: none;
+}
+.ti-input:focus {
+  border-color: var(--c-mint-deep);
+}
+textarea.ti-input {
+  min-height: 84px;
+  resize: vertical;
+}
+.ti-empty {
+  text-align: center;
+  color: var(--c-ink-soft);
+  padding: 28px 12px;
+  font-weight: 700;
+}
+
+@keyframes ti-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes ti-rise {
+  from {
+    transform: translateY(40px) scale(0.98);
+    opacity: 0;
+  }
+}
+
+.reduced-motion *,
+.reduced-motion *::before,
+.reduced-motion *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}

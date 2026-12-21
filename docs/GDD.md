@@ -1,0 +1,251 @@
+# Tidy Isles — Game Design Document
+
+> A cozy island life-sim where your **real to-do list is the quest log**.
+> It is a task-completion app first and a game second: the world is the reward layer.
+
+All art, names, characters, music and UI are original and generated in code. We capture the *feel* of
+cozy island games (chibi characters, soft rounded low-poly world, pastel palette, tilted fixed camera,
+speech bubbles with typewriter text and babble voices, real-time day/night and seasons) without copying
+any existing game's assets, characters, logos or layouts.
+
+---
+
+## 1. Pillars
+
+1. **Real tasks are the only engine.** Coins, stars, XP and every major unlock come from completing the
+   player's own tasks. Nothing in the world substitutes for that (no grinding loops that pay currency).
+2. **Two taps, anywhere.** Adding a task or checking one off is at most 2 taps from any screen.
+3. **Every completion is a party.** Confetti, screen pop, rising sound sting, haptics, counting numbers,
+   a chance at a rare drop, and a villager reacting.
+4. **Never punish, never guilt.** No decay, no losing items, no red "you failed" messages. Streaks have a
+   grace day. Overdue tasks are framed as "ready when you are", and clearing one earns a bonus.
+   Completion always has an undo.
+5. **Cozy between tasks.** Walk, chat, decorate, dress up, shop, visit islands. Low pressure, no timers.
+
+## 2. Core loop
+
+```
+ add real tasks ──► do them in real life ──► check off in game
+        ▲                                         │
+        │                                         ▼
+ villagers suggest bonus quests        celebration + coins/stars/XP (+drop?)
+        ▲                                         │
+        │                                         ▼
+ explore, decorate, dress up  ◄── spend coins (shop) / claim star unlocks (islands, villagers, landmarks, tools)
+```
+
+Big goals (a set of tasks) build a **permanent landmark** on an island when all their tasks are done.
+
+## 3. Setting & tone
+
+The **Tidy Isles** archipelago: eight small islands, each with its own biome, palette and music mood.
+The player arrives at **Sprout Cove** with a tiny dock, a shop stall and two friendly villagers. Each
+completed task "tidies" the world a little: more villagers move in, new islands are charted, landmarks rise.
+
+Voice: warm, playful, encouraging, short sentences. Villagers celebrate effort, not perfection.
+
+| # | Island | Biome | Stars to unlock | Mood |
+|---|--------|-------|-----------------|------|
+| 1 | Sprout Cove | meadow | 0 | breezy |
+| 2 | Blossom Key | orchard | 10 | sunny |
+| 3 | Pebble Shoals | beach | 25 | mellow |
+| 4 | Mossy Hollow | forest | 45 | mysterious |
+| 5 | Lantern Bay | harbor | 70 | festive |
+| 6 | Frostberry Isle | snow | 100 | snowy |
+| 7 | Ember Mesa | mesa | 140 | warm |
+| 8 | Starfall Atoll | crystal | 190 | dreamy |
+
+## 4. Tasks, goals and the quest log
+
+**Task fields:** title, notes, due date (optional), category (home, work, health, learning, social,
+errands, creative, self-care), size **S / M / L**, optional recurrence (daily, weekdays, weekly on chosen
+weekdays, monthly; every N), optional subtasks, optional goal, pinned flag.
+
+**Recurring tasks:** completing one records the completion and creates the next occurrence with the next
+due date (based on the due date, or today if none/overdue). Undo removes the spawned occurrence.
+
+**Goals:** a title, notes, the landmark to build and the island to build it on. Tasks are attached to a goal.
+A goal completes when it has at least one task and all its tasks are done → `goal:completed` → landmark built
+with a ceremony. Undoing a goal task reopens the goal, but the landmark and the one-time reward stay
+(never punish); re-completing doesn't pay twice.
+
+**Quest log tabs:** Today (due today, overdue, pinned, and undated open tasks), Upcoming, All, Goals, Done
+(today + history, each with an uncheck/undo). Category filter chips. Overdue tasks are shown in soft orange
+with "ready when you are".
+
+**Two-tap rule:**
+- Add: tap the floating **+** → quick-add sheet with the title field focused → type → tap **Add** (or Enter).
+  Quick-add offers optional size chips and "Today" toggle inline; full editor reachable via "More details".
+- Complete: tap the **quest log** button → tap a task's checkbox. Also: the HUD "next up" chip has a
+  checkbox (1 tap).
+- Undo: the completion toast has **Undo** (6 s); any done task can be unchecked from the Done tab.
+
+## 5. Rewards & economy
+
+Coins (spendable), Stars (lifetime total, thresholds unlock things — never spent, so they can't be lost),
+XP (levels). All three come only from tasks (and from bonuses that wrap tasks).
+
+### 5.1 Reward math (implemented in `src/quests/rewards.ts`, pure & unit tested)
+
+| Size | Coins | Stars | XP |
+|------|-------|-------|----|
+| S | 10 | 1 | 10 |
+| M | 25 | 2 | 25 |
+| L | 50 | 3 | 50 |
+
+Bonuses (each listed as a line in the celebration):
+- **First task today:** +20 coins, +1 star, +10 XP.
+- **Combo:** the Nth task completed today multiplies base coins and XP by `min(1 + 0.1·(N−1), 1.5)`. The 3rd
+  and 5th tasks of a day also give **+1 star** each ("Combo star!").
+- **Streak:** on the first task of a day, if the streak is ≥ 2 days: +`min(2·streak, 30)` coins.
+- **Overdue cleared:** +10 coins, +5 XP ("Better late than great!" positive framing).
+- **Subtasks:** +2 coins per completed subtask (max +10).
+- **Goal step:** +5 coins, +5 XP when the task belongs to a goal.
+- **Goal complete:** +100 coins, +5 stars, +100 XP (once per goal) — emitted on `goal:completed`.
+- **Rare drop:** chance S 6 %, M 12 %, L 20 % (+5 % on the first task of the day). Rarity weights:
+  common 50, uncommon 30, rare 14, epic 5, legendary 1. Picks an item whose `sources` include `drop`.
+
+All coin/XP results are rounded to integers. RNG is injectable for tests.
+
+### 5.2 Streaks (forgiving)
+A day counts when it has ≥ 1 completion. Consecutive days extend the streak. If exactly one day is missed
+and a **grace day** is available, the streak continues and the grace is consumed. Grace refills to 1 after
+every 7 consecutive active days (max 1 banked). Otherwise the streak restarts at 1 with "Fresh start!"
+copy — never "streak lost". Streak is *derived* from the completion log so undo is exact.
+
+### 5.3 Levels
+XP to go from level L to L+1: `50 + 25·L`. Level up: +50 coins and a celebration; every 5th level also grants
+an item with source `level`.
+
+### 5.4 Surprise gifts
+After a completion: 12 % chance (and guaranteed on every 7th lifetime completion) that a random unlocked
+villager sends a gift item (source `gift`). Gifts are revoked on undo only if the item hasn't been placed
+or equipped (otherwise kept — never punish).
+
+### 5.5 Undo
+Undo reverts exactly the reward of that completion: coins/stars/XP subtracted (coins clamp at 0), dropped
+item removed if still in inventory and unplaced/unequipped, villager quest progress decremented (unless the
+quest was already claimed). Unlocks already claimed stay claimed.
+
+## 6. Progression & unlocks
+
+**Star Tree** (panel): every unlockable with a star threshold. A node becomes *available* when lifetime
+stars ≥ cost, then the player taps **Claim** for a small ceremony. Node kinds:
+- **Islands** (thresholds above). Travel requires the island claimed.
+- **Villagers** (20 total, 2–3 per island, `unlockStars` ≥ their island's cost). Claiming = they move in.
+- **Landmarks** (8+ types) available when creating goals.
+- **Shop tiers** (items have `unlockStars`; the shop shows only unlocked items).
+- **Tools**: net 3★, watering can 6★, fishing rod 15★, shovel 30★, camera 50★, umbrella 80★ — become
+  purchasable in the shop.
+
+**Shop:** a stall on every island (tap it or use the menu). Tabs: Today's picks (8 rotating unlocked items,
+seeded by day), Furniture, Outfits, Tools, Seasonal. Prices 40–1200 coins.
+
+**Inventory & decorating:** Decorate mode places furniture/decor/plants/lighting on a 1 m grid inside the
+island's decor area. Rotate, move, store. Placements are per island and persist. Placed items are obstacles.
+
+**Catalog:** every item, grouped by category, discovered vs. undiscovered silhouettes, completion %.
+Milestones at 10/25/50/100 discovered grant special furniture (items, never currency).
+
+**Tool spots:** each island spawns up to 4 daily spots (bugs, fish, dig spots, thirsty flowers). With the
+matching tool the player collects a collectible for the catalog. No coins — collection only.
+
+**Landmarks:** built on the goal's island at the next free landmark slot; tap a landmark to see which goal built it.
+
+## 7. Villagers
+
+20 original animal villagers across 8 personalities (cheerful, sleepy, sporty, bookish, grumpy, dreamy,
+fancy, shy) and 16 species. Each has a name, colors, signature hat/top, a babble voice (pitch + speed),
+a catchphrase, a favorite task category, a bio and a birthday.
+
+**Behavior:** wander between spots on their island, idle animations, face the player when near, turn
+toward celebrations. Day/night: some go home (fade out) late at night, sleepy ones nap.
+
+**Dialogue:** tap a villager or press Talk/E when near. Bottom dialogue box with name tag, typewriter text,
+babble voice per character, tap to advance/skip. Lines chosen by context (time of day, season, recent
+completions, streak, birthday, outfit compliment) with token substitution. 300+ lines total.
+
+**Friendship:** talking (once per day) and completing their quests raise friendship hearts (0–10). Higher
+friendship unlocks extra lines and more generous gift odds.
+
+**Reactions:** on every completion the nearest villager on the island hops, plays a happy emote, and shows a
+speech bubble line (`taskCompleted`, `bigTaskCompleted` for L, `streak`, `comboHigh`, `overdueCleared`...).
+
+**Bonus quests:** each unlocked villager may offer one quest per day (max 3 active). Quests *wrap real tasks*:
+"Finish 3 tasks today", "Clear something overdue", "Do 2 health tasks", "Complete an L task", "Do a task
+before noon", "Finish a task with subtasks", "Make progress on a goal", "Reach a 4-task combo".
+Progress updates from `task:completed`, reverts on `task:uncompleted`. Completed → claim from the villager
+or the Bonus Quests panel for coins/stars (+chance of an item). Unclaimed quests expire at day end, but a
+completed one stays claimable for 3 more days.
+
+## 8. World
+
+- Procedural islands from `IslandDef` (seeded): rounded low-poly terrain with sand rim, cliffs, a pond or
+  stream, trees/bushes/rocks/flowers instanced per biome, dock, shop stall, plaza, villager spots,
+  landmark slots, decor area. Gentle animated water around.
+- **Camera:** tilted fixed perspective (~50° pitch, narrow FOV 32°) following the player smoothly. Optional
+  pinch/scroll zoom in a small range.
+- **Movement:** virtual joystick (touch, left half), tap-to-walk on ground, WASD/arrows (+Shift run).
+  Collisions with props, buildings, placed decor, landmarks, water edge.
+- **Day/night:** real local time drives sky color, sun direction/intensity, ambient light, lamps & window
+  glow at night, fireflies at dusk, stars at night.
+- **Seasons:** real date (hemisphere setting) drives foliage tint, petals (spring), lush (summer), falling
+  leaves (autumn), snow cover + flakes (winter).
+- **Travel:** tap the dock → travel panel (map of unlocked islands) → short boat/fade transition.
+
+## 9. Avatar
+
+Chibi player character built from primitives: big head, small body, stubby limbs, dot eyes, blush.
+Customization: name, skin tone, hair style (10) and color, eye color, blush. Outfit slots: hat, top, bottom,
+shoes, accessory; each outfit item has a style, color, accent and pattern. Animations: idle bob, walk, run,
+cheer (on completion), wave (on talk), sit. **Wardrobe** panel: owned outfit items by slot with live preview.
+
+## 10. UI & HUD
+
+- **HUD** (top): coins, stars, level ring; right: clock + season icon, streak flame (with grace pip), combo
+  counter when ≥ 2 today. **Next-up chip** under it with a checkbox.
+- **Bottom right:** big **+** (quick-add) and **Quest Log** button with today's count badge.
+- **Bottom left:** virtual joystick on touch devices.
+- **Contextual action button** (Talk / Shop / Travel / Use tool) when near something.
+- **Menu** (top-left button): Wardrobe, Shop, Catalog, Decorate, Star Tree, Travel, Bonus Quests, Stats,
+  Settings. Badges for available unlocks / claimable quests.
+- **Toasts** for rewards and undo.
+- **Onboarding** (skippable, 5 steps): welcome → name + look → meet the guide villager → add your first
+  task (suggestion chips) → complete it → celebration → claim your first star unlock hint.
+- **Settings:** volumes (master/music/sfx/voice), haptics, motion (auto/full/reduced), hemisphere, graphics
+  quality, text speed, export save, import save, restore backup, reset game (confirm).
+- **Stats:** tasks done (today/week/all), best streak, by category, goals completed.
+
+Accessibility: every control is a real button with a label; focus rings; panels trap focus and close on
+Escape; color is never the only signal (icons + text); reduced motion disables screen shake/confetti bursts
+(replaced by a gentle fade + sparkle); text ≥ 14 px; tap targets ≥ 44 px; respects safe areas.
+
+## 11. Juice
+
+- **Task celebration sequence** (~2.2 s, skippable by tap): screen pop (scale 1.04 + spring), confetti burst
+  from the checkbox, rising arpeggio sting (pitch rises with combo), haptic pattern, a card with base reward
+  then each bonus line ticking in, coins/stars/XP counting up into the HUD, drop reveal with rarity glow,
+  villager reaction bubble in the world. Bigger variants for L tasks, goals (landmark build + fanfare),
+  level up, unlocks.
+- **SFX** (all Web Audio synthesized): tap, open/close, toggle, add, complete, undo, coin, star, drop,
+  rareDrop, levelUp, unlock, purchase, error, footstep, splash, gift, quest offer/complete, equip, place,
+  pickup, travel, chime, pop, whoosh.
+- **Babble voices:** per-character pitch/speed, syllable blips per typed letter.
+- **Music:** generative, gentle, per island mood; soft chords + melody + light percussion; changes subtly
+  with time of day; ducks during dialogue and celebrations. Starts after first user gesture.
+- **Haptics:** `navigator.vibrate` patterns (light tick, success, big success), respecting settings.
+
+## 12. Tech
+
+TypeScript, Vite, React 19, react-three-fiber 9 (MeshToonMaterial, shared gradient), drei (sparingly),
+Zustand 5, IndexedDB saves (+ localStorage fallback) with JSON export/import and backup, Web Audio API,
+installable offline PWA (vite-plugin-pwa), mobile-first touch + keyboard/mouse. No backend.
+
+**Performance budget (mid-range phone, 60 fps):** < 150 draw calls (instancing for vegetation), no real-time
+shadows (blob shadows), DPR capped at 1.75 (auto quality drops to 1 if frame time > 20 ms), toon materials
+cached, no per-frame React state updates (mutable refs + `useFrame`), geometry cached and shared.
+
+## 13. Content targets
+
+8 islands · 20 villagers · 150+ items (≥ 50 outfit pieces, ≥ 70 furniture/decor/plants/lighting,
+6 tools, ≥ 20 collectibles) · 8+ landmarks · 300+ dialogue lines · 16+ villager quest templates.

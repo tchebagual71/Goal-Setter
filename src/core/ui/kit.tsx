@@ -1,0 +1,184 @@
+/**
+ * Shared UI kit. OWNER: lead (src/core). All panels use these so the game has one consistent look.
+ */
+import { useEffect, useId, useRef, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { bus, type SfxName } from '../events';
+import { useUI } from '../ui-store';
+
+type BtnVariant = 'primary' | 'secondary' | 'peach' | 'lemon' | 'danger' | 'ghost';
+
+export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+  variant?: BtnVariant;
+  small?: boolean;
+  /** Sound to play on click (default 'tap'; null for silent). */
+  sfx?: SfxName | null;
+}
+
+export function Button({ variant = 'primary', small, sfx = 'tap', className = '', onClick, type = 'button', ...rest }: ButtonProps) {
+  const cls = ['ti-btn', variant !== 'primary' ? `ti-btn--${variant}` : '', small ? 'ti-btn--small' : '', className].filter(Boolean).join(' ');
+  return (
+    <button
+      type={type}
+      className={cls}
+      onClick={(e) => {
+        if (sfx) bus.emit('ui:sfx', { name: sfx });
+        onClick?.(e);
+      }}
+      {...rest}
+    />
+  );
+}
+
+export interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+  /** Required accessible label. */
+  label: string;
+  sfx?: SfxName | null;
+}
+
+export function IconButton({ label, sfx = 'tap', className = '', onClick, children, type = 'button', ...rest }: IconButtonProps) {
+  return (
+    <button
+      type={type}
+      aria-label={label}
+      title={label}
+      className={`ti-icon-btn ${className}`}
+      onClick={(e) => {
+        if (sfx) bus.emit('ui:sfx', { name: sfx });
+        onClick?.(e);
+      }}
+      {...rest}
+    >
+      {children}
+    </button>
+  );
+}
+
+export interface PanelProps {
+  title: ReactNode;
+  children: ReactNode;
+  footer?: ReactNode;
+  /** Called on close button, backdrop tap or Escape. Defaults to useUI().closePanel. */
+  onClose?: () => void;
+  /** Extra header content (right side, before close). */
+  headerExtra?: ReactNode;
+  className?: string;
+  /** Test id for e2e. */
+  testId?: string;
+}
+
+/** Modal bottom sheet (centered dialog on wide screens) with focus trap and Escape-to-close. */
+export function Panel({ title, children, footer, onClose, headerExtra, className = '', testId }: PanelProps) {
+  const closePanel = useUI((s) => s.closePanel);
+  const close = onClose ?? closePanel;
+  const ref = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+
+  useEffect(() => {
+    const prev = document.activeElement as HTMLElement | null;
+    const el = ref.current;
+    const focusable = el?.querySelector<HTMLElement>('[data-autofocus]') ?? el?.querySelector<HTMLElement>('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])');
+    focusable?.focus({ preventScroll: true });
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        close();
+      } else if (e.key === 'Tab' && el) {
+        const items = [...el.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])')];
+        if (items.length === 0) return;
+        const first = items[0];
+        const last = items[items.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      prev?.focus?.({ preventScroll: true });
+    };
+  }, [close]);
+
+  return (
+    <div
+      className="ti-backdrop"
+      onPointerDown={(e) => {
+        if (e.target === e.currentTarget) close();
+      }}
+    >
+      <div ref={ref} className={`ti-panel ${className}`} role="dialog" aria-modal="true" aria-labelledby={titleId} data-testid={testId}>
+        <div className="ti-panel__head">
+          <h2 className="ti-panel__title" id={titleId}>
+            {title}
+          </h2>
+          {headerExtra}
+          <IconButton label="Close" sfx="close" onClick={close}>
+            <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
+              <path d="M4 4l10 10M14 4L4 14" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" />
+            </svg>
+          </IconButton>
+        </div>
+        <div className="ti-panel__body">{children}</div>
+        {footer && <div className="ti-panel__foot">{footer}</div>}
+      </div>
+    </div>
+  );
+}
+
+export interface TabsProps<T extends string> {
+  tabs: { id: T; label: ReactNode }[];
+  value: T;
+  onChange: (id: T) => void;
+  label: string;
+}
+
+export function Tabs<T extends string>({ tabs, value, onChange, label }: TabsProps<T>) {
+  return (
+    <div className="ti-tabs" role="tablist" aria-label={label}>
+      {tabs.map((t) => (
+        <button
+          key={t.id}
+          type="button"
+          role="tab"
+          aria-selected={t.id === value}
+          className="ti-tab"
+          onClick={() => {
+            bus.emit('ui:sfx', { name: 'tap' });
+            onChange(t.id);
+          }}
+        >
+          {t.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Coin glyph (inline SVG). */
+export function CoinIcon({ size = 18 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 20 20" aria-hidden="true">
+      <circle cx="10" cy="10" r="9" fill="#f2b632" />
+      <circle cx="10" cy="10" r="6.3" fill="#ffd166" />
+      <path d="M10 6.2v7.6M8 8h3.2a1.4 1.4 0 010 2.8H8.8a1.4 1.4 0 000 2.8H12" stroke="#c98a12" strokeWidth="1.5" fill="none" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+/** Star glyph (inline SVG). */
+export function StarIcon({ size = 18, color = '#ffcf3f' }: { size?: number; color?: string }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 20 20" aria-hidden="true">
+      <path d="M10 1.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L10 14.9l-5.2 2.8 1-5.9L1.5 7.7l5.9-.8z" fill={color} stroke="#e0a91c" strokeWidth="1" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+/** Small colored swatch used as a generic item icon. */
+export function Swatch({ color, size = 28, round = false }: { color: string; size?: number; round?: boolean }) {
+  return <span aria-hidden="true" style={{ display: 'inline-block', width: size, height: size, borderRadius: round ? '50%' : 8, background: color, boxShadow: 'inset 0 -3px 0 rgba(0,0,0,0.12)' }} />;
+}
