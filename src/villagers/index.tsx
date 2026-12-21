@@ -2,6 +2,7 @@
  * Villagers public API. OWNER: villagers agent.
  * NPC models & behavior, reaction bubbles, dialogue, friendship and villager bonus quests.
  */
+import { lazyComponent } from '../core/lazy';
 import type { DialogueContext, VillagerId } from '../core/types';
 import { findVillager } from './env';
 import { lineFor, useVillagers } from './store';
@@ -12,7 +13,8 @@ export { Villagers, TALK_RADIUS } from './Villagers';
 export { VillagerModel } from './model/VillagerModel';
 export type { VillagerModelProps } from './model/VillagerModel';
 export { DialogueBox } from './DialogueBox';
-export { VillagerQuestsPanel } from './VillagerQuestsPanel';
+// Code-split panel: loads its chunk on first render (prefetched when idle).
+export const VillagerQuestsPanel = lazyComponent(() => import('./VillagerQuestsPanel').then((m) => m.VillagerQuestsPanel));
 export { VillagerPortrait, VillagerFace } from './VillagerPortrait';
 export { initVillagers, villagerSays } from './init';
 export { MAX_ACTIVE_QUESTS } from './logic/quests';

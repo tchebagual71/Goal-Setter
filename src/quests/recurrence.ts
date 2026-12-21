@@ -56,8 +56,13 @@ export function nextDueDate(rec: Recurrence, fromDay: DayKey): DayKey {
       const weekStart = addDays(fromDay, -wd);
       return addDays(weekStart, 7 * interval + days[0]);
     }
-    case 'monthly':
-      return addMonthsClamped(fromDay, interval);
+    case 'monthly': {
+      const next = addMonthsClamped(fromDay, interval);
+      const dom = rec.dayOfMonth;
+      if (!dom || !Number.isInteger(dom) || dom < 1 || dom > 31) return next;
+      const [y, m] = next.split('-').map(Number);
+      return `${y}-${pad(m)}-${pad(Math.min(dom, daysInMonth(y, m - 1)))}`;
+    }
     default:
       return addDays(fromDay, 1);
   }
@@ -69,12 +74,29 @@ export function nextDueDate(rec: Recurrence, fromDay: DayKey): DayKey {
  */
 export function nextOccurrenceDue(task: Pick<Task, 'recurrence' | 'dueDate'>, today: DayKey): DayKey | null {
   if (!task.recurrence) return null;
-  const from = task.dueDate && daysBetween(today, task.dueDate) >= 0 ? task.dueDate : today;
-  let next = nextDueDate(task.recurrence, from);
+  const from = occurrenceBase(task, today);
+  const rec = anchoredRecurrence(task.recurrence, from);
+  let next = nextDueDate(rec, from);
   // Safety net: guarantees strictly-after-today even for odd inputs.
   let guard = 0;
-  while (daysBetween(today, next) <= 0 && guard++ < 400) next = nextDueDate(task.recurrence, next);
+  while (daysBetween(today, next) <= 0 && guard++ < 400) next = nextDueDate(rec, next);
   return next;
+}
+
+/** The day the next occurrence is counted from: the due date, or today if it had none or was overdue. */
+function occurrenceBase(task: Pick<Task, 'dueDate'>, today: DayKey): DayKey {
+  return task.dueDate && daysBetween(today, task.dueDate) >= 0 ? task.dueDate : today;
+}
+
+/** The recurrence the next occurrence carries (monthly rules get pinned to their day of month). */
+export function spawnRecurrence(task: Pick<Task, 'recurrence' | 'dueDate'>, today: DayKey): Recurrence | null {
+  return task.recurrence ? anchoredRecurrence(task.recurrence, occurrenceBase(task, today)) : null;
+}
+
+/** A monthly rule pinned to its day of month (taken from `anchor` when not set), so the 31st doesn't drift to the 28th. */
+export function anchoredRecurrence(rec: Recurrence, anchor: DayKey): Recurrence {
+  if (rec.kind !== 'monthly' || rec.dayOfMonth) return rec;
+  return { ...rec, dayOfMonth: Number(anchor.split('-')[2]) };
 }
 
 /** Short human description, e.g. "Every 2 weeks on Mon, Thu". */

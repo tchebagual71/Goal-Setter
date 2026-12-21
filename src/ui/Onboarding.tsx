@@ -38,15 +38,40 @@ function OnboardingFlow() {
 
   useEffect(() => {
     const el = cardRef.current;
-    const target = el?.querySelector<HTMLElement>('[data-autofocus]') ?? el?.querySelector<HTMLElement>('[data-onb-primary]');
+    const target =
+      el?.querySelector<HTMLElement>('[data-autofocus]') ??
+      el?.querySelector<HTMLElement>('[data-onb-primary]') ??
+      el?.querySelector<HTMLElement>('.onb-step input, .onb-step button');
     target?.focus({ preventScroll: true });
   }, [step]);
 
   return (
     <div className={`onb${celebrating ? ' onb--hidden' : ''}`} data-testid="onboarding" data-step={step}>
-      <div ref={cardRef} className="onb-card" role="dialog" aria-modal="true" aria-labelledby="onb-title">
+      <div
+        ref={cardRef}
+        className="onb-card"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="onb-title"
+        onKeyDown={(e) => {
+          // Modal focus trap: keep Tab inside the onboarding card.
+          if (e.key !== 'Tab') return;
+          const items = [...e.currentTarget.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])')];
+          if (items.length === 0) return;
+          const first = items[0];
+          const last = items[items.length - 1];
+          if (e.shiftKey && document.activeElement === first) {
+            e.preventDefault();
+            last.focus();
+          } else if (!e.shiftKey && document.activeElement === last) {
+            e.preventDefault();
+            first.focus();
+          }
+        }}
+      >
         <div className="onb-top">
-          <ol className="onb-dots" aria-label={`Step ${step + 1} of ${ONBOARDING_STEPS}`}>
+          <span className="sr-only">{`Step ${step + 1} of ${ONBOARDING_STEPS}`}</span>
+          <ol className="onb-dots" aria-hidden="true">
             {Array.from({ length: ONBOARDING_STEPS }, (_, i) => (
               <li key={i} className={`onb-dot${i === step ? ' is-current' : i < step ? ' is-done' : ''}`} />
             ))}

@@ -114,13 +114,19 @@
   display: inline-flex;
   gap: 1px;
 }
+.dlg-line {
+  position: relative;
+  min-height: 112px;
+  padding: 28px 52px 18px 22px;
+}
 .dlg-advance {
   appearance: none;
+  position: absolute;
+  inset: 0;
   display: block;
   width: 100%;
-  min-height: 112px;
   margin: 0;
-  padding: 28px 52px 18px 22px;
+  padding: 0;
   border: none;
   background: transparent;
   text-align: left;
@@ -247,7 +253,7 @@
   min-width: 0;
 }
 .vq-card__who {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 800;
   color: var(--c-ink-soft);
   text-transform: uppercase;
@@ -265,7 +271,7 @@
 }
 .vq-card__note {
   margin: 6px 0 0;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
   color: var(--c-ink-soft);
 }
@@ -311,7 +317,7 @@
 }
 .vq-progress__label {
   font-weight: 900;
-  font-size: 13px;
+  font-size: 14px;
   min-width: 34px;
   text-align: right;
 }

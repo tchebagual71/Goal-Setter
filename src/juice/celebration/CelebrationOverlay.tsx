@@ -2,7 +2,7 @@
  * Celebration overlay (DOM, z 80). Shows the current card of the celebration queue; tap anywhere,
  * Enter, Space or Escape dismisses. Effects (sound, confetti, haptics) are fired by the controller.
  */
-import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { CoinIcon, StarIcon } from '../../core/ui/kit';
 import { useSettings } from '../../core/settings';
 import type { CompletionRecord, Rarity, RewardBundle, TaskSize } from '../../core/types';
@@ -436,9 +436,35 @@ export function CelebrationOverlay() {
   const reduced = useSettings((s) => s.settings.reducedMotion);
   const active = current !== null;
 
+  const dismissRef = useRef<HTMLButtonElement>(null);
+
+  // Keyboard/screen-reader users: move focus onto the overlay while it's up, keep Tab inside it, and give
+  // focus back to whatever had it (e.g. the task checkbox) once the queue is done.
+  useEffect(() => {
+    if (!active) return;
+    const prev = document.activeElement as HTMLElement | null;
+    dismissRef.current?.focus({ preventScroll: true });
+    return () => {
+      if (prev && prev.isConnected && prev !== document.body) {
+        prev.focus({ preventScroll: true });
+        return;
+      }
+      // The opener left the DOM (e.g. a checked-off row animated away): land in the topmost open dialog instead.
+      const dialogs = document.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"]');
+      const top = dialogs[dialogs.length - 1];
+      top?.querySelector<HTMLElement>('button:not([disabled]), [href], input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])')?.focus({ preventScroll: true });
+    };
+  }, [active]);
+
   useEffect(() => {
     if (!active) return;
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        e.stopPropagation();
+        dismissRef.current?.focus({ preventScroll: true });
+        return;
+      }
       const isDismissKey = e.key === 'Escape' || ((e.key === 'Enter' || e.key === ' ') && !isEditable(e.target));
       if (!isDismissKey) return;
       e.preventDefault();
@@ -452,7 +478,7 @@ export function CelebrationOverlay() {
   if (!current) return null;
   return (
     <div className={`cel-root ${reduced ? 'cel-root--reduced' : ''}`} data-testid="celebration" data-kind={current.kind}>
-      <button type="button" className="cel-dismiss" data-testid="celebration-dismiss" aria-label="Continue" onClick={() => dismissCelebration()} />
+      <button ref={dismissRef} type="button" className="cel-dismiss" data-testid="celebration-dismiss" aria-label="Continue" onClick={() => dismissCelebration()} />
       <div className="cel-stage" role="status" aria-live="polite" key={current.key}>
         <CardView card={current} reduced={reduced} />
         <div className="cel-hint" aria-hidden="true">

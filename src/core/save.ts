@@ -279,8 +279,9 @@ export async function importSaveJson(json: string): Promise<void> {
     /* backup is best-effort */
   }
   applySaveFile(parsed);
-  await saveNow();
+  // Listeners may fix up state (free unlocks, obstacles); emit first so the written save includes it.
   bus.emit('save:imported', {});
+  await saveNow();
 }
 
 /** Wipe everything and start a fresh game (previous save kept as backup). */
@@ -293,8 +294,9 @@ export async function resetGame(): Promise<void> {
   withoutAutosave(() => {
     for (const s of slices.values()) s.reset();
   });
-  await saveNow();
+  // Listeners grant the fresh-game starter items; emit first so the written save already contains them.
   bus.emit('save:reset', {});
+  await saveNow();
 }
 
 /** Restore the backup written before the last import/reset. Returns false if none. */
@@ -302,9 +304,9 @@ export async function restoreBackup(): Promise<boolean> {
   const backup = await idbGet<SaveFile>(BACKUP_KEY).catch(() => undefined);
   if (!backup || !isSaveFile(backup)) return false;
   applySaveFile(backup);
+  bus.emit('save:imported', {});
   await saveNow();
   await idbDelete(BACKUP_KEY).catch(() => undefined);
-  bus.emit('save:imported', {});
   return true;
 }
 

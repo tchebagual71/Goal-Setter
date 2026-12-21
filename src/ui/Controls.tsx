@@ -39,19 +39,18 @@ export function QuestLogButton() {
       type="button"
       className="ctl-ql"
       data-testid="btn-questlog"
-      aria-label={count > 0 ? `Quest log, ${count} for today` : 'Quest log'}
       title="Quest log (Q)"
       onClick={() => {
         useUI.getState().openPanel('questLog');
       }}
     >
       <Icon name="list" size={26} />
-      <span className="ctl-ql__label" aria-hidden="true">
-        Quests
-      </span>
+      <span className="ctl-ql__label">Quests</span>
       {count > 0 && (
-        <span className="ui-badge ctl-ql__badge" aria-hidden="true">
+        <span className="ui-badge ctl-ql__badge">
+          <span className="sr-only">, </span>
           {count > 99 ? '99+' : count}
+          <span className="sr-only"> for today</span>
         </span>
       )}
     </button>

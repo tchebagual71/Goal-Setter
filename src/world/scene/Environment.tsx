@@ -22,7 +22,17 @@ export function Lights() {
   const target = useMemo(() => new THREE.Object3D(), []);
   const goal = useRef<LightingState>(lightingAt(getClock().hour));
   const cols = useMemo(
-    () => ({ sky: new THREE.Color(), ground: new THREE.Color(), sun: new THREE.Color(), bg: new THREE.Color(), tmp: new THREE.Color() }),
+    () => ({
+      sky: new THREE.Color(),
+      ground: new THREE.Color(),
+      sun: new THREE.Color(),
+      bg: new THREE.Color(),
+      // Parsed goal colors (refreshed once a second with the goal, not parsed from strings every frame).
+      gSky: new THREE.Color(),
+      gGround: new THREE.Color(),
+      gSun: new THREE.Color(),
+      gBg: new THREE.Color()
+    }),
     []
   );
   const timer = useRef(0);
@@ -41,15 +51,20 @@ export function Lights() {
     timer.current -= dt;
     if (timer.current <= 0) {
       timer.current = 1;
-      goal.current = lightingAt(getClock().hour);
+      const next = lightingAt(getClock().hour);
+      goal.current = next;
+      cols.gSky.set(next.hemiSky);
+      cols.gGround.set(next.hemiGround);
+      cols.gSun.set(next.sunColor);
+      cols.gBg.set(next.sky);
     }
     const g = goal.current;
     const k = first.current ? 1 : dampFactor(1.2, dt);
     first.current = false;
-    cols.sky.lerp(cols.tmp.set(g.hemiSky), k);
-    cols.ground.lerp(cols.tmp.set(g.hemiGround), k);
-    cols.sun.lerp(cols.tmp.set(g.sunColor), k);
-    cols.bg.lerp(cols.tmp.set(g.sky), k);
+    cols.sky.lerp(cols.gSky, k);
+    cols.ground.lerp(cols.gGround, k);
+    cols.sun.lerp(cols.gSun, k);
+    cols.bg.lerp(cols.gBg, k);
     worldRuntime.night += (g.night - worldRuntime.night) * k;
     const h = hemi.current;
     if (h) {

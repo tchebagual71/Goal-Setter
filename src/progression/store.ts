@@ -66,6 +66,14 @@ export interface LedgerEntry {
   /** Subset of `items` that were first-time discoveries. */
   newItems: ItemId[];
   gift: ItemId | null;
+  /** Gift counter before this completion (restored on undo). */
+  sinceGiftBefore?: number;
+  /** Level-up coins paid because of this completion (taken back on undo). */
+  levelCoins?: number;
+  /** Level-up reward items granted because of this completion (taken back on undo if unused). */
+  levelItems?: ItemId[];
+  /** `levelRewardedUpTo` before this completion (restored on undo so a redo pays the level again, once). */
+  levelRewardedBefore?: number;
 }
 
 export interface PersistedProgress {
@@ -252,6 +260,8 @@ export function autoClaimFreeNodes(): void {
 export interface GrantOptions {
   /** No level-up, unlock-available or milestone toasts (used for starter items). */
   silent?: boolean;
+  /** Filled with the level-up rewards this grant paid (used by the undo ledger). */
+  levelLog?: { coins: number; items: ItemId[]; rewardedBefore: number };
 }
 
 /** Pick the item for a level reward (every 5th level), preferring ones not yet discovered. */
@@ -302,6 +312,7 @@ export function grant(reward: RewardBundle, source: GrantSource | string, opts: 
   const level = levelForXp(xp).level;
 
   let levelRewardedUpTo = s.levelRewardedUpTo;
+  if (opts.levelLog) opts.levelLog.rewardedBefore = s.levelRewardedUpTo;
   const levelUps: { level: number; reward: RewardBundle }[] = [];
   for (let L = prevLevel + 1; L <= level; L++) {
     if (L <= levelRewardedUpTo) continue;
@@ -315,6 +326,10 @@ export function grant(reward: RewardBundle, source: GrantSource | string, opts: 
     }
     coins += LEVEL_UP_COINS;
     levelRewardedUpTo = L;
+    if (opts.levelLog) {
+      opts.levelLog.coins += LEVEL_UP_COINS;
+      opts.levelLog.items.push(...items);
+    }
     levelUps.push({ level: L, reward: { coins: LEVEL_UP_COINS, stars: 0, xp: 0, items } });
   }
 
@@ -345,7 +360,18 @@ function takeBackUnused(id: ItemId, inventory: Record<ItemId, number>): boolean 
 export function revertCompletion(record: CompletionRecord): void {
   const s = get();
   const entry = s.ledger.find((e) => e.recordId === record.id);
-  const items = entry ? entry.items : (record.reward.items ?? []);
+  const xp = Math.max(0, s.xp - nonNeg(record.reward.xp));
+  const level = levelForXp(xp).level;
+  // Level rewards caused by this completion go back too (so a redo pays them again, exactly once), but only
+  // when nothing else has levelled the player since and the undo really drops below those levels.
+  const levelsPaid = Math.round(nonNeg(entry?.levelCoins ?? 0) / LEVEL_UP_COINS);
+  const revertLevels =
+    !!entry &&
+    entry.levelRewardedBefore !== undefined &&
+    levelsPaid > 0 &&
+    level <= entry.levelRewardedBefore &&
+    s.levelRewardedUpTo === entry.levelRewardedBefore + levelsPaid;
+  const items = entry ? [...entry.items, ...(revertLevels ? (entry.levelItems ?? []) : [])] : (record.reward.items ?? []);
   const newItems = entry ? entry.newItems : [];
   const inventory = { ...s.inventory };
   let discovered = s.discovered;
@@ -354,15 +380,18 @@ export function revertCompletion(record: CompletionRecord): void {
     const stillOwned = (inventory[id] ?? 0) > 0 || s.placed.some((p) => p.itemId === id) || isEquipped(id);
     if (newItems.includes(id) && !stillOwned) discovered = discovered.filter((d) => d !== id);
   }
-  const xp = Math.max(0, s.xp - nonNeg(record.reward.xp));
   set({
-    coins: Math.max(0, s.coins - nonNeg(record.reward.coins)),
+    coins: Math.max(0, s.coins - nonNeg(record.reward.coins) - (revertLevels ? nonNeg(entry?.levelCoins ?? 0) : 0)),
     stars: Math.max(0, s.stars - nonNeg(record.reward.stars)),
     xp,
-    level: levelForXp(xp).level,
+    level,
+    levelRewardedUpTo: revertLevels && entry?.levelRewardedBefore !== undefined ? entry.levelRewardedBefore : s.levelRewardedUpTo,
     inventory,
     discovered,
-    completionsSinceGift: entry?.gift ? s.completionsSinceGift : Math.max(0, s.completionsSinceGift - 1),
+    // A gift reset the counter: give back the count it had (plus completions since). Otherwise just un-count this one.
+    completionsSinceGift: entry?.gift
+      ? Math.min(GIFT_GUARANTEE_AT - 1, s.completionsSinceGift + nonNeg(entry.sinceGiftBefore ?? 0))
+      : Math.max(0, s.completionsSinceGift - 1),
     ledger: entry ? s.ledger.filter((e) => e !== entry) : s.ledger
   });
   emitWallet();
@@ -412,7 +441,9 @@ export function rollGift(): { itemId: ItemId; fromVillagerId: VillagerId | null;
 /** Full task-completion handler: reward + gift roll + ledger entry. */
 export function handleTaskCompleted(record: CompletionRecord): void {
   if (get().ledger.some((e) => e.recordId === record.id)) return;
-  const newItems = grant(record.reward, 'task');
+  const sinceGiftBefore = get().completionsSinceGift;
+  const levelLog = { coins: 0, items: [] as ItemId[], rewardedBefore: get().levelRewardedUpTo };
+  const newItems = grant(record.reward, 'task', { levelLog });
   const items = (record.reward.items ?? []).filter((id) => !!itemById(id));
   const gift = rollGift();
   let giftId: ItemId | null = null;
@@ -423,7 +454,13 @@ export function handleTaskCompleted(record: CompletionRecord): void {
     newItems.push(...giftNew);
     bus.emit('gift:received', gift);
   }
-  const ledger = [...get().ledger, { recordId: record.id, items, newItems, gift: giftId }];
+  const entry: LedgerEntry = { recordId: record.id, items, newItems, gift: giftId, sinceGiftBefore };
+  if (levelLog.coins > 0 || levelLog.items.length > 0) {
+    entry.levelCoins = levelLog.coins;
+    entry.levelItems = levelLog.items;
+    entry.levelRewardedBefore = levelLog.rewardedBefore;
+  }
+  const ledger = [...get().ledger, entry];
   set({ ledger: ledger.length > LEDGER_CAP ? ledger.slice(ledger.length - LEDGER_CAP) : ledger });
 }
 
@@ -729,7 +766,12 @@ function sanitizeLedger(v: unknown): LedgerEntry[] {
   const out: LedgerEntry[] = [];
   for (const e of v) {
     if (!isObj(e) || typeof e.recordId !== 'string') continue;
-    out.push({ recordId: e.recordId, items: strArr(e.items), newItems: strArr(e.newItems), gift: typeof e.gift === 'string' ? e.gift : null });
+    const entry: LedgerEntry = { recordId: e.recordId, items: strArr(e.items), newItems: strArr(e.newItems), gift: typeof e.gift === 'string' ? e.gift : null };
+    if (typeof e.sinceGiftBefore === 'number' && Number.isFinite(e.sinceGiftBefore)) entry.sinceGiftBefore = Math.max(0, Math.round(e.sinceGiftBefore));
+    if (typeof e.levelCoins === 'number' && Number.isFinite(e.levelCoins)) entry.levelCoins = Math.max(0, Math.round(e.levelCoins));
+    if (Array.isArray(e.levelItems)) entry.levelItems = strArr(e.levelItems);
+    if (typeof e.levelRewardedBefore === 'number' && Number.isFinite(e.levelRewardedBefore)) entry.levelRewardedBefore = Math.max(1, Math.round(e.levelRewardedBefore));
+    out.push(entry);
   }
   return out.slice(-LEDGER_CAP);
 }

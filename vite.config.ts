@@ -35,6 +35,19 @@ export default defineConfig({
   ],
   build: {
     target: 'es2022',
-    chunkSizeWarningLimit: 2000
+    // three.js alone is ~750 kB minified (r3f registers the whole namespace); anything bigger than that is a regression worth a warning.
+    chunkSizeWarningLimit: 800,
+    rolldownOptions: {
+      output: {
+        // Long-lived vendor chunks: they download/compile in parallel with the app chunk and stay cached
+        // (in the browser and the service worker) across app updates.
+        codeSplitting: {
+          groups: [
+            { name: 'three', test: /node_modules[\\/]three[\\/]/, priority: 2 },
+            { name: 'vendor', test: /node_modules[\\/]/, priority: 1 }
+          ]
+        }
+      }
+    }
   }
 });

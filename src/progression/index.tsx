@@ -2,6 +2,7 @@
  * Progression public API. OWNER: progression agent.
  * Wallet & levels, unlock tree, shop, catalog, inventory & decorating, landmarks and surprise gifts.
  */
+import { lazyComponent } from '../core/lazy';
 export {
   useProgress,
   grant,
@@ -26,10 +27,11 @@ export { levelForXp, xpToNext, totalXpForLevel } from './levels';
 export { useDecor, type DecorState } from './decor-store';
 export { initProgression } from './listeners';
 export { ItemIcon } from './ItemIcon';
-export { ShopPanel } from './ShopPanel';
-export { CatalogPanel } from './CatalogPanel';
-export { InventoryPanel } from './InventoryPanel';
-export { StarTreePanel } from './StarTreePanel';
+// Panels are code-split: these wrappers load their chunk on first render (prefetched when idle).
+export const ShopPanel = lazyComponent(() => import('./ShopPanel').then((m) => m.ShopPanel));
+export const CatalogPanel = lazyComponent(() => import('./CatalogPanel').then((m) => m.CatalogPanel));
+export const InventoryPanel = lazyComponent(() => import('./InventoryPanel').then((m) => m.InventoryPanel));
+export const StarTreePanel = lazyComponent(() => import('./StarTreePanel').then((m) => m.StarTreePanel));
 export { DecorateToolbar } from './DecorateToolbar';
 export { PlacedDecor } from './PlacedDecor';
 export { Landmarks } from './Landmarks';

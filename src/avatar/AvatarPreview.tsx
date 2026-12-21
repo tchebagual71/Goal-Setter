@@ -21,7 +21,10 @@ export function canUseWebGL(): boolean {
   }
   try {
     const c = document.createElement('canvas');
-    webgl = !!(c.getContext('webgl2') ?? c.getContext('webgl'));
+    const ctx = c.getContext('webgl2') ?? c.getContext('webgl');
+    webgl = !!ctx;
+    // Release the probe context right away (browsers cap live WebGL contexts).
+    ctx?.getExtension('WEBGL_lose_context')?.loseContext();
   } catch {
     webgl = false;
   }

@@ -120,9 +120,10 @@ export function TaskRow({ task, today, reorder, hideGoal }: TaskRowProps) {
           type="button"
           className="ql-row__body"
           onClick={() => openPanel('taskEditor', { taskId: task.id })}
-          aria-label={`Edit “${task.title}”`}
+          title={`Edit “${task.title}”`}
         >
           <span className="ql-row__title">
+            <span className="sr-only">Edit: </span>
             {task.pinned && <Icon name="pin" size={15} className="ql-row__pin" title="Pinned" />}
             {task.title}
           </span>
@@ -162,11 +163,13 @@ export function TaskRow({ task, today, reorder, hideGoal }: TaskRowProps) {
             type="button"
             className="ql-subtoggle"
             aria-expanded={expanded}
-            aria-label={`Subtasks ${subDone} of ${subTotal} done. ${expanded ? 'Hide' : 'Show'} subtasks`}
+            title={`${expanded ? 'Hide' : 'Show'} subtasks`}
             onClick={() => setExpanded((x) => !x)}
           >
             <Icon name="subtasks" size={16} />
+            <span className="sr-only">Subtasks: </span>
             {subDone}/{subTotal}
+            <span className="sr-only"> done</span>
           </button>
         )}
         {reorder && (

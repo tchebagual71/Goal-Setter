@@ -62,7 +62,6 @@ export function InventoryPanel() {
                   type="button"
                   className="pg-inv-btn"
                   data-testid={`inventory-item-${item.id}`}
-                  aria-label={`Place ${item.name} (${count} in bag)`}
                   onClick={() => {
                     closeAll();
                     startPlacing(item.id);
@@ -72,7 +71,11 @@ export function InventoryPanel() {
                     ×{count}
                   </span>
                   <ItemIcon itemId={item.id} size={56} />
-                  <span>{item.name}</span>
+                  <span>
+                    <span className="sr-only">Place </span>
+                    {item.name}
+                    <span className="sr-only"> ({count} in bag)</span>
+                  </span>
                 </button>
               </li>
             ))}

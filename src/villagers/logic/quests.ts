@@ -201,7 +201,8 @@ export function revertCompletion(quests: readonly VillagerQuest[], record: Compl
     if (q.status !== 'active' && q.status !== 'complete') return q;
     if (!q.countedCompletionIds.includes(record.id)) return q;
     const counted = q.countedCompletionIds.filter((id) => id !== record.id);
-    const progress = q.kind === 'comboReach' ? Math.max(0, Math.min(q.progress, record.reward.tasksToday - 1)) : Math.max(0, q.progress - 1);
+    // comboReach progress mirrors today's completion count, which drops by one whichever completion is undone.
+    const progress = Math.max(0, q.progress - 1);
     const wasComplete = q.status === 'complete';
     const updated: VillagerQuest = { ...q, progress, countedCompletionIds: counted, status: progress >= q.target ? 'complete' : 'active' };
     changes.push({ quest: updated, kind: wasComplete && updated.status === 'active' ? 'reopened' : 'progress' });

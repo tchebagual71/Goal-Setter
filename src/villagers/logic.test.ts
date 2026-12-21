@@ -270,6 +270,17 @@ describe('quest progress, undo, expiry', () => {
     expect(undone.quests[0]).toMatchObject({ status: 'active', progress: 2 });
   });
 
+  it('undoing an EARLIER counted completion of a combo quest only drops progress by one (regression)', () => {
+    const q = quest({ kind: 'comboReach', target: 4 });
+    const r1 = fixtureRecord({ reward: fixtureReward({ tasksToday: 1 }) });
+    const r2 = fixtureRecord({ reward: fixtureReward({ tasksToday: 2 }) });
+    const r3 = fixtureRecord({ reward: fixtureReward({ tasksToday: 3 }) });
+    let list = [q];
+    for (const r of [r1, r2, r3]) list = applyCompletion(list, r, null).quests;
+    expect(list[0].progress).toBe(3);
+    expect(revertCompletion(list, r1).quests[0].progress).toBe(2);
+  });
+
   it('undo reverts progress and reopens complete quests, but never claimed ones', () => {
     const r1 = fixtureRecord();
     const r2 = fixtureRecord();

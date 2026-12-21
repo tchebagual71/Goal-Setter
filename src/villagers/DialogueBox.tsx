@@ -1,5 +1,5 @@
 /** DOM dialogue box: name tag + portrait, typewriter text with babble, tap to advance, choices. */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { bus } from '../core/events';
 import { inputState } from '../core/input';
 import { useSettings } from '../core/settings';
@@ -66,14 +66,18 @@ function DialogueInner() {
   const showChoices = done && choices.length > 0;
   const firstChoice = useRef<HTMLButtonElement>(null);
   const advanceBtn = useRef<HTMLButtonElement>(null);
+  const hintId = useId();
 
   // Block world input & duck music while the dialogue is open.
   useEffect(() => {
     inputState.blocked = true;
     duckMusic(true);
+    const prev = document.activeElement as HTMLElement | null;
     return () => {
       duckMusic(false);
       restoreBlocked();
+      // Return keyboard focus to where the conversation was started from (e.g. the Talk button), if still there.
+      if (prev && prev !== document.body && prev.isConnected) prev.focus({ preventScroll: true });
     };
   }, []);
 
@@ -132,7 +136,7 @@ function DialogueInner() {
             <VillagerFace def={def} size={44} />
           </span>
           <span className="dlg-tag__name">{def.name}</span>
-          <span className="dlg-tag__hearts" aria-label={`Friendship ${h} of 10 hearts`} title={`Friendship ${h}/10`}>
+          <span className="dlg-tag__hearts" role="img" aria-label={`Friendship ${h} of 10 hearts`} title={`Friendship ${h}/10`}>
             {Array.from({ length: 5 }, (_, i) => (
               <svg key={i} width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
                 <path d="M6 10.5 L1.6 6.2 A2.6 2.6 0 0 1 6 2.8 A2.6 2.6 0 0 1 10.4 6.2 Z" fill={h >= (i + 1) * 2 ? '#ff7a9c' : h >= i * 2 + 1 ? '#ffb8c9' : 'rgba(255,255,255,0.55)'} />
@@ -140,20 +144,24 @@ function DialogueInner() {
             ))}
           </span>
         </div>
-        <button
-          ref={advanceBtn}
-          type="button"
-          className="dlg-advance"
-          data-testid="dialogue-advance"
-          aria-label={done ? (showChoices ? 'Choose a reply below' : isLast ? 'Close conversation' : 'Next line') : 'Show the whole line'}
-          onClick={advance}
-        >
+        {/* The typed line sits outside the button so its half-typed text never fights the button's name. */}
+        <div className="dlg-line">
           <p ref={textRef} className="dlg-text" aria-hidden="true" />
-          {done && !showChoices && <span className="dlg-next" aria-hidden="true" />}
-        </button>
-        <div className="sr-only" aria-live="polite">
-          {`${def.name}: ${line}`}
+          <button
+            ref={advanceBtn}
+            type="button"
+            className="dlg-advance"
+            data-testid="dialogue-advance"
+            aria-label={`${def.name}: ${line}`}
+            aria-describedby={hintId}
+            onClick={advance}
+          >
+            {done && !showChoices && <span className="dlg-next" aria-hidden="true" />}
+          </button>
         </div>
+        <span id={hintId} className="sr-only">
+          {done ? (showChoices ? 'Choose a reply below.' : isLast ? 'Press Enter to close.' : 'Press Enter for the next line.') : 'Press Enter to show the whole line.'}
+        </span>
         {showChoices && (
           <div className="dlg-choices" role="group" aria-label="Replies">
             {choices.map((c, i) => (

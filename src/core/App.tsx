@@ -3,14 +3,17 @@
  * The 3D world lives in one <Canvas>; every module contributes scene children or DOM overlays.
  */
 import { Canvas } from '@react-three/fiber';
-import { Suspense, useEffect } from 'react';
+import { Suspense, useEffect, useMemo } from 'react';
 import { PlayerAvatar } from '../avatar';
 import { CelebrationOverlay, WorldEffects } from '../juice';
 import { Landmarks, PlacedDecor } from '../progression';
 import { UIRoot } from '../ui';
+import { prefetchLazyComponents } from './lazy';
 import { DialogueBox, Villagers } from '../villagers';
 import { TravelOverlay, WorldScene } from '../world';
 import { useSettings } from './settings';
+import { FrameGovernor } from './three/FrameGovernor';
+import { PERF_PROBE_ENABLED, PerfProbe } from './three/PerfProbe';
 
 export function App() {
   const reduced = useSettings((s) => s.settings.reducedMotion);
@@ -20,7 +23,11 @@ export function App() {
     document.documentElement.classList.toggle('reduced-motion', reduced);
   }, [reduced]);
 
-  const dpr: [number, number] = quality === 'low' ? [0.75, 1] : quality === 'high' ? [1, 2] : [1, 1.75];
+  // Code-split panels are fetched in the background once the world is up, so opening one is instant.
+  useEffect(() => prefetchLazyComponents(), []);
+
+  // Stable reference: r3f re-applies a changed `dpr` prop, which would undo the adaptive-quality DPR on re-render.
+  const dpr = useMemo<[number, number]>(() => (quality === 'low' ? [0.75, 1] : quality === 'high' ? [1, 2] : [1, 1.75]), [quality]);
 
   return (
     <>
@@ -39,6 +46,8 @@ export function App() {
               <WorldEffects />
             </WorldScene>
           </Suspense>
+          <FrameGovernor />
+          {PERF_PROBE_ENABLED && <PerfProbe />}
         </Canvas>
       </div>
       <TravelOverlay />

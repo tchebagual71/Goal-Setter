@@ -47,6 +47,7 @@ export function StatsPanel() {
         </span>
       }
       testId="stats-panel"
+      bodyFocusable
     >
       <ul className="sx-tiles">
         {tiles.map((t) => (

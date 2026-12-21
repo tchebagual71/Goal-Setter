@@ -79,7 +79,7 @@ describe('DialogueBox', () => {
     act(() => {
       vi.advanceTimersByTime(200);
     });
-    const text = screen.getByTestId('dialogue-advance').querySelector('.dlg-text');
+    const text = screen.getByTestId('dialogue-box').querySelector('.dlg-text');
     const partial = text?.textContent ?? '';
     const full = useVillagers.getState().dialogue?.lines[0] ?? '';
     expect(full.startsWith(partial)).toBe(true);

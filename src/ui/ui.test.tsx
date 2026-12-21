@@ -140,6 +140,16 @@ describe('quick add', () => {
     render(<TaskEditorPanel />);
     expect((screen.getByTestId('task-editor-title') as HTMLInputElement).value).toBe('Plan picnic');
   });
+
+  it('editing a monthly task keeps its pinned day of month (regression: "the 31st" drifted)', () => {
+    const t = makeTask({ title: 'Rent', dueDate: '2027-02-28', recurrence: { kind: 'monthly', interval: 1, dayOfMonth: 31 } });
+    const { updateTask } = stubQuests([t]);
+    useUI.setState({ panel: 'taskEditor', params: { taskId: t.id } });
+    render(<TaskEditorPanel />);
+    fireEvent.change(screen.getByTestId('task-editor-title'), { target: { value: 'Pay rent' } });
+    fireEvent.click(screen.getByTestId('task-editor-save'));
+    expect(updateTask.mock.calls[0][1].recurrence).toEqual({ kind: 'monthly', interval: 1, dayOfMonth: 31 });
+  });
 });
 
 describe('quest log', () => {
@@ -278,6 +288,42 @@ describe('toasts & initUI', () => {
     expect(uncompleteTask).toHaveBeenCalledWith(t.id);
     expect(useUI.getState().toasts).toHaveLength(0);
     __resetUIForTests();
+  });
+
+  it('undo toast outlives a celebration that covers it, and goes away when the task is undone elsewhere (regression)', async () => {
+    vi.useFakeTimers();
+    try {
+      stubQuests();
+      __resetUIForTests();
+      initUI();
+      const t = makeTask({ title: 'Fold laundry' });
+      bus.emit('task:completed', { task: t, record: makeRecord(t, 10) });
+      bus.emit('celebration:start', { kind: 'task' });
+      vi.advanceTimersByTime(7000);
+      expect(useUI.getState().toasts.some((x) => x.action?.label === 'Undo')).toBe(true);
+      // card → next card back to back, then the queue empties
+      bus.emit('celebration:end', { kind: 'task' });
+      bus.emit('celebration:start', { kind: 'levelUp' });
+      await Promise.resolve();
+      vi.advanceTimersByTime(5000);
+      expect(useUI.getState().toasts.some((x) => x.action?.label === 'Undo')).toBe(true);
+      bus.emit('celebration:end', { kind: 'levelUp' });
+      await Promise.resolve();
+      vi.advanceTimersByTime(3000);
+      expect(useUI.getState().toasts.some((x) => x.action?.label === 'Undo')).toBe(true);
+      vi.advanceTimersByTime(1500);
+      expect(useUI.getState().toasts.some((x) => x.action?.label === 'Undo')).toBe(false);
+
+      // Undone from the Done tab: the stale toast disappears.
+      bus.emit('task:completed', { task: t, record: makeRecord(t, 10) });
+      expect(useUI.getState().toasts.some((x) => x.action?.label === 'Undo')).toBe(true);
+      bus.emit('task:uncompleted', { task: t, record: makeRecord(t, 10) });
+      expect(useUI.getState().toasts.some((x) => x.action?.label === 'Undo')).toBe(false);
+    } finally {
+      __resetUIForTests();
+      useUI.setState({ toasts: [] });
+      vi.useRealTimers();
+    }
   });
 
   it('keyboard shortcuts open quick add and the quest log', () => {

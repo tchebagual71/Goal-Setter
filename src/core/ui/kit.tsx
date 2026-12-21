@@ -3,6 +3,7 @@
  */
 import { useEffect, useId, useRef, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import { bus, type SfxName } from '../events';
+import { inputState } from '../input';
 import { useUI } from '../ui-store';
 
 type BtnVariant = 'primary' | 'secondary' | 'peach' | 'lemon' | 'danger' | 'ghost';
@@ -69,17 +70,48 @@ export interface PanelProps {
    * 'all' = Add task + Quest log, 'add' = Add task only, 'none' = no shortcuts.
    */
   shortcuts?: 'all' | 'add' | 'none';
+  /** Make the scrolling body a tab stop (for panels with no focusable content, so keyboard users can scroll). */
+  bodyFocusable?: boolean;
 }
 
 /** Stack of open panels so only the topmost one reacts to Escape/Tab. */
 const panelStack: symbol[] = [];
 
+/**
+ * Track the on-screen keyboard (where the browser doesn't resize the layout viewport, e.g. iOS Safari) and
+ * expose its height as `--kb-inset`, so bottom sheets lift above it and inputs like quick-add stay visible.
+ */
+let kbUsers = 0;
+function updateKbInset(): void {
+  const vv = window.visualViewport;
+  const inset = vv ? Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop)) : 0;
+  document.documentElement.style.setProperty('--kb-inset', `${inset}px`);
+}
+function watchKeyboard(): () => void {
+  const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+  if (!vv) return () => undefined;
+  if (kbUsers++ === 0) {
+    vv.addEventListener('resize', updateKbInset);
+    vv.addEventListener('scroll', updateKbInset);
+    updateKbInset();
+  }
+  return () => {
+    if (--kbUsers === 0) {
+      vv.removeEventListener('resize', updateKbInset);
+      vv.removeEventListener('scroll', updateKbInset);
+      document.documentElement.style.setProperty('--kb-inset', '0px');
+    }
+  };
+}
+
 /** Modal bottom sheet (centered dialog on wide screens) with focus trap and Escape-to-close. */
-export function Panel({ title, children, footer, onClose, headerExtra, className = '', testId, shortcuts = 'all' }: PanelProps) {
+export function Panel({ title, children, footer, onClose, headerExtra, className = '', testId, shortcuts = 'all', bodyFocusable = false }: PanelProps) {
   const closePanel = useUI((s) => s.closePanel);
   const close = onClose ?? closePanel;
   const ref = useRef<HTMLDivElement>(null);
   const titleId = useId();
+
+  useEffect(() => watchKeyboard(), []);
 
   useEffect(() => {
     const token = Symbol('panel');
@@ -113,6 +145,9 @@ export function Panel({ title, children, footer, onClose, headerExtra, className
       const i = panelStack.indexOf(token);
       if (i >= 0) panelStack.splice(i, 1);
       prev?.focus?.({ preventScroll: true });
+      // A text field unmounted while focused never fires blur; don't leave world/keyboard input stuck in "typing".
+      const a = document.activeElement as HTMLElement | null;
+      inputState.typing = !!a && (a.isContentEditable || a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT');
     };
   }, [close]);
 
@@ -152,7 +187,9 @@ export function Panel({ title, children, footer, onClose, headerExtra, className
             </svg>
           </IconButton>
         </div>
-        <div className="ti-panel__body">{children}</div>
+        <div className="ti-panel__body" {...(bodyFocusable ? { tabIndex: 0, role: 'region', 'aria-labelledby': titleId } : {})}>
+          {children}
+        </div>
         {footer && <div className="ti-panel__foot">{footer}</div>}
       </div>
     </div>
@@ -168,13 +205,34 @@ export interface TabsProps<T extends string> {
 
 export function Tabs<T extends string>({ tabs, value, onChange, label }: TabsProps<T>) {
   return (
-    <div className="ti-tabs" role="tablist" aria-label={label}>
+    <div
+      className="ti-tabs"
+      role="tablist"
+      aria-label={label}
+      onKeyDown={(e) => {
+        // ARIA tabs pattern: arrows / Home / End move between tabs (roving tabindex) and select.
+        const i = tabs.findIndex((t) => t.id === value);
+        let n = -1;
+        if (e.key === 'ArrowRight' || e.key === 'ArrowDown') n = (i + 1) % tabs.length;
+        else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') n = (i - 1 + tabs.length) % tabs.length;
+        else if (e.key === 'Home') n = 0;
+        else if (e.key === 'End') n = tabs.length - 1;
+        if (n < 0) return;
+        e.preventDefault();
+        bus.emit('ui:sfx', { name: 'tap' });
+        onChange(tabs[n].id);
+        const btns = e.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]');
+        btns[n]?.focus();
+        btns[n]?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+      }}
+    >
       {tabs.map((t) => (
         <button
           key={t.id}
           type="button"
           role="tab"
           aria-selected={t.id === value}
+          tabIndex={t.id === value ? 0 : -1}
           className="ti-tab"
           onClick={() => {
             bus.emit('ui:sfx', { name: 'tap' });

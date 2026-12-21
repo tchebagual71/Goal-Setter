@@ -164,10 +164,8 @@ function NextUp() {
           })
         }
       />
-      <button type="button" className="hud-nextup__title" onClick={() => openPanel('taskEditor', { taskId: next.id })} aria-label={`Next up: ${next.title}. Edit`}>
-        <span className="hud-nextup__kicker" aria-hidden="true">
-          Next up
-        </span>
+      <button type="button" className="hud-nextup__title" onClick={() => openPanel('taskEditor', { taskId: next.id })} title={`Edit “${next.title}”`}>
+        <span className="hud-nextup__kicker">Next up<span className="sr-only">:</span></span>
         <span className="hud-nextup__text">{next.title}</span>
       </button>
     </div>

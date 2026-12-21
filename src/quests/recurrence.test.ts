@@ -1,5 +1,6 @@
 import { weekdayOf } from '../core/time';
-import { addMonthsClamped, describeRecurrence, nextDueDate, nextOccurrenceDue } from './recurrence';
+import { addMonthsClamped, describeRecurrence, nextDueDate, nextOccurrenceDue, spawnRecurrence } from './recurrence';
+import { cleanRecurrence } from './sanitize';
 
 // 2024-01-01 is a Monday.
 describe('nextDueDate', () => {
@@ -83,5 +84,24 @@ describe('describeRecurrence', () => {
     expect(describeRecurrence({ kind: 'weekdays', interval: 1 })).toBe('Every weekday');
     expect(describeRecurrence({ kind: 'weekly', interval: 2, daysOfWeek: [4, 1] })).toBe('Every 2 weeks on Mon, Thu');
     expect(describeRecurrence({ kind: 'monthly', interval: 1 })).toBe('Every month');
+  });
+});
+
+describe('monthly on the 31st (regression: drifted to the 28th after February)', () => {
+  it('keeps the intended day of month across short months', () => {
+    let task = { recurrence: { kind: 'monthly' as const, interval: 1 }, dueDate: '2025-01-31' as string | null };
+    const seen: string[] = [];
+    for (let i = 0; i < 4; i++) {
+      const today = task.dueDate as string;
+      const next = nextOccurrenceDue(task, today) as string;
+      seen.push(next);
+      task = { recurrence: spawnRecurrence(task, today) as typeof task.recurrence, dueDate: next };
+    }
+    expect(seen).toEqual(['2025-02-28', '2025-03-31', '2025-04-30', '2025-05-31']);
+  });
+  it('preserves dayOfMonth through sanitize and ignores it for other kinds', () => {
+    expect(cleanRecurrence({ kind: 'monthly', interval: 1, dayOfMonth: 31 })).toEqual({ kind: 'monthly', interval: 1, dayOfMonth: 31 });
+    expect(cleanRecurrence({ kind: 'daily', interval: 1, dayOfMonth: 31 })).toEqual({ kind: 'daily', interval: 1 });
+    expect(cleanRecurrence({ kind: 'monthly', interval: 1, dayOfMonth: 40 })).toEqual({ kind: 'monthly', interval: 1 });
   });
 });

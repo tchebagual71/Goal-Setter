@@ -17,6 +17,12 @@ export function initIntegration(): void {
   useUI.subscribe((s, prev) => {
     if (s.quickAddOpen && !prev.quickAddOpen && useVillagers.getState().talkingTo) useVillagers.getState().endTalk();
   });
+  // A reset/import replaces the island under the player: leave decorate mode (its ghost was cancelled already).
+  const leaveDecorate = () => {
+    if (useUI.getState().decorating) useUI.getState().setDecorating(false);
+  };
+  bus.on('save:reset', leaveDecorate);
+  bus.on('save:imported', leaveDecorate);
   bus.on('villager:talkStart', () => {
     const ui = useUI.getState();
     if (ui.panel || ui.quickAddOpen) ui.closeAll();

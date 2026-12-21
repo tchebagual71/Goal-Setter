@@ -7,8 +7,57 @@ import { useQuests } from '../quests';
 import { useUILocal } from './store';
 
 const UNDO_TOAST_MS = 6000;
+/** How long an undo toast stays once a celebration that covered it ends. */
+const UNDO_AFTER_CELEBRATION_MS = 4000;
 let initialized = false;
 const offs: (() => void)[] = [];
+
+/*
+ * The celebration overlay covers the screen (and the toasts under it). An undo toast must not silently time
+ * out behind it, so undo toasts are dismissed by us: after UNDO_TOAST_MS, or — if a celebration is still
+ * showing — a little while after the last celebration card closes.
+ */
+let celebrating = false;
+const deferredUndo = new Set<string>();
+/** taskId → its undo toast, so the toast goes away once the task was undone or deleted elsewhere. */
+const undoToastFor = new Map<string, string>();
+const undoTimers = new Set<ReturnType<typeof setTimeout>>();
+
+function later(fn: () => void, ms: number): void {
+  const t = setTimeout(() => {
+    undoTimers.delete(t);
+    fn();
+  }, ms);
+  undoTimers.add(t);
+}
+
+function expireUndoToast(id: string): void {
+  if (!useUI.getState().toasts.some((t) => t.id === id)) {
+    for (const [k, v] of undoToastFor) if (v === id) undoToastFor.delete(k);
+    return;
+  }
+  if (celebrating) deferredUndo.add(id);
+  else useUI.getState().dismissToast(id);
+}
+
+function dropUndoToast(taskId: string): void {
+  const id = undoToastFor.get(taskId);
+  if (!id) return;
+  undoToastFor.delete(taskId);
+  deferredUndo.delete(id);
+  useUI.getState().dismissToast(id);
+}
+
+function onCelebrationEnd(): void {
+  celebrating = false;
+  // The controller emits end(old) and start(next) back to back; only act once the queue is really empty.
+  queueMicrotask(() => {
+    if (celebrating || deferredUndo.size === 0) return;
+    const ids = [...deferredUndo];
+    deferredUndo.clear();
+    later(() => ids.forEach((id) => useUI.getState().dismissToast(id)), UNDO_AFTER_CELEBRATION_MS);
+  });
+}
 
 function isEditable(el: Element | null): boolean {
   if (!el) return false;
@@ -48,14 +97,25 @@ export function initUI(): void {
       const stars = record.reward.stars;
       const parts = [`+${coins} coins`];
       if (stars > 0) parts.push(`+${stars} ${stars === 1 ? 'star' : 'stars'}`);
-      toast({
+      const id = toast({
         text: `Nice! ${parts.join(', ')}`,
         tone: 'reward',
-        ttlMs: UNDO_TOAST_MS,
+        // Dismissed by expireUndoToast (kept alive while a celebration covers it); this is only a safety net.
+        ttlMs: 10 * 60_000,
         action: { label: 'Undo', run: () => useQuests.getState().uncompleteTask(task.id) }
       });
+      const prev = undoToastFor.get(task.id);
+      if (prev) useUI.getState().dismissToast(prev);
+      undoToastFor.set(task.id, id);
+      later(() => expireUndoToast(id), UNDO_TOAST_MS);
     }),
+    bus.on('task:deleted', ({ task }) => dropUndoToast(task.id)),
+    bus.on('celebration:start', () => {
+      celebrating = true;
+    }),
+    bus.on('celebration:end', onCelebrationEnd),
     bus.on('task:uncompleted', ({ task }) => {
+      dropUndoToast(task.id);
       toast({ text: `Undone. “${task.title}” is back in your quest log.`, tone: 'info', ttlMs: 2500 });
     }),
     bus.on('unlock:available', ({ node }) => {
@@ -85,5 +145,10 @@ export function initUI(): void {
 /** Test helper: detach listeners so initUI can run again. */
 export function __resetUIForTests(): void {
   for (const off of offs.splice(0)) off();
+  for (const t of undoTimers) clearTimeout(t);
+  undoTimers.clear();
+  deferredUndo.clear();
+  undoToastFor.clear();
+  celebrating = false;
   initialized = false;
 }

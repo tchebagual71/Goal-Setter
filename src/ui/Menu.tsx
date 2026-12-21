@@ -3,17 +3,20 @@ import { useCallback } from 'react';
 import type { PanelId } from '../core/types';
 import { Panel } from '../core/ui/kit';
 import { useUI } from '../core/ui-store';
+import { lazyComponent } from '../core/lazy';
 import { WardrobePanel } from '../avatar';
 import { CatalogPanel, InventoryPanel, ShopPanel, StarTreePanel, availableUnlocks, useProgress } from '../progression';
 import { VillagerQuestsPanel, claimableQuestCount, useVillagers } from '../villagers';
 import { GoalsPanel } from './Goals';
 import { Icon, type IconName } from './icons';
 import { QuestLogPanel } from './QuestLog';
-import { SettingsPanel } from './Settings';
-import { StatsPanel } from './Stats';
 import { useUILocal } from './store';
 import { TaskEditorPanel } from './TaskEditor';
-import { TravelPanel } from './Travel';
+
+// Code-split (prefetched when idle); the quest log, task editor and goals stay in the main bundle.
+const TravelPanel = lazyComponent(() => import('./Travel').then((m) => m.TravelPanel));
+const SettingsPanel = lazyComponent(() => import('./Settings').then((m) => m.SettingsPanel));
+const StatsPanel = lazyComponent(() => import('./Stats').then((m) => m.StatsPanel));
 
 interface MenuEntry {
   panel: PanelId;
@@ -75,7 +78,6 @@ export function MenuSheet() {
                   className="mn-tile"
                   data-testid={e.testId}
                   style={{ ['--tint' as string]: e.tint }}
-                  aria-label={badge > 0 ? `${e.label} (${badge} ready)` : e.label}
                   onClick={() => {
                     setMenu(false);
                     useUI.getState().openPanel(e.panel);
@@ -86,8 +88,9 @@ export function MenuSheet() {
                   </span>
                   <span className="mn-tile__label">{e.label}</span>
                   {badge > 0 && (
-                    <span className="ui-badge mn-tile__badge" aria-hidden="true">
+                    <span className="ui-badge mn-tile__badge">
                       {badge}
+                      <span className="sr-only"> ready</span>
                     </span>
                   )}
                 </button>

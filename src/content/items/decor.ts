@@ -39,7 +39,7 @@ export const DECOR: ItemDef[] = [
     ])
   }),
   decor({
-    id: 'decor_teddy_bear', name: 'Button Bear', rarity: 'uncommon', price: 0, stars: 0, sources: ['gift'],
+    id: 'decor_teddy_bear', name: 'Button Bear', rarity: 'uncommon', price: 0, stars: 0, sources: ['gift', 'level'],
     desc: 'A plush bear with one ear slightly floppier. Excellent listener.',
     model: model([
       sp(0.2, [0, 0.2, 0], '#d9a27a'),
@@ -368,7 +368,7 @@ export const DECOR: ItemDef[] = [
     model: paperLantern({ paper: '#f7a8c4', trim: '#fdf6e9', glow: '#ffc2dc', stand: '#8a6247' })
   }),
   light({
-    id: 'lighting_firefly_jar', name: 'Firefly Jar', rarity: 'uncommon', price: 0, stars: 0, sources: ['drop', 'gift'],
+    id: 'lighting_firefly_jar', name: 'Firefly Jar', rarity: 'uncommon', price: 0, stars: 0, sources: ['drop', 'gift', 'level'],
     desc: 'A jar of friendly glimmers (they visit, then fly home at dawn).',
     model: model([
       cy(0.15, 0.15, 0.36, [0, 0.18, 0], '#dff3fb', { opacity: 0.45 }),

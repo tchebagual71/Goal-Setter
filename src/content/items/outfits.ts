@@ -37,8 +37,8 @@ const ROWS: OutfitRow[] = [
   o('hat', 'crown', 'tiny_gold_crown', 'Tiny Gold Crown', '#ffcf3f', '#e76f6f', 'plain', 'legendary', 1100, 190, ['shop', 'drop'], 'For royalty of the to-do list. You earned every gem.'),
   o('hat', 'bow', 'polka_bow', 'Polka Bow', '#f28bb0', '#ffffff', 'dots', 'common', 65, 5, ['shop', 'gift'], 'A big polka-dot bow that wiggles when you walk.'),
   o('hat', 'headband', 'sporty_headband', 'Sporty Sweatband', '#8fd17e', '#ffffff', 'stripes', 'common', 55, 8, ['shop'], 'For workouts, walks and wiping away happy effort.'),
-  o('hat', 'bunnyEars', 'fluffy_bunny_ears', 'Fluffy Bunny Ears', '#fdf6e9', '#f7c6e8', 'plain', 'rare', 380, 40, ['shop', 'drop'], 'Soft, floppy and very good at hearing compliments.'),
-  o('hat', 'catEars', 'kitten_ears', 'Kitten Ears', '#3d474d', '#f7a8c4', 'plain', 'rare', 360, 55, ['shop', 'drop'], 'Pointy ears with pink insides. Curiosity included.'),
+  o('hat', 'bunnyEars', 'fluffy_bunny_ears', 'Fluffy Bunny Ears', '#fdf6e9', '#f7c6e8', 'plain', 'rare', 380, 40, ['shop', 'drop', 'level'], 'Soft, floppy and very good at hearing compliments.'),
+  o('hat', 'catEars', 'kitten_ears', 'Kitten Ears', '#3d474d', '#f7a8c4', 'plain', 'rare', 360, 55, ['shop', 'drop', 'level'], 'Pointy ears with pink insides. Curiosity included.'),
   o('hat', 'chefHat', 'puffy_chef_hat', 'Puffy Chef Hat', '#ffffff', '#e8e8e8', 'plain', 'uncommon', 170, 15, ['shop'], 'Tall, puffy and ready for meal-prep missions.'),
   o('hat', 'topHat', 'velvet_top_hat', 'Velvet Top Hat', '#6a3d5a', '#ffcf3f', 'plain', 'rare', 480, 84, ['shop'], 'A dapper top hat for very fancy errands.'),
   o('hat', 'hood', 'forest_hood', 'Woodland Hood', '#6daf5c', '#8a6247', 'plain', 'uncommon', 200, 46, ['shop'], 'A mossy hood with a leaf stitched on the point.', ['autumn']),
@@ -73,7 +73,7 @@ const ROWS: OutfitRow[] = [
 
   /* ---------------- shoes ---------------- */
   o('shoes', 'sneakers', 'canvas_sneakers', 'Canvas Sneakers', '#fdf6e9', '#e76f6f', 'plain', 'common', 0, 0, ['starter'], 'Comfy canvas sneakers, ready for your first steps.'),
-  o('shoes', 'sneakers', 'star_runner_sneakers', 'Star Runner Sneakers', '#5a4fb0', '#ffcf3f', 'stars', 'rare', 360, 60, ['shop', 'drop'], 'Speedy sneakers with star stitching. Zoom zoom!'),
+  o('shoes', 'sneakers', 'star_runner_sneakers', 'Star Runner Sneakers', '#5a4fb0', '#ffcf3f', 'stars', 'rare', 360, 60, ['shop', 'drop', 'level'], 'Speedy sneakers with star stitching. Zoom zoom!'),
   o('shoes', 'boots', 'hiking_boots', 'Trail Boots', '#8a6247', '#e8b54a', 'plain', 'common', 120, 10, ['shop'], 'Sturdy boots for long walks and longer chats.'),
   o('shoes', 'boots', 'fluffy_snow_boots', 'Fluffy Snow Boots', '#f4efe4', '#c3b1e1', 'dots', 'uncommon', 230, 102, ['shop'], 'Fleece-lined boots that crunch happily in the snow.', ['winter']),
   o('shoes', 'sandals', 'shell_sandals', 'Shell Sandals', '#ffd6c2', '#5cc6c6', 'plain', 'common', 70, 25, ['shop'], 'Breezy sandals with a tiny shell charm.', ['spring', 'summer']),
@@ -90,7 +90,7 @@ const ROWS: OutfitRow[] = [
   o('accessory', 'backpack', 'adventure_backpack', 'Adventure Backpack', '#f4a259', '#8a6247', 'plain', 'uncommon', 200, 15, ['shop'], 'Room for snacks, maps and a very small blanket.'),
   o('accessory', 'flower', 'hair_daisy', 'Hair Daisy', '#ffffff', '#ffd166', 'flowers', 'common', 45, 0, ['shop', 'gift'], 'A fresh daisy to tuck behind your ear.'),
   o('accessory', 'bowtie', 'dapper_bowtie', 'Dapper Bowtie', '#e76f6f', '#ffffff', 'dots', 'common', 75, 11, ['shop'], 'Instantly makes any outfit 30% more charming.'),
-  o('accessory', 'necklace', 'seaglass_necklace', 'Sea Glass Necklace', '#9fdcd6', '#e8b54a', 'plain', 'rare', 320, 33, ['shop', 'drop'], 'A pendant of frosted sea glass found at the perfect low tide.'),
+  o('accessory', 'necklace', 'seaglass_necklace', 'Sea Glass Necklace', '#9fdcd6', '#e8b54a', 'plain', 'rare', 320, 33, ['shop', 'drop', 'level'], 'A pendant of frosted sea glass found at the perfect low tide.'),
   o('accessory', 'wings', 'pixie_wings', 'Pixie Wings', '#f7c6e8', '#a7d8f0', 'plain', 'epic', 820, 150, ['shop', 'drop'], 'Shimmery wings that flutter whenever you finish a task.'),
   o('accessory', 'wings', 'starlight_wings', 'Starlight Wings', '#e9e3fb', '#ffcf3f', 'stars', 'legendary', 1200, 200, ['shop', 'drop'], 'Wings woven from starlight. Rumored to appear only for steady hearts.'),
   o('accessory', 'cape', 'hero_cape', 'Everyday Hero Cape', '#e76f6f', '#ffcf3f', 'stars', 'epic', 680, 90, ['shop', 'drop'], 'For heroic feats like laundry, emails and drinking water.')

@@ -6,7 +6,7 @@ import { useAvatar } from '../avatar';
 import { useProgress } from '../progression';
 import { useQuests } from '../quests';
 import { useVillagers } from '../villagers';
-import { useWorld } from '../world';
+import { getIslandLayout, playerRuntime, useWorld, walkTo } from '../world';
 import { bus } from './events';
 import { exportSaveJson, importSaveJson, saveNow } from './save';
 import { useSettings } from './settings';
@@ -35,6 +35,10 @@ export function installTestHooks(): void {
     world: useWorld,
     avatar: useAvatar,
     ui: useUI,
-    settings: useSettings
+    settings: useSettings,
+    /** Island layout (decor area, landmark slots, spawn) for constructing profiling scenes. */
+    islandLayout: getIslandLayout,
+    walkTo,
+    player: playerRuntime
   };
 }

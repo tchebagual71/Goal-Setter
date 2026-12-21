@@ -4,10 +4,11 @@
   --c-panel: #fffaf0;
   --c-panel-2: #f6ecd8;
   --c-ink: #4a3f35;
-  --c-ink-soft: #7d6e60;
+  --c-ink-soft: #6f6052;
   --c-line: #e7d8bd;
   --c-mint: #8fd3c7;
-  --c-mint-deep: #4fb3a2;
+  --c-mint-deep: #2f8a7b;
+  --c-mint-ink: #22695d;
   --c-sky: #a7d8f0;
   --c-peach: #ffb38a;
   --c-pink: #f7a8c4;
@@ -146,12 +147,20 @@ select {
   color: var(--c-ink-soft);
 }
 .ti-btn--small {
-  min-height: 34px;
+  position: relative;
+  min-height: 36px;
   padding: 0 12px;
   font-size: 14px;
 }
+/* Keep the compact look but give small buttons a >= 44px tall hit area. */
+.ti-btn--small::after {
+  content: '';
+  position: absolute;
+  inset: -4px 0;
+}
 .ti-icon-btn {
   appearance: none;
+  flex: none;
   border: none;
   width: var(--tap);
   height: var(--tap);
@@ -184,6 +193,7 @@ select {
   justify-content: center;
   z-index: 50;
   animation: ti-fade 0.18s ease;
+  padding-bottom: var(--kb-inset, 0px);
 }
 @media (min-width: 760px) {
   .ti-backdrop {
@@ -192,7 +202,7 @@ select {
 }
 .ti-panel {
   width: min(640px, 100%);
-  max-height: min(88dvh, 820px);
+  max-height: min(calc(88dvh - var(--kb-inset, 0px)), 820px);
   background: var(--c-panel);
   border-radius: var(--radius) var(--radius) 0 0;
   box-shadow: var(--shadow);
@@ -207,6 +217,8 @@ select {
   .ti-panel {
     border-radius: var(--radius);
     padding-bottom: 0;
+    /* Leave a strip above the centered dialog for toasts (undo stays reachable without covering the header). */
+    max-height: min(calc(100dvh - 160px - var(--kb-inset, 0px)), 820px);
   }
 }
 .ti-panel__head {
@@ -236,6 +248,25 @@ select {
   justify-content: flex-end;
 }
 
+/* Short landscape phones: let panels use the full height and slim the chrome so content stays visible. */
+@media (max-height: 480px) and (orientation: landscape) {
+  .ti-panel {
+    max-height: calc(100dvh - 12px - var(--kb-inset, 0px));
+  }
+  .ti-panel__head {
+    padding: 6px 10px 6px 18px;
+  }
+  .ti-panel__title {
+    font-size: 19px;
+  }
+  .ti-panel__body {
+    padding: 10px 16px 12px;
+  }
+  .ti-panel__foot {
+    padding: 8px 16px 10px;
+  }
+}
+
 /* ---- kit: tabs ---- */
 .ti-tabs {
   display: flex;
@@ -247,7 +278,7 @@ select {
 .ti-tab {
   appearance: none;
   border: none;
-  min-height: 38px;
+  min-height: var(--tap);
   padding: 0 14px;
   border-radius: 999px;
   background: var(--c-panel-2);
@@ -269,7 +300,7 @@ select {
   padding: 4px 10px;
   border-radius: 999px;
   background: var(--c-panel-2);
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 800;
 }
 .ti-card {

@@ -3,6 +3,7 @@ import { useFrame, useThree } from '@react-three/fiber';
 import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { getSettings, useSettings } from '../../core/settings';
+import { frameGovernor } from '../../core/three/FrameGovernor';
 import { toonMaterial } from '../../core/three/toon';
 import { getIslandData } from '../gen/island';
 import { terrainHeight } from '../gen/shape';
@@ -67,6 +68,12 @@ export function AdaptiveQuality() {
   useFrame((_, dt) => {
     if (quality !== 'auto') return;
     const s = st.current;
+    if (frameGovernor.throttled) {
+      // Deliberately reduced frame rate behind a panel: not a performance signal.
+      s.acc = 0;
+      s.frames = 0;
+      return;
+    }
     s.acc += dt;
     s.frames++;
     if (s.acc < 2) return;

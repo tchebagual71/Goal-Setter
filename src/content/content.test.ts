@@ -88,6 +88,10 @@ describe('lookups', () => {
     expect(giftTable().length).toBeGreaterThanOrEqual(20);
   });
 
+  it('has level-up reward items (GDD: every 5th level grants an item with source "level")', () => {
+    expect(CONTENT.items.filter((i) => i.sources.includes('level')).length).toBeGreaterThanOrEqual(5);
+  });
+
   it('special id lists resolve to real items', () => {
     for (const id of STARTER_ITEM_IDS) expect(getItem(id)).toBeDefined();
     expect(getItem(STARTER_OUTFIT_IDS.top!)?.outfit?.slot).toBe('top');

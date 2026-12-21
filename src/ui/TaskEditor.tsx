@@ -102,7 +102,15 @@ export function TaskEditorPanel() {
         ? null
         : recKind === 'weekdays'
           ? { kind: 'weekdays', interval: 1 }
-          : { kind: recKind, interval: Number(interval), ...(recKind === 'weekly' && days.length > 0 ? { daysOfWeek: [...days].sort() } : {}) };
+          : {
+              kind: recKind,
+              interval: Number(interval),
+              ...(recKind === 'weekly' && days.length > 0 ? { daysOfWeek: [...days].sort() } : {}),
+              // Keep a monthly task pinned to its day (e.g. the 31st) while its due date is unchanged.
+              ...(recKind === 'monthly' && existing?.recurrence?.dayOfMonth && existing.dueDate === (dueDate || null)
+                ? { dayOfMonth: existing.recurrence.dayOfMonth }
+                : {})
+            };
     const cleanSubs = subs.map((s) => ({ ...s, title: s.title.trim() })).filter((s) => s.title.length > 0);
     const q = useQuests.getState();
     if (existing) {

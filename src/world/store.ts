@@ -10,7 +10,7 @@ import { getSettings } from '../core/settings';
 import { todayKey } from '../core/time';
 import { ISLAND_IDS, SPOT_TOOL, type DayKey, type IslandId, type SpotKind, type ToolKind, type VillagerId } from '../core/types';
 import { useUI } from '../core/ui-store';
-import { hasTool, isIslandUnlocked, useProgress } from '../progression';
+import { hasTool, isIslandUnlocked, landmarkPosition, useProgress } from '../progression';
 import { startTalk, useVillagers } from '../villagers';
 import { startClock } from './clock';
 import { getIslandData } from './gen/island';
@@ -196,9 +196,9 @@ function internalCandidates(): Candidate[] {
   }
   for (const lm of useProgress.getState().landmarks) {
     if (lm.islandId !== id) continue;
-    const slot = d.layout.landmarkSlots[lm.slot];
-    if (!slot) continue;
-    const dl = Math.hypot(px - slot.x, pz - slot.z);
+    // Same position the landmark is rendered at (layout slot, or the overflow ring when slots run out).
+    const pos = landmarkPosition(lm);
+    const dl = Math.hypot(px - pos.x, pz - pos.z);
     if (dl < NEAR_LANDMARK) out.push({ target: { kind: 'landmark', goalId: lm.goalId }, dist: dl - 1.2, at: t });
   }
   return out;

@@ -316,7 +316,7 @@ export const FURNITURE: ItemDef[] = [
 
   /* ---- Gifts, drops & keepsakes ---- */
   f({
-    id: 'furniture_music_box', name: 'Twirl Music Box', rarity: 'rare', price: 0, stars: 0, sources: ['drop', 'gift'],
+    id: 'furniture_music_box', name: 'Twirl Music Box', rarity: 'rare', price: 0, stars: 0, sources: ['drop', 'gift', 'level'],
     desc: 'Wind it up and a tiny dancer spins to a tune nobody else knows.',
     model: model([
       ...legs(0.5, 0.5, 0.6, 0.03, '#b98b5e'),
@@ -330,7 +330,7 @@ export const FURNITURE: ItemDef[] = [
     ])
   }),
   f({
-    id: 'furniture_rocking_horse', name: 'Dapple Rocking Pony', rarity: 'uncommon', price: 0, stars: 0, sources: ['gift'],
+    id: 'furniture_rocking_horse', name: 'Dapple Rocking Pony', rarity: 'uncommon', price: 0, stars: 0, sources: ['gift', 'level'],
     desc: 'A wooden pony that rocks with gentle enthusiasm. Giddy-up, goals!',
     model: model([
       tr(0.45, 0.03, [0, 0.12, 0], '#b98b5e', { scale: [1, 0.35, 1] }),

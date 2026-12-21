@@ -71,7 +71,7 @@ export function CatalogPanel() {
         </div>
       </div>
       {milestones.length > 0 && (
-        <ul className="pg-milestones" aria-label="Catalog milestones">
+        <ul className="pg-milestones" aria-label="Catalog milestones" tabIndex={0}>
           {milestones.map((m) => {
             const done = claimedMilestones.includes(m.count);
             const prize = itemById(m.itemId);

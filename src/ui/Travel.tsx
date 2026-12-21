@@ -115,15 +115,16 @@ export function TravelPanel() {
         {islands.map((island) => {
           const st = islandStatus(island, current, stars);
           const pos = MAP_POS[island.id];
-          const label = `${island.name}. ${island.blurb} ${
+          const pillText = st === 'locked' || st === 'claimable' ? `${island.starCost} stars` : STATUS_TEXT[st];
+          const label = `${island.name} ${pillText}. ${island.blurb} ${
             st === 'current'
-              ? 'You are here.'
+              ? ''
               : st === 'open'
                 ? 'Tap to sail here.'
                 : st === 'claimable'
                   ? 'Ready to unlock in the Star Tree.'
                   : `Locked: needs ${island.starCost} lifetime stars, you have ${stars}.`
-          }`;
+          }`.trim();
           return (
             <button
               key={island.id}
@@ -141,7 +142,7 @@ export function TravelPanel() {
                 </span>
               )}
               <IslandBlob island={island} status={st} />
-              <span className="tv-island__name">{island.name}</span>
+              <span className="tv-island__name">{island.name}</span>{' '}
               <span className={`tv-pill tv-pill--${st}`} aria-hidden="true">
                 {st === 'locked' || st === 'claimable' ? (
                   <>

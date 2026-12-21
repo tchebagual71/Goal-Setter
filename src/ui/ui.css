@@ -171,6 +171,7 @@
   appearance: none;
   border: 3px solid #fff;
   position: relative;
+  flex: none;
   width: var(--tap);
   height: var(--tap);
   border-radius: 50%;
@@ -236,7 +237,7 @@
   border: 2px solid #fff;
   box-shadow: var(--shadow-sm);
   font-weight: 800;
-  font-size: 13px;
+  font-size: 14px;
   white-space: nowrap;
 }
 .hud-season--spring {
@@ -314,11 +315,11 @@
   padding: 0 2px;
 }
 .hud-nextup__kicker {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 900;
   text-transform: uppercase;
   letter-spacing: 0.8px;
-  color: var(--c-mint-deep);
+  color: var(--c-mint-ink);
 }
 .hud-nextup__text {
   font-weight: 800;
@@ -406,7 +407,7 @@
   transform: scale(0.92);
 }
 .ctl-ql__label {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 900;
 }
 .ctl-action {
@@ -542,7 +543,7 @@
 .ui-toast__action {
   appearance: none;
   border: none;
-  min-height: 40px;
+  min-height: var(--tap);
   min-width: 44px;
   padding: 0 14px;
   border-radius: 999px;
@@ -559,8 +560,8 @@
   appearance: none;
   border: none;
   background: transparent;
-  width: 40px;
-  height: 40px;
+  width: var(--tap);
+  height: var(--tap);
   border-radius: 50%;
   display: grid;
   place-items: center;
@@ -607,7 +608,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  color: var(--c-mint-deep);
+  color: var(--c-mint-ink);
   animation: qa-pulse 0.5s cubic-bezier(0.2, 1.6, 0.4, 1);
 }
 @keyframes qa-pulse {
@@ -629,7 +630,7 @@
   appearance: none;
   border: 2px solid var(--c-line);
   background: #fff;
-  min-height: 40px;
+  min-height: var(--tap);
   padding: 0 12px;
   border-radius: 999px;
   font-weight: 800;
@@ -828,7 +829,7 @@
   padding: 2px 8px;
   border-radius: 999px;
   background: var(--c-panel-2);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 800;
   color: var(--c-ink-soft);
   min-height: 22px;
@@ -872,7 +873,7 @@
   appearance: none;
   border: 2px solid var(--c-line);
   background: var(--c-panel);
-  min-height: 40px;
+  min-height: var(--tap);
   min-width: 52px;
   padding: 0 8px;
   border-radius: 12px;
@@ -880,7 +881,7 @@
   align-items: center;
   gap: 4px;
   font-weight: 800;
-  font-size: 13px;
+  font-size: 14px;
   cursor: pointer;
   color: var(--c-ink-soft);
 }
@@ -1024,7 +1025,7 @@
   justify-content: center;
   gap: 3px;
   font-weight: 800;
-  font-size: 12px;
+  font-size: 13px;
   cursor: pointer;
   color: var(--c-ink);
 }
@@ -1060,7 +1061,7 @@
   font-size: 18px;
 }
 .te-size__name {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
   color: var(--c-ink-soft);
 }
@@ -1085,7 +1086,7 @@
 .te-reward__hint,
 .te-hint {
   color: var(--c-ink-soft);
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 700;
 }
 .te-every {
@@ -1286,7 +1287,7 @@
   font-size: 16px;
 }
 .gl-card__sub {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 700;
   color: var(--c-ink-soft);
   display: inline-flex;
@@ -1315,9 +1316,9 @@
 }
 .gl-donesteps {
   margin: 0;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 700;
-  color: var(--c-mint-deep);
+  color: var(--c-mint-ink);
 }
 .gl-progress {
   height: 10px;
@@ -1368,7 +1369,7 @@
   gap: 4px;
   cursor: pointer;
   font-weight: 800;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--c-ink);
   text-align: center;
 }
@@ -1386,7 +1387,7 @@
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  font-size: 11px;
+  font-size: 12px;
 }
 .gl-steps {
   margin: 0;
@@ -1435,7 +1436,7 @@
   background: rgba(255, 250, 240, 0.55);
 }
 .tv-island__name {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 900;
   line-height: 1.1;
   text-align: center;
@@ -1449,7 +1450,7 @@
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 900;
   padding: 1px 6px;
   border-radius: 999px;
@@ -1496,7 +1497,7 @@
 }
 .tv-detail__status {
   margin: 0;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 800;
   color: var(--c-ink-soft);
   display: inline-flex;
@@ -1565,7 +1566,7 @@
   appearance: none;
   border: none;
   background: transparent;
-  min-height: 40px;
+  min-height: var(--tap);
   padding: 0 12px;
   border-radius: 999px;
   font-weight: 800;
@@ -1652,7 +1653,7 @@
   font-variant-numeric: tabular-nums;
 }
 .sx-tile__label {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 800;
   color: var(--c-ink-soft);
 }
@@ -1906,7 +1907,7 @@
   background: var(--c-lemon);
   color: #5a4210;
   font-weight: 900;
-  font-size: 13px;
+  font-size: 14px;
   padding: 2px 10px;
   border-radius: 999px;
 }
@@ -1926,7 +1927,7 @@
 }
 .onb-hint {
   margin: 0;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 700;
   color: var(--c-ink-soft);
   display: inline-flex;
@@ -1961,13 +1962,20 @@
 
 /* ---------- responsive ---------- */
 @media (max-width: 380px) {
+  .hud-top,
+  .hud-left,
+  .hud-wallet {
+    gap: 4px;
+  }
   .hud-pill {
-    padding: 0 8px 0 5px;
+    gap: 3px;
+    padding: 0 7px 0 4px;
     font-size: 14px;
   }
   .hud-chip {
-    padding: 0 8px;
-    font-size: 12px;
+    gap: 3px;
+    padding: 0 7px;
+    font-size: 13px;
   }
   .ctl-fab {
     width: 66px;
@@ -1975,9 +1983,6 @@
   }
 }
 @media (max-height: 480px) and (orientation: landscape) {
-  .ui-toasts {
-    top: calc(var(--safe-top) + 70px);
-  }
   .hud-nextup {
     min-height: 46px;
   }
@@ -1997,9 +2002,18 @@
     width: 100px;
     height: 100px;
   }
+  /* Map and island details side by side so both fit without scrolling. */
+  .tv-panel .ti-panel__body {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 14px;
+    align-items: start;
+  }
   .tv-map {
-    max-height: 70dvh;
-    max-width: 70dvh;
+    width: calc(100dvh - 96px);
+    max-height: calc(100dvh - 96px);
+    max-width: calc(100dvh - 96px);
+    margin: 0;
   }
 }
 @media (min-width: 760px) {
@@ -2012,8 +2026,41 @@
     right: calc(var(--safe-right) + 24px);
     bottom: calc(var(--safe-bottom) + 24px);
   }
+  /* The HUD sits a little lower here, so keep toasts clear of the next-up chip. */
+  .ui-toasts {
+    top: calc(var(--safe-top) + 160px);
+  }
+}
+@media (min-width: 1100px) {
+  /* Wide screens: the HUD wallet and clock sit far apart, so toasts fit in the top gap. */
   .ui-toasts {
     top: calc(var(--safe-top) + 24px);
+  }
+}
+/* While a panel is open the HUD is dimmed: toasts move into the strip above the sheet so they never cover
+   the panel header (title, Add/Quest-log shortcuts, Close). */
+body:has(.ti-backdrop) .ui-toasts {
+  top: calc(var(--safe-top) + 6px);
+}
+@media (max-height: 480px) and (orientation: landscape) {
+  /* Short landscape: the top is busy (HUD + next-up), so toasts sit bottom-center between joystick and dock. */
+  .ui-toasts {
+    top: auto;
+    bottom: calc(var(--safe-bottom) + 12px);
+    width: min(420px, calc(100% - 300px - var(--safe-left) - var(--safe-right)));
+    flex-direction: column-reverse;
+  }
+}
+@media (max-height: 480px) and (orientation: landscape) {
+  /* With a sheet open in landscape it fills the height: tuck toasts over the (non-interactive) panel title,
+     clear of the header buttons on the right and the footer actions at the bottom. */
+  body:has(.ti-backdrop) .ui-toasts {
+    top: calc(var(--safe-top) + 4px);
+    bottom: auto;
+    left: calc(var(--safe-left) + 8px);
+    transform: none;
+    width: min(360px, calc(100% - 300px));
+    flex-direction: column;
   }
 }
 

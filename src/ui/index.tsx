@@ -21,9 +21,9 @@ export function UIRoot() {
       {!decorating && <Hud />}
       <Toasts />
       {decorating ? (
-        <div className="ui-decorate">
+        <section className="ui-decorate" aria-label="Decorating">
           <DecorateToolbar />
-        </div>
+        </section>
       ) : (
         <>
           {!panelOpen && <Joystick />}
