@@ -1,13 +1,17 @@
 /**
  * Exposes a small automation API on window.__tidy when the URL contains `?e2e` (used by Playwright),
  * plus time controls. OWNER: lead (src/core). Never relied on by gameplay.
+ * With the flag the save system works on its own test database, so nothing done here can reach the real save
+ * (src/core/e2e.ts). Without it nothing is installed.
  */
 import { useAvatar } from '../avatar';
 import { useProgress } from '../progression';
 import { useQuests } from '../quests';
 import { useVillagers } from '../villagers';
 import { villagerPositions } from '../villagers';
+import { useSeasons, visitorRuntime } from '../seasons';
 import { enterHome, exitHome, getIslandLayout, homeDoorFront, playerRuntime, useWorld, walkTo } from '../world';
+import { E2E_MODE } from './e2e';
 import { bus } from './events';
 import { exportSaveJson, importSaveJson, saveNow } from './save';
 import { useSettings } from './settings';
@@ -21,7 +25,8 @@ declare global {
 }
 
 export function installTestHooks(): void {
-  if (typeof window === 'undefined' || !new URLSearchParams(window.location.search).has('e2e')) return;
+  if (!E2E_MODE) return;
+  document.title = 'Tidy Isles (test mode)';
   window.__tidy = {
     bus,
     now,
@@ -34,6 +39,8 @@ export function installTestHooks(): void {
     progress: useProgress,
     villagers: useVillagers,
     villagerPositions,
+    seasons: useSeasons,
+    visitorAt: () => visitorRuntime.at,
     world: useWorld,
     avatar: useAvatar,
     ui: useUI,

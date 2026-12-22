@@ -39,6 +39,21 @@ export interface DialogueState {
   lines: string[];
   index: number;
   choices?: DialogueChoice[];
+  /** Someone who is not a resident (a traveling visitor): the dialogue box draws them from this. */
+  guest?: GuestSpeaker;
+}
+
+/** A speaker who is not one of the 20 residents. No friendship, no quests: just a chat. */
+export interface GuestSpeaker {
+  def: VillagerDef;
+  /** Shown where residents have their hearts: "Traveling mapmaker". */
+  subtitle: string;
+}
+
+export interface GuestTalk extends GuestSpeaker {
+  lines: string[];
+  /** Replies on the last line. `run` is called after the chat has closed. */
+  choices?: { label: string; run?: () => void }[];
 }
 
 /** A friendship milestone that was just reached: the keepsake and what the villager says while giving it. */
@@ -49,6 +64,9 @@ export interface MilestoneGift {
   itemId: ItemId | null;
   message: string;
 }
+
+/** During a festival every first chat of the day opens with it, and later chats about this often. */
+export const FESTIVAL_GREETING_CHANCE = 0.35;
 
 /** Friends hear a line of their own in about this share of chats (best friends: every chat). */
 export const BOND_LINE_CHANCE = 0.6;
@@ -74,6 +92,8 @@ export interface VillagersState extends VillagersPersisted {
   /** Hand over the reward of a finished quest (the only step the player takes: tracking is automatic). */
   claimQuest: (id: string) => void;
   startTalk: (id: VillagerId) => void;
+  /** A short chat with someone who is not a resident (same dialogue box, no friendship). */
+  startGuestTalk: (talk: GuestTalk) => void;
   advanceDialogue: () => void;
   /** Pick a dialogue choice (only valid on the last line). */
   choose: (choice: DialogueChoice) => void;
@@ -155,6 +175,15 @@ export function milestoneNote(gift: MilestoneGift): string {
  * recorded and the keepsake goes to the player straight away (so nothing is lost if the game closes).
  * Returns what was granted so the caller can present it.
  */
+type MilestoneListener = (gift: MilestoneGift) => void;
+const milestoneListeners = new Set<MilestoneListener>();
+
+/** Called for every friendship milestone reached in play (not for the quiet catch-up of old saves). Returns an unsubscribe. */
+export function onFriendshipMilestone(fn: MilestoneListener): () => void {
+  milestoneListeners.add(fn);
+  return () => milestoneListeners.delete(fn);
+}
+
 function grantMilestones(id: VillagerId): MilestoneGift[] {
   const def = findVillager(id);
   if (!def) return [];
@@ -165,6 +194,7 @@ function grantMilestones(id: VillagerId): MilestoneGift[] {
   const gifts = owed.map((tier) => describeGift(def, tier));
   const items = gifts.map((g) => g.itemId).filter((x): x is ItemId => !!x);
   if (items.length > 0) bus.emit('reward:grant', { source: 'gift', reward: { ...NO_COINS, items }, label: `A keepsake from ${def.name}` });
+  for (const g of gifts) for (const fn of milestoneListeners) fn(g);
   return gifts;
 }
 
@@ -345,6 +375,8 @@ export const useVillagers = create<VillagersState>((set, get) => {
           bond = fillLine(picked, tokens);
         }
       }
+      const festive = birthday ? null : env.festivalGreeting(def);
+      const greetFestival = festive !== null && (lastTalkDay !== today || env.random() < FESTIVAL_GREETING_CHANCE);
       const conv = buildConversation(
         {
           today,
@@ -357,6 +389,7 @@ export const useVillagers = create<VillagersState>((set, get) => {
           active: going.find(isBirthdayQuest) ?? going[0] ?? null,
           rng: env.random,
           birthdayGreeting: wishes ? fillLine(wishes.greeting, tokens) : null,
+          festivalGreeting: greetFestival ? fillLine(festive, tokens) : null,
           birthdayWish: wishes ? fillLine(wishes.wish, tokens) : null,
           milestone: gifts.flatMap((g) => [g.message, milestoneNote(g)]),
           bond
@@ -369,6 +402,16 @@ export const useVillagers = create<VillagersState>((set, get) => {
         dialogue: { villagerId: id, lines: conv.steps.map((st) => st.text), index: 0, choices: conv.choices }
       });
       bus.emit('villager:talkStart', { villagerId: id });
+    },
+
+    startGuestTalk: ({ def, subtitle, lines, choices }) => {
+      if (lines.length === 0) return;
+      if (get().talkingTo) get().endTalk();
+      set({
+        talkingTo: def.id,
+        dialogue: { villagerId: def.id, lines, index: 0, guest: { def, subtitle }, choices: choices?.map((c) => ({ label: c.label, action: 'guest', run: c.run })) }
+      });
+      bus.emit('villager:talkStart', { villagerId: def.id });
     },
 
     advanceDialogue: () => {
@@ -405,6 +448,10 @@ export const useVillagers = create<VillagersState>((set, get) => {
           set({ dialogue: farewellDialogue(d.villagerId, lines) });
           break;
         }
+        case 'guest':
+          get().endTalk();
+          choice.run?.();
+          return;
         case 'more':
           get().advanceDialogue();
           break;

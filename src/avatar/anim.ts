@@ -26,6 +26,23 @@ export interface Pose {
   squint: number;
   /** Cape/wing flutter amount 0..1. */
   flutter: number;
+  /** Knee and elbow bends (knees +, elbows -) and how far forearms angle inwards. */
+  kneeL: number;
+  kneeR: number;
+  elbowL: number;
+  elbowR: number;
+  elbowIn: number;
+  /** Extra upward bend of the waving forearm. */
+  wave: number;
+  /** Sideways weight shift of the hips in metres (feet stay planted) and the matching hip tilt. */
+  sway: number;
+  hipRoll: number;
+  /** Shoulders turning against the hips. */
+  twist: number;
+  toeOut: number;
+  legSpread: number;
+  /** 1 = sitting on the ground (the rig lowers the hips to match its leg length). */
+  sit: number;
 }
 
 export const REST_POSE: Pose = {
@@ -45,7 +62,19 @@ export const REST_POSE: Pose = {
   legRX: 0,
   mouth: 0,
   squint: 0,
-  flutter: 0.1
+  flutter: 0.1,
+  kneeL: 0,
+  kneeR: 0,
+  elbowL: -0.16,
+  elbowR: -0.16,
+  elbowIn: 0.06,
+  wave: 0,
+  sway: 0,
+  hipRoll: 0,
+  twist: 0,
+  toeOut: 0.12,
+  legSpread: 0.02,
+  sit: 0
 };
 
 export const POSE_KEYS = Object.keys(REST_POSE) as (keyof Pose)[];
@@ -71,20 +100,35 @@ export function animDuration(anim: AvatarAnim, intensity = 1): number {
 
 /** Locomotion phase speed in radians per second. */
 export function phaseSpeed(anim: AvatarAnim): number {
-  return anim === 'run' ? 15 : anim === 'walk' ? 9.5 : 0;
+  return anim === 'run' ? 14.5 : anim === 'walk' ? 10.5 : 0;
 }
 
 const clamp01 = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : x);
 const easeInOut = (x: number) => (x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2);
 
-function idleInto(p: Pose, t: number): void {
-  const breath = Math.sin(t * 2.2);
-  p.bob = 0.006 * breath;
-  p.squash = 1 + 0.014 * breath;
-  p.armLZ = 0.16 + 0.03 * breath;
-  p.armRZ = -0.16 - 0.03 * breath;
-  p.headRoll = 0.045 * Math.sin(t * 0.7);
-  p.headYaw = 0.08 * Math.sin(t * 0.31);
+/** Slow square-ish wave: holds near -1 and +1, easing between them (weight resting on one leg, then the other). */
+const settle = (x: number): number => Math.tanh(2.4 * Math.sin(x)) / 0.984;
+
+function idleInto(p: Pose, t: number, reduced: boolean): void {
+  const k = reduced ? 0.45 : 1;
+  const breath = Math.sin(t * 2.1);
+  const shift = settle(t * 0.42) * k;
+  p.bob = 0.0045 * breath * k;
+  p.squash = 1 + 0.011 * breath * k;
+  p.armLZ = 0.15 + 0.022 * breath * k + 0.03 * shift;
+  p.armRZ = -0.15 - 0.022 * breath * k + 0.03 * shift;
+  p.armLX = 0.03 * Math.sin(t * 0.9) * k;
+  p.armRX = 0.03 * Math.sin(t * 0.9 + 1.4) * k;
+  p.sway = 0.011 * shift;
+  p.hipRoll = -0.05 * shift;
+  p.kneeL = 0.16 * Math.max(0, -shift);
+  p.kneeR = 0.16 * Math.max(0, shift);
+  p.legLX = -0.08 * Math.max(0, -shift);
+  p.legRX = -0.08 * Math.max(0, shift);
+  p.headRoll = (0.035 * Math.sin(t * 0.7) + 0.03 * shift) * k;
+  // Glances around now and then.
+  p.headYaw = 0.2 * k * settle(t * 0.31) * Math.max(0, Math.sin(t * 0.17));
+  p.headPitch = 0.012 * breath * k;
 }
 
 /** Hop curve: 0 → 1 → 0 over [start, start+len] with a gentle landing. */
@@ -100,37 +144,57 @@ export function targetPose(anim: AvatarAnim, ctx: AnimContext, out: Pose): Pose 
   const { time: t, animTime: a, phase } = ctx;
   switch (anim) {
     case 'idle':
-      idleInto(out, t);
+      idleInto(out, t, ctx.reduced);
       break;
     case 'walk': {
       const s = Math.sin(phase);
-      out.legLX = 0.6 * s;
-      out.legRX = -0.6 * s;
-      out.armLX = -0.5 * s;
-      out.armRX = 0.5 * s;
-      out.armLZ = 0.2;
-      out.armRZ = -0.2;
-      out.bob = 0.024 * Math.abs(Math.cos(phase));
-      out.lean = 0.07;
-      out.headPitch = -0.03;
-      out.headRoll = 0.04 * s;
-      out.flutter = 0.45;
+      const c = Math.cos(phase);
+      const k = ctx.reduced ? 0.6 : 1;
+      out.legLX = -0.06 - 0.58 * s;
+      out.legRX = -0.06 + 0.58 * s;
+      // Knees fold while the leg swings forward, and stay nearly straight while it carries weight.
+      out.kneeL = 0.1 + 0.75 * Math.max(0, -c);
+      out.kneeR = 0.1 + 0.75 * Math.max(0, c);
+      out.armLX = 0.5 * s * k;
+      out.armRX = -0.5 * s * k;
+      out.elbowL = -0.32 - 0.22 * Math.max(0, -s);
+      out.elbowR = -0.32 - 0.22 * Math.max(0, s);
+      out.armLZ = 0.16;
+      out.armRZ = -0.16;
+      out.bob = (0.02 * Math.abs(c) - 0.008) * k;
+      out.sway = 0.008 * c * k;
+      out.hipRoll = 0.045 * c * k;
+      out.twist = -0.16 * s * k;
+      out.lean = 0.06;
+      out.headRoll = -0.02 * c * k;
+      out.flutter = 0.45 * k;
       break;
     }
     case 'run': {
       const s = Math.sin(phase);
-      out.legLX = 0.95 * s;
-      out.legRX = -0.95 * s;
-      out.armLX = -0.85 * s - 0.25;
-      out.armRX = 0.85 * s - 0.25;
-      out.armLZ = 0.32;
-      out.armRZ = -0.32;
-      out.bob = 0.045 * Math.abs(Math.cos(phase));
-      out.squash = 1 - 0.03 * Math.abs(Math.sin(phase));
-      out.lean = 0.24;
-      out.headPitch = -0.14;
+      const c = Math.cos(phase);
+      const k = ctx.reduced ? 0.55 : 1;
+      out.legLX = -0.22 - 0.95 * s;
+      out.legRX = -0.22 + 0.95 * s;
+      out.kneeL = 0.25 + 1.25 * Math.max(0, -c);
+      out.kneeR = 0.25 + 1.25 * Math.max(0, c);
+      out.armLX = 0.85 * s * k;
+      out.armRX = -0.85 * s * k;
+      out.elbowL = -1.25;
+      out.elbowR = -1.25;
+      out.elbowIn = 0.3;
+      out.armLZ = 0.24;
+      out.armRZ = -0.24;
+      // Two little flights per stride.
+      out.rootY = 0.045 * Math.abs(c) * k;
+      out.squash = 1 - 0.035 * Math.abs(s) * k + 0.015 * Math.abs(c) * k;
+      out.hipRoll = 0.05 * c * k;
+      out.twist = -0.26 * s * k;
+      out.lean = 0.26;
+      out.headPitch = -0.05;
       out.mouth = 0.3;
-      out.flutter = 1;
+      out.toeOut = 0.04;
+      out.flutter = k;
       break;
     }
     case 'cheer': {
@@ -149,8 +213,12 @@ export function targetPose(anim: AvatarAnim, ctx: AnimContext, out: Pose): Pose 
       out.armRZ = -0.16 - (2.45 - wiggle - 0.16) * raise;
       out.armLX = -0.2 * raise;
       out.armRX = -0.2 * raise;
-      out.legLX = -0.25 * jump;
-      out.legRX = 0.15 * jump;
+      out.legLX = -0.55 * jump - 0.25 * (crouch + land);
+      out.legRX = -0.12 * jump - 0.25 * (crouch + land);
+      out.kneeL = 1.15 * jump + 0.5 * (crouch + land);
+      out.kneeR = 0.75 * jump + 0.5 * (crouch + land);
+      out.elbowL = -0.16 - 0.3 * raise;
+      out.elbowR = -0.16 - 0.3 * raise;
       out.headPitch = -0.22 * raise;
       out.mouth = raise;
       out.squint = raise;
@@ -159,10 +227,13 @@ export function targetPose(anim: AvatarAnim, ctx: AnimContext, out: Pose): Pose 
       break;
     }
     case 'wave': {
-      idleInto(out, t);
+      idleInto(out, t, ctx.reduced);
       const dur = animDuration('wave');
       const raise = clamp01(a / 0.2) * (1 - clamp01((a - (dur - 0.3)) / 0.3));
-      out.armRZ = -0.16 - (2.35 + 0.35 * Math.sin(a * 11) - 0.16) * raise;
+      const swing = Math.sin(a * (ctx.reduced ? 6 : 11)) * (ctx.reduced ? 0.15 : 0.32);
+      out.armRZ = -0.16 - (1.75 + swing * 0.35 - 0.16) * raise;
+      out.elbowR = -0.16 * (1 - raise);
+      out.wave = (0.85 + swing) * raise;
       out.armRX = -0.25 * raise;
       out.headRoll = 0.14 * raise;
       out.mouth = 0.65 * raise;
@@ -171,14 +242,20 @@ export function targetPose(anim: AvatarAnim, ctx: AnimContext, out: Pose): Pose 
     }
     case 'sit': {
       const breath = Math.sin(t * 1.8);
-      out.rootY = -0.215;
-      out.legLX = -1.45;
-      out.legRX = -1.4;
-      out.armLX = -0.45;
-      out.armRX = -0.45;
-      out.armLZ = 0.28;
-      out.armRZ = -0.28;
-      out.lean = -0.06;
+      out.sit = 1;
+      out.legLX = -1.52;
+      out.legRX = -1.86;
+      out.kneeL = 0.12;
+      out.kneeR = 0.95;
+      out.legSpread = 0.12;
+      out.toeOut = 0.22;
+      out.armLX = 0.42;
+      out.armRX = -0.75;
+      out.elbowL = -0.05;
+      out.elbowR = -0.5;
+      out.armLZ = 0.3;
+      out.armRZ = -0.14;
+      out.lean = -0.08;
       out.bob = 0.005 * breath;
       out.squash = 1 + 0.012 * breath;
       out.headRoll = 0.08 * Math.sin(t * 0.5);
@@ -186,15 +263,16 @@ export function targetPose(anim: AvatarAnim, ctx: AnimContext, out: Pose): Pose 
       break;
     }
     case 'talk': {
-      idleInto(out, t);
+      idleInto(out, t, ctx.reduced);
       out.headPitch = 0.07 * Math.sin(a * 6.5);
       out.mouth = 0.5 + 0.5 * Math.sin(a * 15);
-      out.armRX = -0.3 + 0.15 * Math.sin(a * 3);
+      out.armRX = -0.35 + 0.18 * Math.sin(a * 3);
       out.armRZ = -0.3;
+      out.elbowR = -0.9 - 0.25 * Math.sin(a * 3 + 0.8);
       break;
     }
     default:
-      idleInto(out, t);
+      idleInto(out, t, ctx.reduced);
   }
   return out;
 }
@@ -210,14 +288,14 @@ export function blendPose(cur: Pose, target: Pose, dt: number, allowSpin: boolea
     cur.rootYaw -= Math.PI * 2 * Math.round(cur.rootYaw / (Math.PI * 2));
   }
   for (const k of POSE_KEYS) {
-    const fast = k === 'legLX' || k === 'legRX' || k === 'armLX' || k === 'armRX' || k === 'armLZ' || k === 'armRZ' || k === 'rootY' || k === 'rootYaw' || k === 'mouth';
+    const fast = k === 'legLX' || k === 'legRX' || k === 'armLX' || k === 'armRX' || k === 'armLZ' || k === 'armRZ' || k === 'rootY' || k === 'rootYaw' || k === 'mouth' || k === 'kneeL' || k === 'kneeR' || k === 'elbowL' || k === 'elbowR' || k === 'elbowIn' || k === 'wave' || k === 'bob' || k === 'sway' || k === 'twist';
     cur[k] += (target[k] - cur[k]) * (fast ? kFast : kSlow);
   }
 }
 
 /** Blink amount (0 open .. 1 closed) for a blink that started `since` seconds ago. */
 export function blinkAmount(since: number): number {
-  const d = 0.13;
+  const d = 0.16;
   if (since < 0 || since > d) return 0;
   return Math.sin((since / d) * Math.PI);
 }

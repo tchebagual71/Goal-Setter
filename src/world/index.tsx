@@ -29,6 +29,7 @@ export { homeDoorFront } from './home';
 export { TravelOverlay } from './TravelOverlay';
 export { WorldScene } from './scene/WorldScene';
 export { BlobShadow } from './scene/Helpers';
+export { lightingAt } from './lighting';
 
 /** Deterministic, cached island layout. */
 export function getIslandLayout(id: IslandId): IslandLayout {

@@ -1,11 +1,12 @@
 /** Inventory: placeable items you own. Tap one to enter decorate mode with it. */
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Button, Panel } from '../core/ui/kit';
 import { useUI } from '../core/ui-store';
 import { useWorld } from '../world';
 import { isPlaceable, isTool, itemById } from './content-source';
 import { useDecor } from './decor-store';
 import { canPlaceIn, homeProgress, homeProgressText, PLACE_KIND_LABEL, placeKindOf } from './home';
+import { KindChips, matchesSearch, ofKind, SearchBox, type KindFilter } from './browse';
 import { ItemIcon } from './ItemIcon';
 import { useProgress } from './store';
 import './progression.css';
@@ -33,6 +34,12 @@ export function InventoryPanel() {
       outfits: entries.filter((e) => !!e.item.outfit).length
     };
   }, [inventory]);
+  const [query, setQuery] = useState('');
+  const [kind, setKind] = useState<KindFilter>('all');
+  // Kept from when the bag opened, so the markers don't vanish while looking.
+  const [fresh] = useState(() => new Set(useProgress.getState().bagNew ?? []));
+  useEffect(() => useProgress.getState().markBagSeen(), []);
+  const shown = placeables.filter((e) => ofKind(e.item, kind) && matchesSearch(e.item, query));
   const placedHere = placed.filter((p) => p.islandId === island).length;
 
   return (
@@ -70,8 +77,15 @@ export function InventoryPanel() {
               )}
             </p>
           )}
+          {placeables.length > 8 && (
+            <>
+              <SearchBox value={query} onChange={setQuery} label="Search your bag" />
+              <KindChips items={placeables.map((e) => e.item)} value={kind} onChange={setKind} />
+            </>
+          )}
+          {shown.length === 0 && <p className="ti-empty">Nothing in the bag matches that.</p>}
           <ul className="pg-inv-grid">
-            {placeables.map(({ item, count }) => {
+            {shown.map(({ item, count }) => {
               const kind = placeKindOf(item);
               const fits = canPlaceIn(item, island);
               return (
@@ -89,6 +103,7 @@ export function InventoryPanel() {
                   <span className="pg-inv-count" aria-hidden="true">
                     ×{count}
                   </span>
+                  {fresh.has(item.id) && <span className="pg-new pg-new--corner">New</span>}
                   <ItemIcon itemId={item.id} size={56} />
                   <span>
                     <span className="sr-only">Place </span>

@@ -5,6 +5,7 @@
  */
 import { useFrame, useThree } from '@react-three/fiber';
 import { useEffect, useRef } from 'react';
+import { E2E_MODE } from '../e2e';
 import { Frustum, Matrix4, type InstancedMesh, type Mesh, type Object3D, type Points } from 'three';
 
 export interface RenderInfoSnapshot {
@@ -91,4 +92,4 @@ export function PerfProbe() {
 }
 
 /** True when the e2e/profiling hooks are enabled for this page load. */
-export const PERF_PROBE_ENABLED = typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('e2e');
+export const PERF_PROBE_ENABLED = E2E_MODE;

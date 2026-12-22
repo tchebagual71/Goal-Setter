@@ -54,6 +54,7 @@ export type IconName =
   | 'basket'
   | 'catalog'
   | 'bolt'
+  | 'tag'
   | 'more';
 
 const S = { fill: 'none', stroke: 'currentColor', strokeWidth: 2.2, strokeLinecap: 'round', strokeLinejoin: 'round' } as const;
@@ -282,6 +283,12 @@ const PATHS: Record<IconName, ReactNode> = {
     </g>
   ),
   bolt: <path {...S} d="M13 3L5 13.5h6L10 21l8-10.5h-6z" />,
+  tag: (
+    <g {...S}>
+      <path d="M4.5 5.5v6.2c0 .5.2 1 .6 1.4l6.4 6.4a2 2 0 0 0 2.8 0l5.2-5.2a2 2 0 0 0 0-2.8l-6.4-6.4a2 2 0 0 0-1.4-.6H5.5a1 1 0 0 0-1 1z" />
+      <circle cx="8.8" cy="8.8" r="1.1" fill="currentColor" />
+    </g>
+  ),
   more: (
     <g fill="currentColor">
       <circle cx="5" cy="12" r="2.1" />
@@ -326,5 +333,6 @@ export const CATEGORY_ICON: Record<TaskCategory, IconName> = {
   social: 'people',
   errands: 'basket',
   creative: 'brush',
-  'self-care': 'flower'
+  'self-care': 'flower',
+  other: 'tag'
 };

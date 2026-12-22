@@ -57,7 +57,8 @@ function DialogueInner() {
   const dialogue = useVillagers((s) => s.dialogue);
   const friendship = useVillagers((s) => (s.dialogue ? s.friendship[s.dialogue.villagerId] ?? 0 : 0));
   const speed = useSettings((s) => s.settings.textSpeed);
-  const def = dialogue ? findVillager(dialogue.villagerId) : undefined;
+  const guest = dialogue?.guest;
+  const def = guest?.def ?? (dialogue ? findVillager(dialogue.villagerId) : undefined);
   const line = dialogue ? dialogue.lines[dialogue.index] ?? '' : '';
   const lineKey = dialogue ? `${dialogue.lines.length}:${dialogue.index}:${line}` : '';
   const [textRef, done, finish] = useTypewriter<HTMLParagraphElement>({ text: line, speed, voice: def?.voice });
@@ -137,12 +138,14 @@ function DialogueInner() {
             <VillagerFace def={def} size={44} />
           </span>
           <span className="dlg-tag__name">{def.name}</span>
-          <span className="dlg-tag__hearts" role="img" aria-label={bondSummary(bond)} title={bondSummary(bond)}>
-            <Hearts friendship={friendship} stroke={ink.color} />
-          </span>
+          {!guest && (
+            <span className="dlg-tag__hearts" role="img" aria-label={bondSummary(bond)} title={bondSummary(bond)}>
+              <Hearts friendship={friendship} stroke={ink.color} />
+            </span>
+          )}
         </div>
         <p className="dlg-bond">
-          <BondLine friendship={friendship} testId="dialogue-bond" birthday={isBirthdayOn(def.birthday, todayKey())} />
+          {guest ? <span data-testid="dialogue-guest">{guest.subtitle}</span> : <BondLine friendship={friendship} testId="dialogue-bond" birthday={isBirthdayOn(def.birthday, todayKey())} />}
         </p>
         {/* The typed line sits outside the button so its half-typed text never fights the button's name. */}
         <div className="dlg-line">

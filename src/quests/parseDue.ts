@@ -14,6 +14,9 @@
  * - "Jan 5", "January 5th", "5 Jan", "Jan 5 2027" (the next such date), "2027-01-05"
  * - times: 3pm, 3 pm, 3:30pm, 15:00, "at 9:30", "at noon", "at midnight"; a time alone means today,
  *   or tomorrow when that time has already passed
+ * - parts of the day after a date: "tomorrow morning" (9:00), "Friday afternoon" (14:00), "this evening" (18:00),
+ *   "Saturday night" (20:00); a typed time wins ("Friday evening at 7:30" is 19:30)
+ * - a bare H:MM as the very last word, right after a plain word ("Standup 10:30"): see `parseBareTime` for its limits
  * - date and time together in either order, with an optional "at": "tomorrow at 3pm", "3pm Friday"
  * - lead-in words are part of the phrase: on, by, due, for, at, this, next
  */
@@ -51,7 +54,10 @@ const RELATIVE_STOP_AFTER = new Set(['night', 'nite', 'morning', 'afternoon', 'e
 /** Lead-in words left hanging in front of a phrase mean we misread it ("Call at Friday"). */
 const DANGLING = new Set(['at', 'on', 'by', 'for', 'due', 'before', 'this', 'next', 'the', '@']);
 
-const MAX_PHRASE_TOKENS = 7;
+/** Gentle default times for a part of the day. The chip shows the time, so it is easy to change. */
+const DAY_PARTS: Record<string, string> = { morning: '09:00', afternoon: '14:00', evening: '18:00', night: '20:00' };
+
+const MAX_PHRASE_TOKENS = 9;
 const SEPARATOR_END = /[\s,;:\-–—@(]+$/;
 const SEPARATOR_START = /^[\s,;:\-–—)]+/;
 
@@ -98,12 +104,12 @@ function daysInMonth(year: number, month0: number): number {
 function weekdayIndex(w: string): { wd: number; abbr: boolean } | null {
   const full = WEEKDAYS_FULL.indexOf(w);
   if (full >= 0) return { wd: full, abbr: false };
-  return w in WEEKDAYS_ABBR ? { wd: WEEKDAYS_ABBR[w], abbr: true } : null;
+  return Object.hasOwn(WEEKDAYS_ABBR, w) ? { wd: WEEKDAYS_ABBR[w], abbr: true } : null;
 }
 function monthIndex(w: string): number {
   const full = MONTHS_FULL.indexOf(w);
   if (full >= 0) return full;
-  return w in MONTHS_ABBR ? MONTHS_ABBR[w] : -1;
+  return Object.hasOwn(MONTHS_ABBR, w) ? MONTHS_ABBR[w] : -1;
 }
 /** "5" or "5th" → 5 (1..31), else null. `ordinalOnly` demands the suffix. */
 function dayNumber(w: string | undefined, ordinalOnly = false): number | null {
@@ -159,6 +165,8 @@ function parseDate(t: string[], i: number, today: DayKey): DatePart | null {
   if (w === 'tomorrow' || w === 'tmrw') return { date: addDays(today, 1), len: 1, kind: 'relative' };
 
   if (w === 'next' && t[i + 1] === 'week') return { date: addDays(today, 7), len: 2, kind: 'strong' };
+  // "this evening": the day is the word "this", the part is read by the caller.
+  if (w === 'this' && (t[i + 1] ?? '') !== 'night' && Object.hasOwn(DAY_PARTS, t[i + 1] ?? '')) return { date: today, len: 1, kind: 'relative' };
   if (w === 'next' || w === 'this') {
     const wd = weekdayIndex(t[i + 1] ?? '');
     return wd ? { date: nextWeekday(today, wd.wd), len: 2, kind: 'strong' } : null;
@@ -250,6 +258,8 @@ interface PhraseResult {
   time: string | null;
   /** The phrase is a lone today / tonight / tomorrow / full weekday name: only trusted in the right surroundings. */
   bare: 'relative' | 'weekday' | null;
+  /** The part of the day that follows a date ("morning"), when there is one. */
+  part?: string;
 }
 
 const DATE_LEADS = new Set(['on', 'by', 'for', 'before']);
@@ -271,6 +281,12 @@ function combine(date: DatePart | null, time: TimePart | null, dateLead: boolean
   return { date: date ? date.date : null, time: time ? time.time : null, bare };
 }
 
+/** "07:30" → "19:30"; times from noon on are left as they are. Midnight stays midnight. */
+function toAfternoon(time: string): string {
+  const [h, m] = time.split(':').map(Number);
+  return h >= 1 && h < 12 ? toDueTime(h + 12, m) : time;
+}
+
 /** Parses `t` as one complete date/time phrase (every token must be used). */
 function parsePhrase(t: string[], today: DayKey): PhraseResult | null {
   // Lead-in words: "due", "on", "by", "for", "at", also "due on" / "due by" / "due at".
@@ -289,8 +305,21 @@ function parsePhrase(t: string[], today: DayKey): PhraseResult | null {
   if (d1 && (!leadWord || dateLead)) {
     let j = i + d1.len;
     if (j === t.length) return combine(d1, null, dateLead, false);
+    // DATE [in the] morning / afternoon / evening / night
+    const p = t[j] === 'in' && t[j + 1] === 'the' ? j + 2 : j;
+    const part = t[p] !== undefined && Object.hasOwn(DAY_PARTS, t[p]) ? t[p] : null;
+    if (part) {
+      j = p + 1;
+      if (j === t.length) {
+        const r = combine(d1, { time: DAY_PARTS[part], len: 1, kind: 'word' }, dateLead, false);
+        const bare = !dateLead && (d1.kind === 'relative' || d1.kind === 'weekday') ? d1.kind : null;
+        return r && { ...r, bare, part };
+      }
+    }
     if (t[j] === 'at' || t[j] === '@') j++;
     const tm = parseTime(t, j);
+    // "Friday evening at 7:30" can only mean the second half of the day.
+    if (tm && part && part !== 'morning' && !/m$/.test(t[t.length - 1])) tm.time = toAfternoon(tm.time);
     if (tm && j + tm.len === t.length) return combine(d1, tm, dateLead, false);
   }
   // TIME [on] [DATE]
@@ -327,6 +356,41 @@ function finish(input: string, phraseStart: number, phraseEnd: number, r: Phrase
   return { title, phrase, dueDate, dueTime: r.time };
 }
 
+/** Words before "10:30" that make it a verse, a ratio, a score, a duration or part of a sentence instead of a time. */
+const BARE_TIME_STOP_BEFORE = new Set(
+  (
+    'genesis gen exodus ex leviticus lev numbers num deuteronomy deut joshua josh judges ruth samuel sam kings chronicles chron ezra nehemiah neh ' +
+    'esther job psalm psalms ps proverbs prov ecclesiastes eccl song songs solomon isaiah isa jeremiah jer lamentations lam ezekiel ezek daniel dan ' +
+    'hosea joel amos obadiah jonah micah nahum habakkuk zephaniah haggai zechariah zech malachi mal matthew matt mark luke john acts romans rom ' +
+    'corinthians cor galatians gal ephesians eph philippians phil colossians col thessalonians thess timothy tim titus philemon hebrews heb james ' +
+    'peter pet jude revelation revelations rev quran koran surah sura gita ' +
+    'chapter ch verse version v ver ratio scale mix aspect score odds vs versus page pages section act scene ' +
+    'pace mile miles lap laps split splits timer time duration length track ' +
+    // An evening guess would be needed for these, and there is no am / pm to go by.
+    'dinner supper movie movies film cinema theatre theater concert gig party drinks pub club bar bedtime bed night evening tonight ' +
+    'in under over to of for per and or is was than after until till before from since about around not a an the no with'
+  ).split(' ')
+);
+/** A title that starts like this is about a text, so "9:15" at the end is a passage. */
+const READING_VERBS = new Set(['read', 'reread', 'memorize', 'memorise', 'recite']);
+
+/**
+ * "Standup 10:30": a bare H:MM as the very last word, right after a plain word. Kept narrow on purpose, because
+ * verses, ratios and scores look the same: only 8:00 to 12:45, only on a quarter hour, never after a word from
+ * BARE_TIME_STOP_BEFORE, never in a "Read …" title, and not when the title names a day elsewhere.
+ */
+function parseBareTime(words: string[]): string | null {
+  const n = words.length;
+  const m = /^(\d{1,2}):(00|15|30|45)$/.exec(words[n - 1]);
+  const prev = (words[n - 2] ?? '').replace(/['’]s$/, '');
+  if (!m || !/^\p{L}{2,}$/u.test(prev)) return null;
+  const h = Number(m[1]);
+  if (h < 8 || h > 12) return null;
+  if (BARE_TIME_STOP_BEFORE.has(prev) || READING_VERBS.has(words[0])) return null;
+  if (words.some((w) => weekdayIndex(w)?.abbr === false || w === 'today' || w === 'tomorrow' || w === 'tmrw')) return null;
+  return toDueTime(h, Number(m[2]));
+}
+
 /**
  * Looks for a date / time phrase at the end of `input`, then at the start.
  * Returns null when nothing clear is found or when removing the phrase would leave no title.
@@ -360,9 +424,13 @@ export function parseDuePhrase(input: string, nowMs: number): ParsedDue | null {
     const next = words[k];
     const separated = last.sep || next === '-' || next === '–' || next === '—';
     if (r.bare === 'weekday' && !separated) continue;
+    // "Sunday morning run" and "Tomorrow night party" are names; "Tomorrow morning call dentist" is a date.
+    if (r.part && !separated && (r.part === 'night' || words[0] === 'this')) continue;
     if (r.bare === 'relative' && !separated && RELATIVE_STOP_AFTER.has(next.replace(/^['’]/, ''))) continue;
     const res = finish(input, tokens[0].start, last.end, r, nowMs);
     if (res) return res;
   }
-  return null;
+
+  const time = parseBareTime(words);
+  return time ? finish(input, tokens[n - 1].start, tokens[n - 1].end, { date: null, time, bare: null }, nowMs) : null;
 }

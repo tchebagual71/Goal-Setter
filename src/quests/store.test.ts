@@ -2,7 +2,7 @@ import { bus, type GameEvents } from '../core/events';
 import { addDays, dayKeyToMs, setFrozenTime } from '../core/time';
 import { __resetQuestsInitForTests, initQuests } from './index';
 import { snoozePatch } from './schedule';
-import { isGoalReady, selectAnytimeTasks, selectStats, selectTodayTasks } from './selectors';
+import { goalHabits, goalProgress, isGoalReady, selectAnytimeTasks, selectStats, selectTodayTasks } from './selectors';
 import { createInitialQuestsData, MAX_COMPLETIONS, resetQuests, setDropTableSource, setQuestsRng, useQuests } from './store';
 import { makeItem, scriptedRng } from './test-helpers';
 
@@ -47,7 +47,7 @@ const types = () => log.map((l) => l.type);
 describe('tasks CRUD', () => {
   it('addTask applies defaults, trims, emits task:added', () => {
     const t = q().addTask({ title: '  Call   grandma  ' });
-    expect(t).toMatchObject({ title: 'Call grandma', notes: '', dueDate: null, category: 'home', size: 'S', status: 'open', pinned: false });
+    expect(t).toMatchObject({ title: 'Call grandma', notes: '', dueDate: null, category: 'other', size: 'S', status: 'open', pinned: false });
     expect(q().tasks).toHaveLength(1);
     expect(log).toEqual([{ type: 'task:added', payload: { task: t } }]);
   });
@@ -312,7 +312,7 @@ describe('goals', () => {
     const spawned = q().tasks.find((x) => x.id === rec?.spawnedTaskId);
     expect(spawned?.goalId).toBe(g.id);
     expect(q().goals[0].status).toBe('active');
-    // The next occurrence is an open step of the goal, so the goal is not ready yet.
+    // Nothing but a habit: there is no last step, so nothing to finish yet.
     expect(isGoalReady(q(), g.id)).toBe(false);
     expect(q().uncompleteTask(t.id)).toBe(true);
     expect(q().tasks.filter((x) => x.goalId === g.id).map((x) => x.id)).toEqual([t.id]);
@@ -329,6 +329,51 @@ describe('goals', () => {
     expect(last?.spawnedTaskId).toBeNull();
     expect(q().tasks.filter((x) => x.status === 'open')).toHaveLength(0);
     expect(isGoalReady(q(), g.id)).toBe(true);
+  });
+
+  it('ongoing habits never hold a goal back; the player decides whether they end with it', () => {
+    const g = q().addGoal({ title: 'Garden', landmarkId: 'lm', islandId: 'sprout-cove' });
+    const step = q().addTask({ title: 'Buy seeds', goalId: g.id });
+    const habit = q().addTask({ title: 'Water', goalId: g.id, recurrence: { kind: 'daily', interval: 1 } });
+    q().completeTask(habit.id);
+    expect(goalProgress(q(), g.id)).toEqual({ done: 0, total: 1 });
+    expect(goalHabits(q(), g.id)).toMatchObject({ open: [{ title: 'Water' }], timesDone: 1 });
+    expect(isGoalReady(q(), g.id)).toBe(false);
+    q().completeTask(step.id);
+    expect(isGoalReady(q(), g.id)).toBe(true);
+    log = [];
+    expect(q().completeGoal(g.id)).toBe(true);
+    expect(types()).toEqual(['goal:completed']);
+    // Kept: the habit goes on, and undoing one of its days leaves the landmark standing.
+    const next = goalHabits(q(), g.id).open[0]!;
+    q().completeTask(next.id);
+    log = [];
+    q().uncompleteTask(next.id);
+    expect(types()).toEqual(['task:uncompleted', 'streak:changed']);
+    expect(q().goals[0].status).toBe('complete');
+    // Undoing a real step still reopens the goal.
+    log = [];
+    q().uncompleteTask(step.id);
+    expect(types()).toEqual(['task:uncompleted', 'streak:changed', 'goal:reopened']);
+  });
+
+  it('ending the habits removes only their open occurrences, and they can be put back exactly', () => {
+    const g = q().addGoal({ title: 'Garden', landmarkId: 'lm', islandId: 'sprout-cove' });
+    const step = q().addTask({ title: 'Buy seeds', goalId: g.id });
+    const habit = q().addTask({ title: 'Water', goalId: g.id, recurrence: { kind: 'daily', interval: 1 } });
+    q().completeTask(habit.id);
+    q().completeTask(step.id);
+    const before = q().tasks;
+    const ended = goalHabits(q(), g.id).open;
+    log = [];
+    expect(q().completeGoal(g.id, { habits: 'end' })).toBe(true);
+    expect(types()).toEqual(['task:deleted', 'goal:completed']);
+    expect(goalHabits(q(), g.id)).toEqual({ open: [], timesDone: 1 });
+    expect(q().completions).toHaveLength(2);
+    q().putBackTasks(ended);
+    q().putBackTasks(ended);
+    expect([...q().tasks].sort((a, b) => a.id.localeCompare(b.id))).toEqual([...before].sort((a, b) => a.id.localeCompare(b.id)));
+    expect(q().goals[0].status).toBe('complete');
   });
 
   it('deleting the last unfinished step makes the goal ready, not complete', () => {

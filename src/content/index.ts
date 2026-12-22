@@ -34,11 +34,38 @@ import { LANDMARKS } from './landmarks';
 import { QUEST_TEMPLATES } from './questTemplates';
 import { GUIDE_ID, VILLAGERS } from './villagers';
 import { SOCIAL, keepsakeItemIds, validateSocial, type SocialContent } from './friendship';
+import { eventItemIds, validateSeasons } from './seasons';
 
 export { CONTEXT_TOKENS, DIALOGUE_CONTEXTS, UNIVERSAL_TOKENS };
 // Friendship milestones and birthdays (tiers, keepsakes, lines).
 export { FRIENDSHIP_TIERS, MIN_FRIENDSHIP_LINES, SOCIAL, birthdayLines, friendshipKeepsake, friendshipLines, keepsakeItemIds } from './friendship';
 export type { BirthdayLines, FriendshipLines, FriendshipTier, SocialContent } from './friendship';
+// Festivals, traveling visitors and the weekly gazette (data and copy; the runtime is src/seasons).
+export {
+  FESTIVALS,
+  GAZETTE_HEADLINES,
+  GAZETTE_MOMENTS,
+  GAZETTE_SIGNOFFS,
+  SEASONS_CONTENT,
+  VISITORS,
+  VISITOR_QUESTS,
+  VISITOR_QUEST_COINS,
+  eventItemHint,
+  eventItemIds,
+  festivalOfItem,
+  validateSeasons
+} from './seasons';
+export type {
+  FestivalDef,
+  FestivalStallItem,
+  FestivalStepDef,
+  FestivalStepKind,
+  GazetteMomentKind,
+  SeasonsContent,
+  VisitorDef,
+  VisitorOfferKind,
+  VisitorQuestDef
+} from './seasons';
 
 export const CONTENT: ContentPack = {
   islands: ISLANDS,
@@ -339,7 +366,7 @@ export function validateContent(pack: ContentPack = CONTENT, social: SocialConte
     } else if (it.price !== 0) problems.push(`${w}: not sold in shop but has price ${it.price}`);
     if (it.category !== 'collectible' && it.sources.length === 0) problems.push(`${w}: has no sources`);
     if (it.sources.includes('starter') && !STARTER_ITEM_IDS.includes(it.id)) problems.push(`${w}: starter source but not in STARTER_ITEM_IDS`);
-    if (it.sources.includes('quest') && !CATALOG_MILESTONES.some((m) => m.itemId === it.id) && !keepsakes.has(it.id)) {
+    if (it.sources.includes('quest') && !CATALOG_MILESTONES.some((m) => m.itemId === it.id) && !keepsakes.has(it.id) && !eventItemIds().has(it.id)) {
       problems.push(`${w}: quest source but not a catalog milestone or a keepsake`);
     }
 
@@ -465,5 +492,10 @@ export function validateContent(pack: ContentPack = CONTENT, social: SocialConte
   /* ---- friendship milestones & birthdays ---- */
   validateSocial(pack, social, problems);
 
+  /* ---- festivals & travelers ---- */
+  problems.push(...validateSeasons(pack.items));
+
   return problems;
 }
+
+export { getWearableModel, WARDROBE_SETS, wardrobeSetOf, wearableKind, type WardrobeSet, type WearableModel, type WearablePart } from './items';

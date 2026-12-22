@@ -6,7 +6,7 @@ import { addDays, isValidDayKey, todayKey, weekdayOf } from '../core/time';
 import { TASK_CATEGORIES, type Recurrence, type RecurrenceKind, type Task, type TaskCategory, type TaskSize } from '../core/types';
 import { Button, CoinIcon, Panel, StarIcon } from '../core/ui/kit';
 import { useUI } from '../core/ui-store';
-import { BASE_REWARD, cleanDueTime, hasNextOccurrence, useQuests } from '../quests';
+import { BASE_REWARD, cleanDueTime, DEFAULT_CATEGORY, hasNextOccurrence, useQuests } from '../quests';
 import { CATEGORY_LABEL, SIZE_LABEL, WEEKDAY_LONG, WEEKDAY_SHORT } from './hooks';
 import { CATEGORY_ICON, Icon } from './icons';
 import { typingHandlers, useUILocal } from './store';
@@ -92,6 +92,7 @@ export function TaskEditorPanel() {
   const [newSub, setNewSub] = useState('');
   const [goalId, setGoalId] = useState<string | null>(init.goalId);
   const [pinned, setPinned] = useState(init.pinned);
+  const [pinnedDay, setPinnedDay] = useState<string | null>(init.pinnedDay);
   const [errors, setErrors] = useState<EditorErrors>({});
   const [confirmDelete, setConfirmDelete] = useState(false);
 
@@ -121,6 +122,9 @@ export function TaskEditorPanel() {
   const activeGoals = useMemo(() => goals.filter((g) => g.status === 'active' || g.id === goalId), [goals, goalId]);
   const today = todayKey();
   const reward = BASE_REWARD[size];
+  // Pins from an earlier day have lapsed, so they read as "off" and are cleared on save.
+  const pinnedToday = pinnedDay === today;
+  const alreadyToday = !!dueDate && dueDate <= today;
 
   const save = () => {
     const finalTitle = (typed.parsed ? typed.parsed.title : title).trim();
@@ -159,7 +163,8 @@ export function TaskEditorPanel() {
         recurrence,
         subtasks: cleanSubs,
         goalId,
-        pinned
+        pinned,
+        pinnedDay: pinnedToday ? today : null
       });
     } else {
       q.addTask({
@@ -172,7 +177,8 @@ export function TaskEditorPanel() {
         recurrence,
         subtasks: cleanSubs.map((s) => ({ title: s.title, done: s.done })),
         goalId,
-        pinned
+        pinned,
+        ...(pinnedToday ? { pinnedDay: today } : {})
       });
     }
     if (existing) bus.emit('ui:sfx', { name: 'chime' });
@@ -554,7 +560,30 @@ export function TaskEditorPanel() {
               </option>
             ))}
           </select>
+          {goalId && recKind !== 'none' && !until && (
+            <p className="te-hint" data-testid="task-editor-habit-hint">
+              Repeats without an end, so the goal shows it as an ongoing habit. It won’t hold the goal back.
+            </p>
+          )}
         </div>
+
+        <button
+          type="button"
+          role="switch"
+          aria-checked={pinnedToday}
+          aria-describedby="te-today-hint"
+          data-testid="task-editor-pin-today"
+          className={`te-switch${pinnedToday ? ' is-on' : ''}`}
+          onClick={() => setPinnedDay(pinnedToday ? null : today)}
+        >
+          <span className="te-switch__track" aria-hidden="true">
+            <span className="te-switch__thumb" />
+          </span>
+          <Icon name="sun" size={16} /> Do it today
+        </button>
+        <p id="te-today-hint" className="te-hint te-switch__hint">
+          {alreadyToday ? 'It’s already in Today because of its date.' : 'Shows it in Today for this day only. The due date stays as it is.'}
+        </p>
 
         <button type="button" role="switch" aria-checked={pinned} className={`te-switch${pinned ? ' is-on' : ''}`} onClick={() => setPinned((p) => !p)}>
           <span className="te-switch__track" aria-hidden="true">
@@ -582,7 +611,8 @@ function initialValues(t: Task | undefined, draft: ReturnType<typeof useUILocal.
       days: t.recurrence?.daysOfWeek ?? [],
       subs: t.subtasks.map((s) => ({ ...s })),
       goalId: t.goalId,
-      pinned: t.pinned
+      pinned: t.pinned,
+      pinnedDay: t.pinnedDay ?? null
     };
   }
   return {
@@ -591,13 +621,14 @@ function initialValues(t: Task | undefined, draft: ReturnType<typeof useUILocal.
     dueDate: draft?.dueDate ?? '',
     dueTime: draft?.dueTime ?? '',
     until: draft?.recurrence?.until ?? '',
-    category: draft?.category ?? ('home' as TaskCategory),
+    category: draft?.category ?? DEFAULT_CATEGORY,
     size: draft?.size ?? ('S' as TaskSize),
     recKind: (draft?.recurrence?.kind ?? 'none') as RecKind,
     interval: String(draft?.recurrence?.interval ?? 1),
     days: draft?.recurrence?.daysOfWeek ?? [],
     subs: (draft?.subtasks ?? []).map((s) => ({ id: uid('st'), title: s.title, done: !!s.done })),
     goalId: draft?.goalId ?? goalParam,
-    pinned: draft?.pinned ?? false
+    pinned: draft?.pinned ?? false,
+    pinnedDay: draft?.pinnedDay ?? null
   };
 }

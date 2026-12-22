@@ -24,6 +24,10 @@ export {
   isHomeBuilt,
   homeRoomLevel,
   noteLifetimeTasks,
+  homeExterior,
+  wishGoal,
+  canWish,
+  type WishGoal,
   blossomStatus,
   blossomTrackBase,
   claimableBlossoms,
@@ -51,6 +55,8 @@ export {
   HOME_ROOM_SIZES,
   HOME_WALLS,
   HOME_FLOORS,
+  HOME_ROOF_STYLES,
+  HOME_DOOR_STYLES,
   HOME_DOOR_CELLS,
   homeStageFor,
   homeProgress,
@@ -63,8 +69,10 @@ export {
   type HomeProgress,
   type HomeRoomLevel,
   type HomeFloorStyle,
-  type HomeWallStyle
+  type HomeWallStyle,
+  type HomeColorStyle
 } from './home';
+export { setProgressList, setReward, type SetProgress } from './sets';
 export { initProgression } from './listeners';
 export { ItemIcon } from './ItemIcon';
 // Panels are code-split: these wrappers load their chunk on first render (prefetched when idle).

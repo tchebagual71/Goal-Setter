@@ -30,7 +30,8 @@ export const NOTES_MAX = 2000;
 export const SUBTASK_TITLE_MAX = 140;
 export const MAX_SUBTASKS = 50;
 export const MAX_INTERVAL = 365;
-export const DEFAULT_CATEGORY: TaskCategory = 'home';
+/** New tasks (and loaded ones with no readable category) file under "Other" until the player picks one. */
+export const DEFAULT_CATEGORY: TaskCategory = 'other';
 export const DEFAULT_SIZE: TaskSize = 'S';
 export const DEFAULT_ISLAND: IslandId = 'sprout-cove';
 

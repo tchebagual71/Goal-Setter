@@ -1,3 +1,4 @@
+import { Profiler } from 'react';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { bus } from '../core/events';
@@ -11,6 +12,7 @@ import { useVillagers } from '../villagers';
 import { useWorld } from '../world';
 import { FabAdd, QuestLogButton, Toasts } from './Controls';
 import { GoalsView } from './Goals';
+import { Hud } from './Hud';
 import { __resetUIForTests, initUI } from './init';
 import { Onboarding } from './Onboarding';
 import { ANYTIME_PREVIEW, QuestLogPanel } from './QuestLog';
@@ -483,6 +485,30 @@ describe('goals: ready to build', () => {
     off();
   });
 
+  it('habits are shown apart, never hold the goal back, and can end with it (and come back)', () => {
+    resetQuests();
+    const q = () => useQuests.getState();
+    const g = q().addGoal({ title: 'Herb garden', landmarkId: 'lm_lighthouse', islandId: 'sprout-cove' });
+    q().addTask({ title: 'Water daily', goalId: g.id, recurrence: { kind: 'daily', interval: 1 } });
+    render(<GoalsView />);
+    // Habits alone have no finish line: the card says how to get one.
+    expect(screen.getByTestId('goal-habits-only').textContent).toMatch(/add a one-time step/);
+    let step = '';
+    act(() => void (step = q().addTask({ title: 'Buy seeds', goalId: g.id }).id));
+    expect(screen.queryByTestId('goal-habits-only')).toBeNull();
+    expect(screen.getByTestId('goal-count').textContent).toBe('0/1 steps · 1 ongoing habit');
+    act(() => void q().completeTask(step));
+    expect(screen.getByTestId('goal-card').getAttribute('data-state')).toBe('ready');
+    expect(screen.getByTestId('goal-habits-keep').getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(screen.getByTestId('goal-habits-end'));
+    fireEvent.click(screen.getByTestId('goal-build'));
+    expect(q().goals[0]!.status).toBe('complete');
+    expect(q().tasks.map((t) => t.title)).toEqual(['Buy seeds']);
+    const toast = useUI.getState().toasts.find((t) => t.action?.label === 'Keep going');
+    act(() => toast?.action?.run());
+    expect(q().tasks.map((t) => t.title)).toEqual(['Buy seeds', 'Water daily']);
+  });
+
   it('goals completed in an old save stay built, with no ready prompt', () => {
     const done = makeTask({ title: 'Old step', status: 'done', completedAt: 5, goalId: 'g1' });
     stubQuests([done]);
@@ -607,17 +633,121 @@ describe('onboarding', () => {
     expect(screen.queryByTestId('onboarding')).toBeNull();
   });
 
-  it('advances and requires a real task at the add step', () => {
-    const { addTask } = stubQuests();
+  const start = (step: number) => {
+    resetQuests();
+    useQuests.setState(initialQuests);
+    resetQuests();
     useSettings.getState().update({ onboarded: false });
-    useUIPrefs.setState({ onboardingStep: 3 });
+    useUIPrefs.setState({ onboardingStep: step, onboardingTaskIds: [] });
     render(<Onboarding />);
-    expect(screen.queryByTestId('onboarding-next')).toBeNull();
-    fireEvent.change(screen.getByTestId('quickadd-input'), { target: { value: 'Drink a glass of water' } });
+  };
+  const jot = (title: string) => {
+    fireEvent.change(screen.getByTestId('quickadd-input'), { target: { value: title } });
     fireEvent.click(screen.getByTestId('quickadd-submit'));
-    expect(addTask).toHaveBeenCalled();
+  };
+
+  it('brain-dump takes up to three tasks with typed dates, and one can be taken out again', () => {
+    start(3);
+    jot('Water the basil');
+    jot('Call mom tomorrow 3pm');
+    const items = () => screen.queryAllByTestId('onboarding-added').map((x) => x.textContent);
+    expect(items()).toEqual(['Water the basil', 'Call momTomorrow · 3:00 pm']);
+    expect(useQuests.getState().tasks.find((x) => x.title === 'Call mom')).toMatchObject({ dueDate: addDays(todayKey(), 1), dueTime: '15:00', category: 'other' });
+    jot('Read');
+    expect(screen.queryByTestId('quickadd-input')).toBeNull(); // three is plenty
+    fireEvent.click(screen.getByRole('button', { name: 'Remove “Read”' }));
+    expect(items()).toHaveLength(2);
+    expect(screen.getByTestId('quickadd-input')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('onboarding-next'));
     expect(useUIPrefs.getState().onboardingStep).toBe(4);
-    expect(screen.getByTestId('onboarding-check')).toBeTruthy();
+    expect(screen.getAllByTestId('onboarding-check')).toHaveLength(2);
+  });
+
+  it('the brain-dump can be skipped: nothing to check off, so it goes straight to the Star Tree', () => {
+    start(3);
+    fireEvent.click(screen.getByTestId('onboarding-next'));
+    expect(useUIPrefs.getState().onboardingStep).toBe(5);
+    expect(screen.getByTestId('onboarding-island').getAttribute('data-stars-left')).toBe('10');
+    expect(screen.getByTestId('onboarding-island').textContent).toMatch(/10.*to your first island/);
+    expect(screen.getByTestId('onboarding-home').textContent).toMatch(/home plot.*Sprout Cove/);
+  });
+
+  it('checking one off shows what it earned with an undo; undo offers it again', () => {
+    start(3);
+    jot('Water the basil');
+    fireEvent.click(screen.getByTestId('onboarding-next'));
+    fireEvent.click(screen.getByTestId('onboarding-check'));
+    expect(useQuests.getState().tasks[0]!.status).toBe('done');
+    expect(screen.getByTestId('onboarding-done').textContent).toMatch(/30 coins and 2 stars/);
+    fireEvent.click(screen.getByTestId('onboarding-undo'));
+    expect(useQuests.getState().tasks[0]!.status).toBe('open');
+    expect(screen.getByText('All undone!')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('onboarding-check'));
+    fireEvent.click(screen.getByTestId('onboarding-next'));
+    expect(useUIPrefs.getState().onboardingStep).toBe(5);
+  });
+
+  it('nothing has to be checked off to go on', () => {
+    start(3);
+    jot('Water the basil');
+    fireEvent.click(screen.getByTestId('onboarding-next'));
+    fireEvent.click(screen.getByTestId('onboarding-next'));
+    expect(useUIPrefs.getState().onboardingStep).toBe(5);
+    expect(useQuests.getState().tasks[0]!.status).toBe('open');
+  });
+});
+
+describe('kind notes', () => {
+  const complete = (over: { tasksToday?: number; repeat?: boolean }) => {
+    __resetUIForTests();
+    initUI();
+    const t = makeTask({ title: 'Tidy' });
+    const r = makeRecord(t, over.repeat ? 0 : 15);
+    r.reward.stars = 0;
+    r.reward.tasksToday = over.tasksToday ?? 1;
+    if (over.repeat) r.reward.base = { coins: 0, stars: 0, xp: 0 };
+    act(() => bus.emit('task:completed', { task: t, record: r }));
+    const last = useUI.getState().toasts.at(-1);
+    __resetUIForTests();
+    return last;
+  };
+
+  it('the 16th task of a day explains once that stars rest; a same-day repeat is thanked; both keep Undo', () => {
+    const big = complete({ tasksToday: 16 });
+    expect(big?.text).toBe('That’s a big day! Stars rest after 15, coins keep coming. +15 coins');
+    expect(big?.action?.label).toBe('Undo');
+    expect(complete({ tasksToday: 17 })?.text).toBe('Nice! +15 coins');
+    const again = complete({ repeat: true });
+    expect(again?.text).toBe('Done again, lovely! Repeating quests pay out once a day.');
+    expect(again?.action?.label).toBe('Undo');
+  });
+});
+
+describe('narrow subscriptions', () => {
+  it('the quest-log button and Next-up chip do not re-render for changes that do not concern them', () => {
+    useQuests.setState(initialQuests);
+    resetQuests();
+    useQuests.getState().addTask({ title: 'Now', dueDate: todayKey() });
+    const renders = { button: 0, hud: 0 };
+    render(
+      <>
+        <Profiler id="b" onRender={() => renders.button++}>
+          <QuestLogButton />
+        </Profiler>
+        <Profiler id="h" onRender={() => renders.hud++}>
+          <Hud />
+        </Profiler>
+      </>
+    );
+    const at = { ...renders };
+    act(() => void useQuests.getState().addGoal({ title: 'G', landmarkId: 'lm', islandId: 'sprout-cove' }));
+    act(() => useQuests.setState((s) => ({ goals: [...s.goals], categoryCounts: { ...s.categoryCounts } })));
+    expect(renders).toEqual(at);
+    act(() => void useQuests.getState().addTask({ title: 'Someday' })); // not for today: the badge stays
+    expect(renders.button).toBe(at.button);
+    act(() => void useQuests.getState().addTask({ title: 'Also today', dueDate: todayKey() }));
+    expect(renders.button).toBe(at.button + 1);
+    expect(screen.getByTestId('btn-questlog').textContent).toContain('2');
   });
 });
 
@@ -699,6 +829,9 @@ describe('ui prefs slice', () => {
       quickAddDue: 'tomorrow',
       pickTodayHandledDay: '2026-01-05'
     });
+    // A tutorial that was under way before the brain-dump step keeps its one task.
+    expect(sanitizePrefs({ onboardingTaskId: 't1' }).onboardingTaskIds).toEqual(['t1']);
+    expect(sanitizePrefs({ onboardingTaskIds: ['a', 2, 'b', 'c', 'd'] }).onboardingTaskIds).toEqual(['a', 'b', 'c']);
     // Old saves: the boolean "Today" toggle carries over; junk is dropped.
     expect(sanitizePrefs({ quickAddToday: true }).quickAddDue).toBe('today');
     expect(sanitizePrefs({ quickAddDue: 'someday', pickTodayHandledDay: 'yesterday' })).toMatchObject({ quickAddDue: 'none', pickTodayHandledDay: null });

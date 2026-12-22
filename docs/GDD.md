@@ -59,7 +59,7 @@ Voice: warm, playful, encouraging, short sentences. Villagers celebrate effort, 
 ## 4. Tasks, goals and the quest log
 
 **Task fields:** title, notes, due date (optional) with an optional time of day, category (home, work, health, learning, social,
-errands, creative, self-care), size **S / M / L**, optional recurrence (daily, weekdays, weekly on chosen
+errands, creative, self-care, or **Other**, the default when none is picked), size **S / M / L**, optional recurrence (daily, weekdays, weekly on chosen
 weekdays, monthly; every N; optional end date), optional subtasks, optional goal, a sticky "Next up" pin, and an optional
 "today" pin for one specific day.
 
@@ -69,24 +69,33 @@ the spawned occurrence. **Skip this time** (row menu or editor) moves the task t
 completing it: no reward, and nothing happens to the streak; a toast offers "Put back". A series can have an
 **end date**; after its last occurrence nothing more is created, and nothing says so.
 
+**Once a day:** a recurring task pays once per calendar day. Checking off tomorrow's occurrence today is fine and is
+recorded, but the reward was already given (see 5.1).
+
 **Due times:** a task can carry a time ("Today · 3:00 pm"). It orders the day and feeds reminders, nothing else:
 a time that has gone by is not "overdue" and is never shown differently. Only a task from an earlier *day* gets
 the gentle "ready when you are".
 
 **Typed dates:** in quick-add and in the editor's name field a date typed at the end (or start) of the name is
 understood: "Call dentist tomorrow 3pm", "Pay rent on the 14th", "Gym Friday", "Dentist Jan 5 at 9am", "in 3 days",
-"next week", "at noon". It is never applied behind the player's back: a chip shows what was understood
+"next week", "at noon". Parts of the day get a gentle default time (morning 9:00, afternoon 14:00, evening 18:00, night
+20:00: "Gym Friday evening"), and "Standup 10:30" is read as a time in the morning hours. It is never applied behind the player's back: a chip shows what was understood
 ("Tomorrow · 3:00 pm ✕"). Keeping it saves "Call dentist" with that date; removing it keeps the words in the name
 and sets no date. The reader is deliberately cautious, so names like "Read Friday Night Lights" or "Buy May
 flowers" are left alone.
 
 **Goals:** a title, notes, the landmark to build and the island to build it on. Tasks are attached to a goal.
-When a goal has at least one task and all its tasks are done it becomes **ready**: the goal card celebrates
+When a goal has at least one one-off step and all of those are done it becomes **ready**: the goal card celebrates
 and offers **"That's everything — build it!"** next to **"Add more steps"**. Only that confirmation completes
 the goal → `goal:completed` → landmark built with a ceremony. (A goal never completes on its own, so a
 one-step goal can't be farmed and a goal is never closed before the player has listed everything.) Undoing a
 task of a built goal reopens the goal, but the landmark and the one-time reward stay (never punish);
 confirming again doesn't pay twice.
+
+**Ongoing habits:** a step that repeats without an end ("Water the herbs, every day") has no last time, so it never holds
+a goal back. The goal card shows it under "Ongoing habits" with how often it was done. When the goal is built the player
+chooses whether its habits **keep going** or **end with the goal**; everything already done stays either way. A goal of
+nothing but habits says kindly that it needs one one-time step to have a finish line.
 
 **Quest log tabs:** Today, Anytime, Upcoming, All, Goals, Done. Category filter chips. Overdue tasks are shown in
 soft orange with "ready when you are".
@@ -144,6 +153,12 @@ Bonuses (each listed as a line in the celebration):
 - **Rare drop:** chance S 6 %, M 12 %, L 20 % (+5 % on the first task of the day). Rarity weights:
   common 50, uncommon 30, rare 14, epic 5, legendary 1. Picks an item whose `sources` include `drop`.
 
+Gentle limits (never shown as a loss, undo stays exact):
+- **Repeats:** a recurring task pays once per calendar day. Doing it again the same day is recorded and thanked
+  ("Repeating quests pay out once a day"), earns nothing, and does not use up the combo.
+- **Stars rest after 15:** from the 16th completion of a day tasks give coins and XP as usual but no stars. The 16th says
+  "That's a big day! Stars rest after 15, coins keep coming"; after that nothing is said. Tomorrow starts fresh.
+
 All coin/XP results are rounded to integers. RNG is injectable for tests.
 
 ### 5.2 Streaks (forgiving)
@@ -178,11 +193,23 @@ stars ≥ cost, then the player taps **Claim** for a small ceremony. Node kinds:
   purchasable in the shop.
 
 **Shop:** a stall on every island (tap it or use the menu). Tabs: Today's picks (8 rotating unlocked items,
-seeded by day), Furniture, Outfits, Tools, Seasonal. Prices 40–1200 coins.
+seeded by day and island; up to 3 come from that island's own furnishing set), Furniture (search and filter by
+kind), Sets, Outfits, Tools, Seasonal. Prices 40–1200 coins. Items that reached the shop since the last visit are
+marked "New". A heart pins up to 12 items; "Saving for" shows how many coins or stars each still needs.
 
-**Inventory & decorating:** Decorate mode places items on a 1 m grid. Rotate, move, store. Placements
-persist and are obstacles. Indoor pieces (furniture, decor, lighting, collectibles) go in the player's home;
-garden pieces (outdoor items) go in an island's decor area; plants and standing wall pieces go in either.
+**Furnishing sets:** 114 pieces in 15 matching sets: one per island (Clover Cottage, Peach Orchard, Driftwood Bay,
+Fern Hollow, Lantern Festival, Frostlight Cabin, Sunbaked Adobe, Night Sky) and seven by theme (Sunny Kitchen,
+Bubble Bath, Reading Nook, Music Room, Maker's Corner, Afternoon Tea, Garden Party). Every piece is sold in the shop
+all year. The 19 wardrobe sets
+are tracked the same way under Sets → Clothes. Finding all of a set pays one thank-you of 8% of its price (50–300
+coins), so a set never pays for itself. The Outfits tab filters by where a piece is worn.
+
+**Inventory & decorating:** Decorate mode places items on a 1 m grid. Rotate in quarter turns, move, store, undo and
+redo, or store everything (with a confirmation). Placements persist and are obstacles, except rugs and paths, which
+lie under furniture. Small pieces can stand on tables, dressers and shelves, and travel with them. The ghost is green
+where a piece fits and red, with a reason, where it does not. Indoor pieces (furniture, decor, lighting, collectibles) go in the player's home;
+garden pieces (outdoor items) go in an island's decor area; plants and wall pieces go in either.
+At home, wall pieces hang on the back and side walls in two rows, clear of windows and lamps; in a garden older panels stand.
 Picking a piece in the wrong place answers with a friendly nudge, never an error.
 
 **Star Blossoms** (past the last node): the tree never runs out. After the last fixed node (200★), every
@@ -217,7 +244,7 @@ Once finished, the door opens (action button "Go home", E, or tap the door) with
 interior: a cutaway room with a doormat, a window that follows the real time of day and warm wall lamps.
 The same controls work inside; "Go outside" at the door leaves. The game remembers being indoors across
 reloads. The room starts 6×6 and grows through two Star Tree nodes (8×8 at 40★, 10×10 with a second
-window at 100★); nothing already placed moves. Four wall colours and four floors are free from the
+window at 100★); nothing already placed moves. Fourteen wall colours and thirteen floors are free from the
 "Home style" control in the decorate toolbar. Saves from before the home existed get their island-placed
 furniture packed back into the bag, with a one-time note.
 
@@ -295,6 +322,38 @@ The Bonus Quests panel (Island Menu) lists today's quests with their progress wi
 (at least 4.5:1). Reaction bubbles are as wide as their text (up to 264 px), stay on screen and move out
 from under toasts.
 
+### 7.1 Seasons: festivals, travelers, the Gazette
+
+**Festivals.** Eight a year, two per season, a week each, every one built on an island's theme (dates for the north;
+the south gets them half a year apart, with its own seasons):
+
+| Festival | Island | Days (north) |
+|---|---|---|
+| Petal Parade | Blossom Key | Mar 25 to 31 |
+| Seedling Fair | Sprout Cove | May 6 to 12 |
+| Little Boat Regatta | Pebble Shoals | Jun 19 to 25 |
+| Ember Glow Days | Ember Mesa | Aug 1 to 7 |
+| Mushroom Moon | Mossy Hollow | Sep 23 to 29 |
+| Lantern Drift | Lantern Bay | Nov 6 to 12 |
+| Snowglow Week | Frostberry Isle | Dec 27 to Jan 2 |
+| Starwish Nights | Starfall Atoll | Feb 14 to 20 |
+
+Every island celebrates: whichever plaza the player is on gets bunting, a stall and the festival's own pieces, and
+villagers greet with it. Six steps wrap the player's real tasks (any task, a self-care task, two of a theme, a few
+days or kinds, a goal step or big task, eight in all), in any order. They are worth 28 tokens; the stall's six items
+cost 29 to 35 together. Nothing is ever lost: tokens keep, finished steps are paid out even if nobody collected them, and every
+festival comes back every year with everything it had. The panel says so.
+
+**Travelers.** Two days a week one of six visitors stands at the plaza with a pack: a rare piece for coins, a swap
+for one find, or a tiny quest for one or two tasks of that day (thank-you: an item and 40 coins). Everyone comes by
+again within a few weeks, so skipping one costs nothing.
+
+**Island Gazette.** Once a week (Monday unless the player picks another day; if they are away, it waits) a small newspaper
+about the week: what got done by category, the streak, goals, friends, finds, a moment of the week and what is coming
+up. It never compares weeks and never mentions what was not done; an empty week is a restful one. Old issues stay.
+
+**Calendar.** A month view of festivals, birthdays of neighbors, days a traveler came by, and open tasks by due date.
+
 ## 8. World
 
 - Procedural islands from `IslandDef` (seeded): rounded low-poly terrain with sand rim, cliffs, a pond or
@@ -314,10 +373,23 @@ from under toasts.
 
 ## 9. Avatar
 
-Chibi player character built from primitives: big head, small body, stubby limbs, dot eyes, blush.
-Customization: name, skin tone, hair style (10) and color, eye color, blush. Outfit slots: hat, top, bottom,
-shoes, accessory; each outfit item has a style, color, accent and pattern. Animations: idle bob, walk, run,
-cheer (on completion), wave (on talk), sit. **Wardrobe** panel: owned outfit items by slot with live preview.
+Chibi player character sculpted in code: big head, small rounded body, shaped hands and feet, and a drawn face with
+highlighted eyes, brows and mouth that blinks, smiles and talks.
+
+**Look.** Name; 18 skin tones; 4 builds and 3 heights; face shape, nose, mouth, 8 eye shapes, lashes, brows; 30 hair
+styles (short, medium, long, curls and coils, braids and locs, tied up, shaved, covered); facial hair; cheeks, freckles and
+other face details. Hair, eyes, brows, cheeks and head coverings also take any color. Everything is free, can be changed at any time,
+and no option is tied to another. **Surprise me** rolls a whole look; **Undo** steps back.
+
+**Clothes.** Ten places to wear things: hat, top, one-piece, bottom, shoes, glasses, neck, back, in hand, trinket.
+Hats decide what the hair does (free, flattened, tucked away). Owned pieces can be dyed for free, main color and trim. Up to 8 outfits
+are saved with their dyes and worn with one tap.
+
+**Wardrobe panel.** A live preview (drag to turn, pinch or button to see the face) stays above the tabs. Owned pieces come first;
+below them is everything not found yet with how to get it, and a tap tries it on in the preview.
+
+**Animation.** Idle breathing with weight shifts, blinks and glances; the head leads into turns; walk and run with arm swing and bounce;
+cheer (on completion), wave (on talk), sit. Reduced motion keeps only the small movements.
 
 ## 10. UI & HUD
 
@@ -335,13 +407,16 @@ cheer (on completion), wave (on talk), sit. **Wardrobe** panel: owned outfit ite
   straight to the quest log, the Star Tree and Bonus Quests. Streak wording is always kind: a banked grace day
   is "looking after" the streak, a streak that is not running is "a fresh start", and nothing is ever a
   warning. The card is not a modal: tapping anywhere else puts it away and still does what the tap was for,
-  so adding a task stays two taps. Once per day.
+  so adding a task stays two taps. It never covers the joystick, the zoom button or the dock, down to 320 × 568.
+  Once per day.
 - **Contextual action button** (Talk / Shop / Travel / Use tool) when near something.
 - **Menu** (top-left button): Wardrobe, Shop, Catalog, Decorate, Star Tree, Travel, Bonus Quests, Stats,
   Settings. Badges for available unlocks / claimable quests.
 - **Toasts** for rewards and undo.
-- **Onboarding** (skippable, 5 steps): welcome → name + look → meet the guide villager → add your first
-  task (suggestion chips) → complete it → celebration → claim your first star unlock hint.
+- **Onboarding** (6 short steps, skippable at every one, replayable from Settings): welcome → name + look → meet the
+  guide villager → **brain-dump**: jot down up to three real things, typed dates included, or nothing right now → check
+  one off if it is already done, see the real celebration, what it earned, and an **Undo** right there (or "I'll do them
+  later") → the **Star Tree** with "N★ to your first island" and a pointer to the home plot.
 - **Settings:** volumes (master/music/sfx/voice), controls (vibration, left-handed layout), reminders
   (opt-in notifications), motion (auto/full/reduced), hemisphere, graphics quality, text speed, export save,
   import save, restore backup, install help, reset game (confirm).
@@ -394,6 +469,23 @@ cached, no per-frame React state updates (mutable refs + `useFrame`), geometry c
 
 ## 13. Content targets
 
-8 islands · 20 villagers · 150+ items (≥ 50 outfit pieces, ≥ 70 furniture/decor/plants/lighting,
+8 islands · 20 villagers · 150+ items (≥ 50 outfit pieces plus the 123-piece wardrobe below, ≥ 70 furniture/decor/plants/lighting plus the 114 furnishings of §6,
 6 tools, ≥ 20 collectibles, 24 Star Blossom exclusives, 27 keepsakes from friends and birthdays) · 8+ landmarks ·
 300+ dialogue lines plus 12 friendship lines and 4 birthday lines per villager · 16+ villager quest templates.
+
+### 13.1 Wardrobe collection
+
+123 wearables in 19 named sets, each its own procedural design (color changes are what dyeing is for): 13 tops,
+9 outerwear, 9 one-pieces, 16 bottoms, 16 pairs of shoes, 22 headwear, 4 glasses, 4 neckwear, 5 bags, 4 back pieces,
+14 held items and 7 trinkets.
+
+- **Island sets (8, 55 pieces):** Sprout Morning, Orchard Petal, Tidewalker, Mossy Ramble, Harbor Evening, Frostberry
+  Cabin, Sunstone Trail, Stardrift. Each piece reaches the shop at its island's star cost or up to 15★ later.
+- **Season sets (4, 21 pieces):** First Bloom, Long Sunny Days, Leaf Pile, First Snow. Sold only in their season and
+  never dropped or gifted, so they cannot turn up out of season.
+- **Mood sets (7, 47 pieces):** Everyday Easy, Gentle Drape (head wraps and long, loose layers), Slow Morning, Green
+  Thumb, Puddle Day, Party Night, Dress-Up Box.
+
+Every piece is sold in the shop; 20 can also arrive as gifts, 15 as rare drops and 1 as a level reward. Prices run from
+45 to 1,050 coins. Basics stay at 120 or less, and the whole collection costs about 24,000 coins, roughly 90 days of
+a medium player's earnings. Names and descriptions never assume who a piece is for.

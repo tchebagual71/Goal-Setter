@@ -1,6 +1,6 @@
 import { type Page } from '@playwright/test';
 import { expect, test } from './fixtures';
-import { coins, dismissCelebrations, freshGame, openMenuPanel, quickAdd, readStore, taskRow, taskStatus, waitForTask } from './helpers';
+import { coins, dismissCelebrations, freshGame, openMenuPanel, quickAdd, readStore, taskRow, taskStatus, undoFromToast, waitForTask } from './helpers';
 
 /** Set E2E_SHOTS to a folder to keep screenshots of the quest log states for a visual check. */
 const SHOTS = process.env.E2E_SHOTS;
@@ -8,6 +8,18 @@ async function shot(page: Page, name: string): Promise<void> {
   if (!SHOTS) return;
   await page.waitForTimeout(250);
   await page.screenshot({ path: `${SHOTS}/${test.info().project.name}-${name}.png` });
+}
+
+/** The same moment at each phone width (as it is on desktop); nothing may stick out sideways. */
+async function shotWidths(page: Page, name: string): Promise<void> {
+  const vp = page.viewportSize()!;
+  for (const width of test.info().project.name === 'mobile' ? [360, 390] : [vp.width]) {
+    await page.setViewportSize({ width, height: vp.height });
+    const over = await page.locator('.ti-panel__body').last().evaluate((el) => el.scrollWidth - el.clientWidth);
+    expect(over, `${name} fits ${width}px`).toBeLessThanOrEqual(1);
+    await shot(page, `${name}-${width}`);
+  }
+  await page.setViewportSize(vp);
 }
 
 /** The game's (frozen) local day key, shifted by `offset` days. */
@@ -153,9 +165,9 @@ test('Today vs Anytime: pick up to 3 for today, then pin and snooze from the row
   await expect(log).toBeVisible();
   await taskRow(page, gamma).getByTestId('task-check').click();
   await expect.poll(() => taskStatus(page, gamma)).toBe('done');
-  await dismissCelebrations(page, 300);
-  await page.getByTestId('toast-undo').click();
+  await undoFromToast(page);
   await expect.poll(() => taskStatus(page, gamma)).toBe('open');
+  await dismissCelebrations(page, 300);
   expect((await taskBits(page, gamma)).pinnedDay).toBe(today);
   expect(await ids(page, 'Today tasks')).toEqual([gamma, beta]);
 });
@@ -210,7 +222,10 @@ test('quick-add: "Tomorrow" chip next to "Due today"; the add path is still two 
   const dueTomorrow = page.getByTestId('quickadd-due-tomorrow');
   await expect(dueToday).toHaveText('Due today');
   await expect(dueTomorrow).toHaveText('Tomorrow');
-  for (const chip of [dueToday, dueTomorrow]) expect((await chip.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
+  // The sheet scales in: measure once the chips have settled, not halfway through the animation.
+  for (const chip of [dueToday, dueTomorrow]) {
+    await expect.poll(async () => (await chip.boundingBox())?.height ?? 0, { timeout: 3000 }).toBeGreaterThanOrEqual(44);
+  }
   await shot(page, '7-quick-add');
 
   // No chip touched: type, Add (tap 2).
@@ -309,6 +324,75 @@ test('goals: a finished goal waits for "build it"; undo and re-confirm never pay
   await dismissCelebrations(page, 400);
   expect(await coins(page)).toBe(coinsMid);
   expect(await readStore<number>(page, 'progress', 's.landmarks.length')).toBe(1);
+});
+
+test('goals: ongoing habits are shown apart, do not block "build it", and the player decides what happens to them', async ({ page }) => {
+  await freshGame(page, { fast: true });
+  await page.evaluate(() => {
+    const q = (window.__tidy as Record<string, { getState: () => { addGoal: (g: unknown) => { id: string }; addTask: (t: unknown) => unknown } }>).quests.getState();
+    const g = q.addGoal({ title: 'Herb garden', landmarkId: 'lm_garden', islandId: 'sprout-cove' });
+    q.addTask({ title: 'Water the herbs', goalId: g.id, recurrence: { kind: 'daily', interval: 1 } });
+  });
+  await openMenuPanel(page, 'goals');
+  const card = page.getByTestId('goal-card');
+  // Only a habit: the card says why there is nothing to finish, and offers the way on.
+  await expect(card.getByTestId('goal-habits-only')).toContainText('no finish line');
+  await shotWidths(page, '10-goal-habit-only');
+  await card.getByRole('button', { name: 'Add a step' }).click();
+  await expect(card.getByLabel('New step')).toBeFocused();
+  await card.getByLabel('New step').fill('Buy seeds');
+  await card.getByLabel('New step').press('Enter');
+  const step = await waitForTask(page, 'Buy seeds');
+  await expect(card.getByTestId('goal-count')).toHaveText('0/1 steps · 1 ongoing habit');
+  await expect(card.getByTestId('goal-habits')).toContainText('don’t count toward finishing');
+
+  await taskRow(page, step).getByTestId('task-check').click();
+  await expect.poll(() => taskStatus(page, step)).toBe('done');
+  await dismissCelebrations(page, 400);
+  await expect(card).toHaveAttribute('data-state', 'ready');
+  await expect(card.getByTestId('goal-habits-keep')).toHaveAttribute('aria-checked', 'true');
+  await shotWidths(page, '11-goal-ready-habits');
+  await card.getByTestId('goal-habits-end').click();
+  await card.getByTestId('goal-build').click();
+  expect(await dismissCelebrations(page)).toContain('goal');
+  await expect(card).toHaveAttribute('data-state', 'complete');
+  const open = () => readStore<string[]>(page, 'quests', `s.tasks.filter((t) => t.status === 'open').map((t) => t.title)`);
+  expect(await open()).toEqual([]);
+});
+
+test('gentle limits: a repeat on the same day pays nothing, stars rest after 15, and undo is exact', async ({ page }) => {
+  await freshGame(page, { fast: true });
+  const wallet = () => readStore<{ coins: number; stars: number; xp: number }>(page, 'progress', '({ coins: s.coins, stars: s.stars, xp: s.xp })');
+  type Rec = { spawnedTaskId: string; reward: { coins: number; stars: number } };
+  // Source text run by the browser for the test (the page's CSP blocks building functions inside it).
+  const run = <T>(expr: string): Promise<T> => page.evaluate<T>(`((q) => (${expr}))(window.__tidy.quests.getState())`);
+  const first = await run<Rec>(`q.completeTask(q.addTask({ title: 'Meditate', recurrence: { kind: 'daily', interval: 1 } }).id)`);
+  await dismissCelebrations(page);
+  const once = await wallet();
+  await page.getByTestId('btn-questlog').click();
+  await page.getByTestId('questlog-tab-upcoming').click();
+  await taskRow(page, first.spawnedTaskId).getByTestId('task-check').click();
+  await expect(page.locator('.ui-toast', { hasText: 'Repeating quests pay out once a day' })).toBeAttached();
+  await dismissCelebrations(page);
+  expect(await wallet()).toEqual(once);
+  await page.keyboard.press('Escape');
+
+  // Fourteen more real ones: fifteen in all still earn stars.
+  await run(`Array.from({ length: 14 }, (_, i) => q.completeTask(q.addTask({ title: 'Chore ' + i }).id)).length`);
+  await dismissCelebrations(page);
+  await page.evaluate(`window.__tidy.ui.getState().toasts.forEach((t) => window.__tidy.ui.getState().dismissToast(t.id))`);
+  const before = await wallet();
+  await quickAdd(page, 'Number sixteen');
+  await page.getByTestId('next-up-check').click();
+  const note = page.locator('.ui-toast', { hasText: 'Stars rest after 15, coins keep coming' });
+  await expect(note).toBeAttached();
+  await expect(page.getByTestId('celebration')).toContainText('Stars are resting');
+  await shot(page, '12-stars-rest-card');
+  const after = await wallet();
+  expect(after.stars).toBe(before.stars);
+  expect(after.coins).toBeGreaterThanOrEqual(before.coins + 15);
+  await undoFromToast(page, note);
+  await expect.poll(wallet).toEqual(before);
 });
 
 test('a goal finished from the Today list points the player at "build it"; Stats coins are not below the wallet', async ({ page }) => {

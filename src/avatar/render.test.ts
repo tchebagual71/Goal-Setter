@@ -27,7 +27,13 @@ import {
 } from './parts';
 import { __resetPatternCacheForTests, drawPattern, OUTFIT_PATTERNS, patternKey, patternMaterial, patternTexture, type PatternCtx } from './patterns';
 import { HAT_ICONS, OUTFIT_ICON_TABLES } from './OutfitIcon';
-import { HAIR_LABELS } from './looks';
+import { DEFAULT_LOOK, EMPTY_OUTFIT, HAIR_LABELS } from './looks';
+import { EYES, MOUTH } from './face';
+import { eyesFor, mouthFor } from './Avatar';
+import { hairParts as hairFor } from './hair';
+import { AvatarRig, hairModeFor } from './rig';
+import { outfitVisual } from './wear';
+import { LOOK_OPTIONS } from '../core/types';
 
 const sig = (parts: { geo: { uuid: string }; pos?: number[] }[]) => parts.map((p) => `${p.geo.uuid}@${(p.pos ?? []).join(',')}`).join('|');
 
@@ -53,7 +59,7 @@ describe('style coverage', () => {
       const seen = new Set<string>();
       for (const [style, build] of Object.entries(table)) {
         const parts = build();
-        if (style === 'none' && (table === HAT_BUILDERS || table === ACCESSORY_BUILDERS)) {
+        if (style === 'bald' || (style === 'none' && (table === HAT_BUILDERS || table === ACCESSORY_BUILDERS))) {
           expect(parts).toEqual([]);
           continue;
         }
@@ -190,11 +196,11 @@ describe('animation math', () => {
 
   it('walk swings legs opposite; run leans more; sit drops the hips', () => {
     const w = targetPose('walk', ctx({ phase: Math.PI / 2 }), { ...REST_POSE });
-    expect(w.legLX).toBeCloseTo(-w.legRX);
+    expect(Math.sign(w.legLX)).toBe(-Math.sign(w.legRX));
     expect(Math.abs(w.legLX)).toBeGreaterThan(0.3);
     const r = targetPose('run', ctx({ phase: Math.PI / 2 }), { ...REST_POSE });
     expect(r.lean).toBeGreaterThan(w.lean);
-    expect(targetPose('sit', ctx(), { ...REST_POSE }).rootY).toBeLessThan(-0.1);
+    expect(targetPose('sit', ctx(), { ...REST_POSE }).sit).toBe(1);
     expect(targetPose('wave', ctx(), { ...REST_POSE }).armRZ).toBeLessThan(-1.5);
     expect(targetPose('talk', ctx({ animTime: 0.1 }), { ...REST_POSE }).mouth).toBeGreaterThan(0.5);
   });
@@ -214,7 +220,73 @@ describe('animation math', () => {
 
   it('blink curve closes then reopens', () => {
     expect(blinkAmount(-1)).toBe(0);
-    expect(blinkAmount(0.065)).toBeGreaterThan(0.9);
+    expect(blinkAmount(0.08)).toBeGreaterThan(0.9);
     expect(blinkAmount(0.5)).toBe(0);
+  });
+});
+
+describe('rig', () => {
+  const dressed = { ...EMPTY_OUTFIT, hat: 'outfit_hat_beanie', top: 'outfit_top_tee', bottom: 'outfit_bottom_shorts', shoes: 'outfit_shoes_sneakers', neck: 'outfit_acc_scarf', glasses: 'outfit_acc_glasses', back: 'outfit_acc_pack' };
+
+  it('merges a fully dressed character into a few draws within budget', () => {
+    const rig = new AvatarRig();
+    rig.dress(DEFAULT_LOOK, dressed);
+    const s = rig.stats();
+    // One solid mesh, the face, clear lenses; patterns need a canvas, which jsdom lacks.
+    expect(s.calls).toBeLessThanOrEqual(3);
+    expect(s.triangles).toBeGreaterThan(3000);
+    expect(s.triangles).toBeLessThan(11500);
+    rig.dispose();
+  });
+
+  it('every look option and hair style builds finite geometry with normalized weights', () => {
+    const rig = new AvatarRig();
+    const looks = [...AVATAR_STYLES.hair.map((hairStyle) => ({ ...DEFAULT_LOOK, hairStyle })), ...Object.entries(LOOK_OPTIONS).flatMap(([k, vs]) => vs.map((v) => ({ ...DEFAULT_LOOK, [k]: v })))];
+    for (const look of looks) {
+      rig.dress(look, dressed);
+      rig.root.traverse((o) => {
+        const g = (o as import('three').SkinnedMesh).geometry;
+        if (!g) return;
+        const p = g.getAttribute('position').array;
+        const w = g.getAttribute('skinWeight').array;
+        const label = `${look.hairStyle} ${look.build} ${look.faceShape}`;
+        expect(p.every(Number.isFinite), label).toBe(true);
+        for (let i = 0; i < w.length; i += 4) if (Math.abs(w[i] + w[i + 1] + w[i + 2] + w[i + 3] - 1) > 1e-3) throw new Error(`weights: ${label}`);
+      });
+      expect(rig.stats().triangles, look.hairStyle).toBeLessThan(17000);
+    }
+    rig.dispose();
+  }, 60_000);
+
+  it('taller looks raise the head; feet stay on the ground when the hips shift', () => {
+    const rig = new AvatarRig();
+    rig.dress({ ...DEFAULT_LOOK, height: 'short' }, EMPTY_OUTFIT);
+    const low = rig.headY;
+    rig.dress({ ...DEFAULT_LOOK, height: 'tall' }, EMPTY_OUTFIT);
+    expect(rig.headY).toBeGreaterThan(low + 0.05);
+    rig.applyPose({ ...REST_POSE, sway: 0.02 }, 0, 1 / 60);
+    expect(rig.bones.pelvis.position.x).toBeCloseTo(0.02);
+    expect(rig.bones.legL.rotation.z).not.toBe(REST_POSE.legSpread);
+    rig.dispose();
+  });
+
+  it('hats decide what happens to the hair', () => {
+    expect(hairModeFor(null)).toBe('free');
+    expect(hairModeFor(outfitVisual('hat', 'outfit_hat_beanie'))).toBe('flatten');
+    expect(hairFor('bun', 'hide')).toEqual([]);
+    // A hood never uncovers someone who is covered.
+    expect(hairFor('hijab', 'hide').length).toBeGreaterThan(0);
+    expect(hairFor('bun', 'flatten').length).toBeLessThan(hairFor('bun', 'free').length);
+    expect(hairFor('pigtails', 'flatten').some((p) => !p.top)).toBe(true);
+  });
+
+  it('picks the drawn expression', () => {
+    expect(eyesFor({ squint: 0 }, 0)).toBe(EYES.open);
+    expect(eyesFor({ squint: 0 }, 0.4)).toBe(EYES.half);
+    expect(eyesFor({ squint: 0 }, 1)).toBe(EYES.closed);
+    expect(eyesFor({ squint: 1 }, 1)).toBe(EYES.happy);
+    expect(mouthFor({ mouth: 0.1 }, true)).toBe(MOUTH.rest);
+    expect(mouthFor({ mouth: 0.5 }, true)).toBe(MOUTH.talk);
+    expect(mouthFor({ mouth: 0.9 }, false)).toBe(MOUTH.wide);
   });
 });

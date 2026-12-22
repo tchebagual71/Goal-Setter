@@ -6,7 +6,9 @@ and report the requested change in your summary.
 
 - Types: `src/core/types.ts`
 - Event bus: `src/core/events.ts` (`bus.on/once/emit`, typed by `GameEvents`)
-- Save system: `src/core/save.ts`
+- Save system: `src/core/save.ts` (§6), what a save leaves out: `src/core/compact.ts`, encodings of copies: `src/core/save-codec.ts`
+- Code splitting: `src/core/lazy.tsx` (`lazyComponent` for panels, `loadWhenIdle` for data the first frame does not need)
+- Test mode: `src/core/e2e.ts` (`E2E_MODE`; `?e2e` runs on its own database)
 - Time: `src/core/time.ts` (always use `now()`, `todayKey()`; never `Date.now()` in game logic)
 - RNG: `src/core/rng.ts` (`mulberry32`, `hashString`, `pick`, `weightedPick`, `defaultRng`)
 - Ids: `src/core/ids.ts` (`uid(prefix)`)
@@ -27,6 +29,7 @@ and report the requested change in your summary.
 | `src/world/**` | World | islands, camera, movement, collisions, day/night, seasons, travel, tool spots |
 | `src/avatar/**` | Avatar | player model, customization, outfits, wardrobe |
 | `src/villagers/**` | Villagers | NPC models & behavior, dialogue system, friendship, villager quests |
+| `src/seasons/**`, `src/content/seasons/**`, `src/content/items/festival.ts` | Seasons | festivals, traveling visitors, weekly Island Gazette, calendar |
 | `src/progression/**` | Progression | wallet, levels, unlock tree, shop, catalog, inventory, decorating, landmarks, gifts |
 | `src/ui/**` | UI | HUD, quest log, quick-add, task editor, goals, travel, settings, stats, onboarding, touch controls, panel host |
 | `src/juice/**` | Juice | audio engine, sfx, music, babble, haptics, particles, celebrations |
@@ -35,7 +38,9 @@ and report the requested change in your summary.
 **Rules**
 1. Only edit files in your folder. Tests live next to code as `*.test.ts(x)` in your folder.
 2. Import other modules **only through their `index.ts(x)`** public API (listed below). Never deep-import.
-   `src/core/**` and `src/content/**` may be imported freely (content via its index).
+   `src/core/**` and `src/content/**` may be imported freely (content via its index). `src/core` itself knows feature
+   modules only in its composition files (`App.tsx`, `main.tsx`, `integration.ts`, `test-hooks.ts`), and `src/content`
+   imports only core. `npm run lint` enforces all of this for shipped code; tests may reach for another module's seams.
 3. Side effects across modules go through the event bus. Direct calls are allowed only to the public
    actions listed here.
 4. No per-frame React state. Per-frame data lives in mutable objects (`playerRuntime`, refs) and `useFrame`.
@@ -103,7 +108,8 @@ interface QuestsState {
   reorderTask(id, toIndex): void;
   addGoal(draft: GoalDraft): Goal;                         // emits goal:added
   updateGoal(id, patch): void;
-  completeGoal(id): boolean;                               // player's explicit "build it": only for a ready goal; emits goal:completed
+  completeGoal(id, opts?: { habits?: 'keep' | 'end' }): boolean; // player's explicit "build it": only for a ready goal; emits goal:completed
+  putBackTasks(snapshots: Task[]): void;                   // re-adds deleted tasks as they were (undo for ended habits); emits task:added
   deleteGoal(id, deleteTasks: boolean): void;              // tasks detach (goalId=null) unless deleteTasks
 }
 // selectors (pure, take state):
@@ -112,7 +118,7 @@ export function selectTodayTasks(s, today?: DayKey): Task[]; // overdue + due to
 export function selectAnytimeTasks(s, today?: DayKey): Task[]; // open, no due date, not pinned for today
 export function isPinnedToday(task, today?): boolean;        // task.pinnedDay === today, or the sticky `pinned` flag
 export function isForToday(task, today?): boolean;
-export function isGoalReady(s, goalId): boolean;             // active, ≥ 1 step, every step done (derived, not stored)
+export function isGoalReady(s, goalId): boolean;             // active, ≥ 1 one-off step, every one-off step done (derived, not stored)
 export function selectReadyGoals(s): Goal[];
 export function snoozePatch(action: SnoozeAction, today?): TaskPatch; // 'pinToday' | 'unpinToday' | 'tomorrow' | 'nextWeek' | 'clearDate'
 export function selectUpcomingTasks(s, today?): Task[];
@@ -120,14 +126,17 @@ export function selectDoneTasks(s): Task[];
 export function selectOverdue(s, today?): Task[];
 export function isOverdue(task, today?): boolean;
 export function tasksCompletedOn(s, day: DayKey): number;
-export function goalProgress(s, goalId): { done: number; total: number };
+export function goalProgress(s, goalId): { done: number; total: number }; // one-off steps only
+export function isHabit(task): boolean;                      // repeats without an end date
+export function goalHabits(s, goalId): { open: Task[]; timesDone: number };
 export function selectStats(s): QuestStats; // { today, week, allTime, byCategory, goalsCompleted, bestStreak, currentStreak }
 export function nextDueDate(rec: Recurrence, fromDay: DayKey): DayKey;
 export { computeReward, DROP_CHANCE, BASE_REWARD } from './rewards';
 export function initQuests(): void;
 ```
 `computeReward(ctx: RewardContext, rng?: Rng): RewardBreakdown` where `RewardContext = { task, tasksTodayBefore,
-streakDaysAfter, isFirstOfDay, wasOverdue, completedSubtasks, dropTable: ItemDef[] }`.
+streakDaysAfter, isFirstOfDay, wasOverdue, completedSubtasks, dropTable: ItemDef[], repeatToday?: boolean }`.
+`tasksTodayBefore` leaves out same-day repeats. See "Gentle limits" in section 8.
 
 `completeTask` on a recurring task: marks this instance done, then creates the next open instance (same fields
 including `goalId` and `dueTime`, fresh subtasks unchecked, `dueDate = nextDueDate`), records `spawnedTaskId`.
@@ -176,22 +185,45 @@ Island travel emits `world:islandChanged`. Ground taps emit `world:groundTap` (d
 ```ts
 export const useAvatar: UseBoundStore<StoreApi<AvatarState>>;
 interface AvatarState {
-  look: AvatarLook;
-  equipped: EquippedOutfit;
+  look: AvatarLook;                      // name, colors and every LOOK_OPTIONS field (core/types.ts)
+  equipped: EquippedOutfit;              // by WearSlot
+  dyes: Record<ItemId, ItemDye>;         // { main?, accent? }; only colors that differ from the item's own
+  outfits: SavedOutfit[];                // { id, name, equipped, dyes }, at most 8
+  history: AvatarSnapshot[];             // undo steps, not saved
   setLook(patch: Partial<AvatarLook>): void;
-  equip(itemId: ItemId): void;           // slot derived from ItemDef.outfit.slot; emits avatar:outfitChanged
-  unequip(slot: OutfitSlot): void;
+  equip(itemId: ItemId): void;           // slot = wearSlotOf(item); must be owned; emits avatar:outfitChanged
+  unequip(slot: WearSlot): void;
+  dye(itemId: ItemId, dye: ItemDye | null): void;   // free; ignores parts the item does not declare
+  randomize(wardrobe?: readonly ItemId[]): void;    // look, plus clothes when owned ids are given
+  undo(): void;                          // look, clothes and dyes; not the name
+  saveOutfit(name?: string): boolean;    // false when full
+  overwriteOutfit(id: string): void; renameOutfit(id: string, name: string): void;
+  wearOutfit(id: string): void;          // skips pieces no longer owned
+  deleteOutfit(id: string): void;
 }
-export function Avatar(props: { look: AvatarLook; equipped: EquippedOutfit; anim: AvatarAnim; scale?: number }): JSX.Element; // r3f
+export function Avatar(props: { look: AvatarLook; equipped: EquippedOutfit; dyes?: Dyes; anim: AvatarAnim; scale?: number; stage?: 'world' | 'studio' }): JSX.Element; // r3f
 export function PlayerAvatar(): JSX.Element;     // r3f; reads stores + playerRuntime for walk/run/idle, cheers on task:completed
-export function AvatarPreview(props: { look?: AvatarLook; equipped?: EquippedOutfit; size?: number; anim?: AvatarAnim }): JSX.Element; // DOM: own small <Canvas>, used by wardrobe + onboarding
-export function CharacterCreator(props: { onDone(): void }): JSX.Element; // DOM: name, skin, hair, colors (used by onboarding)
-export function WardrobePanel(): JSX.Element;    // Panel; owned outfit items by slot, equip/unequip, look tab
+export function AvatarPreview(props: { look?; equipped?; dyes?; size?: number; anim?: AvatarAnim; face?: boolean; onFaceChange?; turn?: number }): JSX.Element; // DOM: own <Canvas flat>; drag turns, pinch or wheel zooms
+export function CharacterCreator(props: { onDone(): void }): JSX.Element; // DOM: name and every look option (used by onboarding)
+export function WardrobePanel(): JSX.Element;    // Panel; wear, try on, dye, look, saved outfits
+export function ItemThumb(props: { itemId: ItemId; size?: number; dyes?: Dyes; fallback?: ReactNode }): JSX.Element; // DOM, lazy: picture from the real model; fallback until drawn and without WebGL
+export function wearSlotOf(item: ItemDef | undefined): WearSlot | null;
 export function isEquipped(itemId: ItemId): boolean;
 export const STARTER_OUTFIT: Partial<EquippedOutfit>;
 export function initAvatar(): void;
 ```
 Outfit items come from `progression` inventory (`useProgress.getState().inventory`) filtered to `ItemDef.outfit`.
+
+**Wear slots** (`WEAR_SLOTS`): `hat, top, dress, bottom, shoes, glasses, neck, back, held, accessory`. Shops and albums still group by
+the coarse `outfit.slot`; where a piece is worn comes from `outfit.wear`, or from slot + style when it is not set (`dress` and
+`overalls` styles are one-pieces; see `wear.ts`). A `dress` and a `top` replace each other. `outfit.legs: 'hide'` hides the bottom under a one-piece.
+`outfit.dye: { main?, accent? }` names the dyeable parts for the picker; `{}` means not dyeable; absent means both.
+
+**Rig** (`rig.ts`): one skeleton; all solid parts merge into one skinned mesh with vertex colors, plus one mesh per patterned
+garment, one for glass and one for the drawn face, so a character costs 2–5 draw calls. Parts (`parts.ts`, and wearable models from
+content) are authored in the *original* body dimensions; `bodySpace.ts` warps them to the current build and height. Anchors:
+`root, torso, head, armL, armR, legL, legR, handL, handR` (`hand*`: palm center, +Y up the arm, +Z forward). Each frame only moves
+bones and one face uniform: no React commits, no allocations. Wardrobe pictures come from one hidden shared renderer (`thumbs.tsx`).
 
 ### 4.4 Villagers — `src/villagers/index.tsx`
 
@@ -311,9 +343,11 @@ interface ProgressState {
   catalogMilestonesClaimed: number[];
   buy(itemId): boolean;                         // emits shop:purchased, item:acquired
   claimUnlock(nodeId): boolean;                 // emits unlock:claimed
-  placeItem(itemId, islandId, x, z, rot): PlacedItem | null;  // consumes inventory, emits item:placed
-  moveItem(uid, x, z, rot): boolean;
+  placeItem(itemId, place, x, z, rot, row?): PlacedPiece | null;  // consumes inventory, emits item:placed
+  moveItem(uid, x, z, rot, row?): boolean;       // small pieces standing on it ride along
   storeItem(uid): void;                          // back to inventory
+  storeAll(place): number;                       // everything placed there, back to inventory
+  toggleWish(itemId): void; focusWish(itemId): void; markBagSeen(): void; markShopSeen(): void;
 }
 export function grant(reward: RewardBundle, source): void;      // used internally for bus events
 export function levelForXp(xp: number): { level: number; into: number; needed: number };
@@ -324,14 +358,14 @@ export function isVillagerUnlocked(id: VillagerId): boolean;
 export function isLandmarkUnlocked(id: string): boolean;
 export function hasTool(kind: ToolKind): boolean;
 export function ownsItem(id: ItemId): boolean;                  // inventory > 0 or placed or equipped
-export function shopStock(day: DayKey): ItemDef[];              // deterministic daily picks
+export function shopStock(day: DayKey, island?: IslandId): ItemDef[]; // daily picks, deterministic per day and island (default: current)
 export function PlacedDecor(): JSX.Element;                     // r3f: placed items of current island + ghost preview in decorate mode
 export function Landmarks(): JSX.Element;                       // r3f: built landmarks of current island (+ construction sparkle)
 export function ShopPanel(): JSX.Element;
 export function CatalogPanel(): JSX.Element;
 export function InventoryPanel(): JSX.Element;                  // pick item → enters decorate mode
 export function StarTreePanel(): JSX.Element;
-export function DecorateToolbar(): JSX.Element;                 // DOM: rotate / store / done while decorating
+export function DecorateToolbar(): JSX.Element;                 // DOM: nudge / rotate / place / store, undo / redo / store all, home style, task shortcuts, done
 export function ItemIcon(props: { itemId: ItemId; size?: number }): JSX.Element; // DOM icon (SVG from model colors or outfit swatch)
 export function initProgression(): void;
 ```
@@ -410,6 +444,17 @@ decorations) have `sources: ['quest']` and price 0: they are in no shop, drop or
 from a friend. The validator accepts the `'quest'` source for catalog milestones and keepsakes only, and checks per
 villager: >= 3 lines per tier, three gift lines and the birthday keepsake line naming `{item}`, known tokens only,
 1–140 characters, no duplicate texts, no entries for unknown villagers.
+Wardrobe collection (`src/content/items/wardrobe*.ts`; tests in `wardrobe.test.ts`):
+```ts
+export function getWearableModel(id: ItemId): WearableModel | undefined; // own geometry; undefined = drawn from outfit.style
+export const WARDROBE_SETS: WardrobeSet[];                               // { id, name, blurb, islandId?, season?, itemIds }
+export function wardrobeSetOf(id: ItemId): WardrobeSet | undefined;
+export function wearableKind(id: ItemId): WearableKind | undefined;      // 'outerwear' | 'bag' | 'held' | ... finer than the wear slot
+```
+A `WearableModel` is plain data (content never imports three.js): `parts` of `{ shape, size, mat, anchor?, pos?, rot?, scl?, sym? }`
+in the avatar's authoring space, where `shape`/`size` are the avatar's `G.<shape>(...size)` helpers and `mat` is `main`,
+`accent`, a shared material name or a fixed hex color. `hair` says how headwear treats hair, `dye` labels the dyeable parts.
+`outfit.style` stays a valid built-in style as the fallback for icons. Ceilings per item: 2,600 triangles, 17 meshes.
 ID conventions: villagers `v_<name>`, items `<category>_<name>` (e.g. `furniture_mossy_armchair`, `outfit_hat_straw_sun`,
 `tool_net`, `collectible_glow_beetle`), landmarks `lm_<name>`, dialogue `d_<context>_<n>`, templates `q_<name>`.
 
@@ -418,7 +463,7 @@ ID conventions: villagers `v_<name>`, items `<category>_<name>` (e.g. `furniture
 ### Task completion
 1. UI: checkbox → `useQuests.getState().completeTask(id)`.
 2. Quests computes `RewardBreakdown` (base, bonuses, combo, streak, drop) → commits task + `CompletionRecord`
-   → emits `task:completed { task, record }`, then `streak:changed`. A goal whose steps are now all done becomes
+   → emits `task:completed { task, record }`, then `streak:changed`. A goal whose one-off steps are now all done becomes
    *ready* (`isGoalReady`); it completes only when the player confirms (see "Goal completion").
 3. Progression grants coins/stars/xp/items → may emit `level:up`, `unlock:available`, `gift:received`.
 4. Villagers: nearest villager reacts (bubble + hop); every tracked quest of today counts the completion (no accept
@@ -426,10 +471,12 @@ ID conventions: villagers `v_<name>`, items `<category>_<name>` (e.g. `furniture
 5. Avatar: player cheers. Juice: celebration card + confetti + sting + haptic. UI: toast with **Undo**.
 
 ### Goal completion
-All steps done → the goal is *ready* (derived; `Goal.status` stays `'active'`). The Goals UI shows "That's everything —
+All one-off steps done (ongoing habits do not count) → the goal is *ready* (derived; `Goal.status` stays `'active'`). The Goals UI shows "That's everything —
 build it!" and "Add more steps"; UI also toasts a pointer to it when the last step was finished elsewhere. Only
 `completeGoal(id)` emits `goal:completed { goal, reward }` (reward once per goal, zero afterwards) → progression
 grants + builds the landmark, juice plays the goal celebration. Adding or reopening a step simply un-readies it.
+With `{ habits: 'end' }` the open occurrences of the goal's habits are removed first (`task:deleted` each, then
+`goal:completed`); the default `'keep'` leaves them repeating. Undoing a habit never reopens a built goal.
 
 ### Undo
 `uncompleteTask(id)` → task back to open, record removed, spawned recurrence removed → `task:uncompleted
@@ -450,7 +497,10 @@ Dock → `travel` panel (UI) lists islands with lock state from progression → 
 
 ### Decorate
 Inventory panel → pick item → `useUI.setDecorating(true)` + progression's internal `placingItemId` → world ground
-taps (`world:groundTap`) move the ghost; toolbar Rotate / Place / Store / Done.
+taps (`world:groundTap`) move the ghost; toolbar Rotate / Place / Store / Done. The ghost is tinted green or red, and
+`PlacedDecor` slides the camera just enough to keep it above the toolbar. Undo / redo (last 30 changes, this session only)
+swap whole placement lists through `restorePlacements`, which moves pieces between room and bag and refuses when the
+bag no longer holds what is needed. The toolbar always carries "Add a task" and "Quests" so both stay within two taps.
 
 ## 6. Save slices
 
@@ -458,14 +508,53 @@ taps (`world:groundTap`) move the ghost; toolbar Rotate / Place / Store / Done.
 |-----|-------|----------|
 | `settings` | core | `Settings` |
 | `quests` | quests | tasks (optional `pinnedDay`), goals, completions (cap 5000, oldest trimmed but day counts kept in `dailyCounts`), streak |
-| `progression` | progression | wallet, inventory, discovered, claimedUnlocks, placed, landmarks, gift counters, home, blossoms |
-| `avatar` | avatar | look, equipped |
+| `progression` | progression | wallet, inventory, discovered, claimedUnlocks, placed, landmarks, gift counters, home, blossoms, and optional `setsClaimed`, `wishlist`, `bagNew`, `shopSeenStars` |
+| `avatar` | avatar | v2: look, equipped (by wear slot), dyes, outfits. v1 saves keep their look and clothes: new look fields get defaults, and each piece moves to its own wear slot (a dress from `top` to `dress`, a scarf from `accessory` to `neck`) |
 | `villagers` | villagers | quests, friendship, lastTalkDay, lastQuestDay, dailyOfferDay, milestones, birthdayQuestDay. Saves without `milestones` get the tiers their hearts already earned in one quiet batch on load. Old saves: `'offered'` quests load as `'active'`; today's quests are recounted from today's completions on load; a stored `declined` list is ignored |
+| `seasons` | seasons | v1: tokens, tokensEarned, since, seed, lines (by occurrence id), visits, diary, weekStart, issues, readIssue. A save without the slice gets `since` = a week ago when it has older completions, so its first gazette is about the week just gone. |
 | `world` | world | currentIsland, spots (day key + remaining spots) |
-| `ui` | ui | quest-log tab/filter/sort (`questLogSort`), onboarding step, quick-add due chip (`quickAddDue`), `pickTodayHandledDay`, dismissed hints |
+| `ui` | ui | quest-log tab/filter/sort (`questLogSort`), onboarding step and `onboardingTaskIds` (max 3; the old `onboardingTaskId` is read), quick-add due chip (`quickAddDue`), `pickTodayHandledDay`, dismissed hints |
 | `comfort` | ui | left-handed layout, reminders opt-in, welcome-back / morning-note / due-reminder "already shown" markers, backup-nudge counter, last export time |
 
 `hydrate(data, version)` must tolerate missing fields (merge onto defaults).
+
+**Versions and migrations.** Adding an optional field needs neither: `hydrate` fills in the default. When the shape of
+existing data changes, bump `version` and declare how to get there:
+
+```ts
+registerSlice<GardenV3>({
+  key: 'garden',
+  version: 3,
+  migrations: [
+    { from: 1, up: (d) => ({ ...(d as GardenV1), beds: [] }) },
+    { from: 2, up: (d) => toV3(d as GardenV2) }
+  ],
+  serialize, hydrate, reset, validate
+});
+```
+
+- Steps run in order, on load, import and restore, each from version `from` to `from + 1`. They must be ordered, without
+  gaps, and end at `version - 1`; anything else throws when the slice registers. Start the list at 1 for as long as
+  version 1 saves may exist (exports live forever).
+- A step gets its own copy of the data and may change it. It must be pure otherwise (no stores, no clock). Throw when the
+  data makes no sense.
+- With `migrations`, `validate` and `hydrate` see only the current shape. Without the field nothing changes: `hydrate`
+  gets the stored data and its version. A slice adopts the registry by adding `migrations: []` at its present version, or
+  the first step together with the first bump.
+- If a step fails while loading, the whole original save is copied to the quarantine. For `quests` and `progression` the
+  boot then stops with `SaveLoadError('migration-failed')` and the live save is left as it was; another slice starts fresh.
+  A failed import or restore changes nothing.
+- Data stored by a **higher** version than the registered one is refused everywhere and nothing is written, so never lower
+  a version. Slices this build does not know are carried along unchanged.
+
+**Compaction.** `COMPACTORS` in `src/core/compact.ts` may leave data out of a slice when it is written. Rule: nothing a
+player can see, search, count or undo. It relies on this contract of the quests module: a done task without a completion
+record that is not a step of an existing goal is shown nowhere and cannot be undone. Change that, and change
+`compactQuests` (and `save.size.test.ts`) with it.
+
+**Notices.** `setSaveNoticeListener` (wired to toasts in `main.tsx`) reports storage trouble once per episode.
+`getStorageStatus()` and `<StorageNotice/>` (`src/core/ui/StorageNotice.tsx`) are for Settings.
+`resetGame()` changes nothing if the promised backup cannot be stored (the player is told); `importSaveJson` throws.
 
 ## 7. E2E selectors (data-testid)
 
@@ -474,7 +563,8 @@ UI: `fab-add`, `quickadd-input`, `quickadd-submit`, `quickadd-size-S|M|L`, `quic
 (inside a row), `task-more` / `task-menu` / `task-menu-today|tomorrow|nextweek|clear|edit` (row quick menu),
 `today-anytime`, `today-anytime-all`, `today-clear`, `pick-today-card`, `pick-today-start|skip|confirm`,
 `pick-today-option` (+ `data-task-id`), `quickadd-due-today|tomorrow`, `goal-card` (+ `data-goal-id`,
-`data-state="active|ready|complete"`), `goal-ready`, `goal-build`, `goal-add-more`, `questlog-goals-ready`,
+`data-state="active|ready|complete"`), `goal-ready`, `goal-build`, `goal-add-more`, `goal-count`, `goal-habits`,
+`goal-habits-only`, `goal-habits-keep`, `goal-habits-end`, `questlog-goals-ready`,
 `quickadd-cat-<category>`, `quickadd-typed-due` / `task-editor-typed-due` (the typed-date chip; `data-due-date`,
 `data-due-time`; clicking removes it), `task-due` (a row's due chip), `task-menu-skip`, `task-editor-date`,
 `task-editor-time`, `task-editor-time-clear`, `task-editor-until`, `task-editor-skip`, `questlog-search`,
@@ -484,9 +574,11 @@ UI: `fab-add`, `quickadd-input`, `quickadd-submit`, `quickadd-size-S|M|L`, `quic
 `stats-heatmap-summary`, `heat-cell` (+ `data-day`, `data-count`, `data-level`),
 `stat-<label>` (e.g. `stat-coins-earned`), `toast-action` (any toast action other than Undo),
 `task-undo` (done rows), `next-up-check`, `toast-undo`, `hud-coins`, `hud-stars`, `hud-level`,
-`hud-streak`, `menu-btn`, `menu-<panelId>` (e.g. `menu-shop`, `menu-starTree`, `menu-travel`, `menu-wardrobe`,
-`menu-decorate`), `travel-island-<islandId>`, `onboarding`, `onboarding-next`, `onboarding-skip`, `action-btn`,
-`task-editor`, `task-editor-save`, `task-editor-title`, `settings-export`, `settings-import-input`, `settings-reset`,
+`hud-streak`, `menu-btn`, `menu-<panelId>` (e.g. `menu-shop`, `menu-starTree`, `menu-travel`, `menu-wardrobe`, `menu-seasons`,
+`menu-decorate`), `travel-island-<islandId>`, `onboarding` (+ `data-step` 0–5), `onboarding-next`, `onboarding-skip`,
+`onboarding-added` (a jotted-down task), `onboarding-check` (one per task), `onboarding-done`, `onboarding-undo`,
+`onboarding-island` (+ `data-stars-left`), `onboarding-home`, `onboarding-startree`, `action-btn`,
+`task-editor`, `task-editor-save`, `task-editor-title`, `task-editor-pin-today`, `task-editor-habit-hint`, `settings-replay`, `settings-export`, `settings-import-input`, `settings-reset`,
 `hud-claim` (+ `data-kind`, `data-count`), `joystick`, `welcome-back`, `welcome-close`, `welcome-today` (+ `data-count`),
 `welcome-streak` (+ `data-mood`), `welcome-bonus`, `welcome-claims`, `welcome-backup`, `welcome-backup-export`,
 `welcome-backup-later`, `welcome-open-quests`, `welcome-add`, `welcome-open-startree`, `welcome-open-bonus`,
@@ -494,8 +586,13 @@ UI: `fab-add`, `quickadd-input`, `quickadd-submit`, `quickadd-size-S|M|L`, `quic
 `settings-notifications-status`, `settings-install`, `settings-install-ios`, `settings-install-manual`,
 `settings-last-export`.
 Progression: `shop-panel`, `shop-buy-<itemId>`, `startree-panel`, `startree-claim-<nodeId>` (node ids contain `:`),
-`inventory-panel`, `inventory-item-<itemId>`, `catalog-panel`, `decorate-place`, `decorate-rotate`, `decorate-done`.
-Avatar: `wardrobe-panel`, `wardrobe-item-<itemId>`, `creator-name`, `creator-done`.
+`inventory-panel`, `inventory-item-<itemId>`, `catalog-panel`, `decorate-place`, `decorate-rotate`, `decorate-done`,
+`decorate-row`, `decorate-undo`, `decorate-redo`, `decorate-store-all`, `store-all-confirm`, `store-all-yes`,
+`decorate-quests`, `decorate-add-task`, `set-<setId>`, `wish-<itemId>`, `wish-strip`.
+Avatar: `wardrobe-panel`, `wardrobe-item-<itemId>` (owned), `wardrobe-locked-<itemId>`, `wardrobe-trying`, `wardrobe-dye`,
+`wardrobe-dye-part-main|accent`, `wardrobe-dye-<#hex>|auto|any`, `outfit-save`, `outfit-card`, `outfit-wear`, `outfit-name`, `outfit-delete`,
+`avatar-zoom`, `avatar-random`, `avatar-undo`, `creator-name`, `creator-done`, `creator-blush`, `creator-freckles`,
+`creator-<skin|haircolor|eyes|browcolor|blushcolor|cover>-<#hex>`, `creator-hair-<style>`, `creator-<look option>-<value>`.
 Villagers: `dialogue-box`, `dialogue-advance`, `dialogue-choice-<n>`, `vquests-panel`, `vquest-card` (+ `data-quest-id`,
 `data-status`), `vquest-progress` (inside a card, text `n/target`), `vquest-claim-<questId>`, `vquest-summary`,
 `vquest-summary-item` (+ `data-quest-id`, `data-status`), `villager-bubble`, `villager-emote` (+ `data-kind`
@@ -517,7 +614,7 @@ Recorded from module hand-backs; these are part of the contract.
 - Extra exports: `selectNextUp`, `selectGoalTasks`, `isDueToday`, `describeRecurrence`, `nextOccurrenceDue`, `comboMultiplier`, `dropChanceFor`, `pickDrop`, `RARITY_WEIGHTS`, `GOAL_COMPLETE_REWARD`.
 - Event order: complete → `task:completed`, `streak:changed`; later, on the player's confirmation (`completeGoal`), `goal:completed` (zero reward if already claimed). Undo → `task:uncompleted`, `streak:changed`, `goal:reopened` (only if the goal was complete).
 - `addTask`/`addGoal` throw on an empty trimmed title (UI blocks empty submits). Spawned recurrences do not emit `task:added`; they keep the goal link (so a goal with a repeating step is only ready once that series has ended or the step stops repeating). Deleting a goal's last open task makes the goal ready if ≥ 1 task is done (it no longer completes it).
-- **Goals never auto-complete.** "Ready" is derived (`isGoalReady`: active, ≥ 1 step, all done); `Goal.status` is still only `'active' | 'complete'`, so saves with completed goals load unchanged, and an old active goal whose steps are all done loads as ready.
+- **Goals never auto-complete.** "Ready" is derived (`isGoalReady`: active, ≥ 1 one-off step, all of those done); `Goal.status` is still only `'active' | 'complete'`, so saves with completed goals load unchanged, and an old active goal whose steps are all done loads as ready.
 - **Today vs Anytime.** `Task.pinnedDay?: DayKey | null` (also on `TaskDraft`) pins a task for one local day; `updateTask(id, { pinnedDay: null })` clears it (the key is removed). A pin for any other day is ignored by every selector: it lapses silently. Today = overdue + due today + `pinnedDay === today` + sticky `pinned`; undated tasks that are not pinned for today are Anytime. `selectNextUp` falls back to the first Anytime task when Today is empty, so the HUD chip always offers a one-tap completion. A recurring task's next occurrence never inherits `pinnedDay`.
 - Goal rewards travel only in `goal:completed.reward` (never also via `reward:grant`).
 
@@ -526,13 +623,14 @@ Recorded from module hand-backs; these are part of the contract.
 - While `useVillagers.talkingTo` is set the world does not consume `inputState.interact`; the dialogue resets it.
 - Huts sit behind `villagerSpots[0..2]`. Extra exports: `BlobShadow`, `travelTo`. The player's blob shadow is drawn by the avatar.
 
-**Avatar** — extra exports: `OutfitIcon`, `OutfitItemIcon`, `HairIcon`, `LookPickers`, `NameField`, `patternMaterial`, `slotForItemId`, `starterOutfit`, `outfitVisual`, `AvatarController`.
+**Avatar** — see `src/avatar/index.tsx`.
 
 **Villagers (friendship, birthdays, goal built)** — `VillagersState` adds `milestones`, `birthdayQuestDay`, `party`; index adds `isBestFriend`, `heartsOf`, `bondProgress`, `bondText`, `isBirthdayOn`, `isBirthdayQuest`, `nextBirthday`, `upcomingBirthdays`, `birthdayLabel` and types `MilestoneGift`, `BondProgress`, `UpcomingBirthday`. `VillagerModel` takes `party?: boolean` (party hat). `VillagerQuestsPanel` reads `useUI().params.tab === 'friends'` to open on the Friends tab. `reactionContext(record)` lost its second argument; the `completedGoals` path in `init.ts` is gone. No new bus events: milestones use `reward:grant` + `gift:received`, the birthday quest uses the `villagerQuest:*` events. Content index adds the friendship exports listed in 4.8 and `validateContent(pack, social)`.
 
 **Villagers** — `VillagersState` adds `choose(choice)`, `refreshDaily()`, `syncQuests()`, `dailyOfferDay`. Removed with the accept step: `acceptQuest`, `declineQuest`, `declined`, dialogue choice actions `acceptQuest` / `declineQuest` (`DialogueChoice.action` is `'claimQuest' | 'close' | 'more'`) and test id `vquest-accept-<questId>`. Quest template copy: counted nouns are written in the plural and `{hour}` without a clock suffix; `fillQuestText` makes them agree with the count and formats the time.
 
 **Progression** — extra exports: `useDecor`, `buyBlocker`, `nextUnlock`, `getUnlockNode`, `isToolUnlocked`, `discoveredCount`, `landmarkPosition`, `xpToNext`, `totalXpForLevel`, `GrantSource`. Level rewards are paid once per level (`levelRewardedUpTo`). Unlock nodes may cost more than 190★ (v_orbin at 200★).
+Furnishing exports: `wishGoal` (a stable store selector: `useProgress(wishGoal)` → `{ item, coinsToGo, starsToGo } | null`), `canWish`, `homeExterior`, `HOME_ROOF_STYLES`, `HOME_DOOR_STYLES`, `setProgressList`, `setReward`.
 
 **Juice** — extra exports: `confettiRain`, `sparkleAt`, `triggerWorldBurst`, `useCelebration`, `dismissCelebration`, `HapticPattern`. Juice plays `add`, `open`, `equip`, `place` and purchase feedback from events; modules must not also emit `ui:sfx` for those. Cost-0 unlocks get no celebration.
 
@@ -553,9 +651,13 @@ Recorded from module hand-backs; these are part of the contract.
   `src/quests/parseDue.ts`. It reads one date / time phrase at the end of a title, else at the start: today, tonight,
   tomorrow, weekday names (next occurrence after today; abbreviations need a lead-in or a time), "next week",
   "in N days/weeks", "on the 14th", "Jan 5" / "5 Jan" (+ year), ISO dates, and times (3pm, 3:30pm, 15:00, "at 9:30",
-  "at noon"); date and time combine in either order; a time alone is today, or tomorrow once it has passed. It is
+  "at noon"); a date can be followed by a part of the day (morning 9:00, afternoon 14:00, evening 18:00, night 20:00; a
+  typed time wins, "Friday evening at 7:30" is 19:30); date and time combine in either order; a time alone is today, or tomorrow once it has passed. It is
   conservative by design (names such as "Friday Night Lights", "Black Friday", "May flowers", "John 3:16", bare
-  numbers and a leading bare weekday are left alone). The UI (`TypedDue.tsx`, quick-add and the editor's name field)
+  numbers and a leading bare weekday are left alone). A bare `H:MM` with nothing beside it ("Standup 10:30") counts only
+  as the last word, right after a plain word, from 8:00 to 12:45 on a quarter hour, and never after a word from
+  `BARE_TIME_STOP_BEFORE` (scripture books, ratio / version / score words, evening words with no am / pm to go by), in a
+  "Read …" title, or when the title names a day elsewhere. The UI (`TypedDue.tsx`, quick-add and the editor's name field)
   never applies a parse silently: it shows a removable chip ("Tomorrow · 3:00 pm ✕"); kept → the phrase is stripped
   from the title and the date/time are set; removed → the words stay and nothing is set. In the editor the chip is
   only offered for a new quest or after the name was edited, and picking a date/time by hand takes over from it.
@@ -575,9 +677,22 @@ Recorded from module hand-backs; these are part of the contract.
   it returns the previous task, and `restoreTask(snapshot)` puts it back (the toast's "Put back"). It returns null
   when there is no later occurrence. `hasNextOccurrence(task, today)`; `nextOccurrenceDue` returns null past
   `recurrence.until`. `buildSpawn` returns `Task | null` and keeps `goalId` and `dueTime`.
-- **Categories unchanged**: quick-add now shows Home as the selected category instead of applying it invisibly. A
-  neutral "Other" was not added: `TaskCategory` is a closed union used as `Record<TaskCategory, …>` in
-  `src/villagers/logic/quests.ts` and needs a `--cat-*` colour in the core theme, so it is a cross-module change.
+- **"Other" category**: `TaskCategory` includes `'other'` (last in `TASK_CATEGORIES`, colour `--cat-other`). It is
+  `DEFAULT_CATEGORY`: new tasks, and loaded ones without a readable category, file there; tasks that have a category keep
+  it. Quick-add shows it first and selected. Villagers never ask for it: `templateWeight` is 0 for any template that
+  would. Anything keyed by `Record<TaskCategory, …>` needs an entry for it.
+- **Ongoing habits**: a goal step that repeats without an end date (`isHabit`) is not a step to finish. `goalProgress`,
+  `isGoalReady` and the done list skip it; the goal card lists habits under their own heading with how often they were
+  done. A series with an end date stays an ordinary step. A goal made only of habits is never ready, and its card says so
+  and offers a one-time step (`goal-habits-only`). When building, the player picks "Keep going" or "End with the goal"; the
+  toast after ending offers "Keep going", which calls `putBackTasks`.
+- **Gentle limits** (`rewards.ts`; no new types or events): (1) an occurrence that was spawned by a completion of the same
+  day is a repeat: its record is kept and counted in `dailyCounts`, but the reward is all zeros (`isUnpaidRepeat`), nothing
+  is rolled, and it does not move the combo or the star count. It is recognised from today's records (`spawnedTaskId`),
+  so it survives a reload. (2) From the 16th paid completion of a day (`STAR_TASKS_PER_DAY` = 15) stars are 0; coins, XP
+  and drops are unchanged. Goal completion stars are not affected. Both are decided before the record is written, so undo
+  takes back exactly what was given. The celebration shows a zero-value bonus line and UI toasts a note. Progression's
+  gift roll still counts every completion, repeats included.
 
 **UI (quest log)** — the Today tab lists Today, then previews up to 5 Anytime rows (`ANYTIME_PREVIEW`; "See all" opens the Anytime tab) so any task is still completable in two taps. When Today is empty and Anytime is not, a "Pick up to 3 for today?" card is offered; picking or "Not today" stores `pickTodayHandledDay` and it is not shown again that day. The quest-log badge and the Today tab count are Today only. Task rows have a "more" button (also long-press / context menu) opening an inline `role="menu"`: Today / Not today, Tomorrow, Next week, Clear date, Edit; each move toasts with "Put back". Quick-add has exclusive "Due today" / "Tomorrow" chips (`quickAddDue`, replacing the boolean `quickAddToday`). Stats "Coins earned" = task rewards + goal rewards + level-up coins, floored at the wallet balance (progression exposes no lifetime-coins figure yet).
 
@@ -602,6 +717,25 @@ Recorded from module hand-backs; these are part of the contract.
   (and need the finished home); outdoor is garden-only; plant and wall go in both. `PlacementProblem` adds `'wrongPlace'`
   and `'doorway'` (the two cells inside the door stay free). Room cells: x `−size/2 … size/2−1`, z `−(size−1) … 0`, door
   wall at z = +0.5. On load, indoor pieces found on islands are returned to the inventory once (toast).
+- **Layers** (`progression/mount.ts`, `mountIn(item, place)`): `rug` pieces (rugs, paths) only mind each other and never
+  block walking; `floor` pieces stand on them; `small` pieces take a free floor cell or a cell of a piece with a clear
+  top (`surfaceAt`); `wall` pieces hang at home and stand on their feet in a garden. The height a small piece stands at is
+  derived, never saved. Placement metadata lives in `content/items/furnish*.ts` (`furnishMeta`); items without it get a
+  mount from their model's bounds.
+- **Walls** (`progression/walls.ts`): a hung piece is a normal `PlacedItem`: `rot` 0 / 1 / 3 = back / left / right wall,
+  `(x, z)` = the room cell in front of it, plus `row: 0` when it is on the lower of the two rows. `PlacementProblem` adds
+  `'needsWall'`, `'window'` (a window or built-in lamp is there) and `'lowWall'` (side walls step down toward the front).
+  The geometry **mirrors `world/scene/HomeInterior.tsx`**: change wall steps, windows or lamps there and here together.
+  `settleWallPieces()` runs on load, import and room upgrades: it keeps what fits, re-hangs the rest at the nearest free
+  slot and bags what no wall has room for.
+- **Outside colors**: `home.roof` / `home.door` (optional) index `HOME_ROOF_STYLES` / `HOME_DOOR_STYLES`;
+  `homeExterior()` returns `{ roof, door }` colors and falls back to today's wallpaper-derived ones. The picker stays
+  hidden behind `HOME_EXTERIOR_READY` until `world/scene/HomePlot.tsx` reads `homeExterior()`.
+- **Sets** (`progression/sets.ts`): the 15 `FURNISH_SETS` and the 19 `WARDROBE_SETS`. Finding every piece pays 8% of the
+  set's price once (50–300 coins, `setsClaimed`); undo never pays it twice.
+- **Icons**: `ItemIcon` draws wearables with the avatar's `ItemThumb` (flat outline until ready or without WebGL).
+  The Outfits tab filters by `wearSlotOf`. Festival items (`source: 'quest'`, price 0) are never sold or pinned; the
+  catalog shows `eventItemHint(id)` for them.
 - **World**: `useWorld().location` (saved in the world slice), `enterHome()`, `exitHome()`, `homeDoorFront(home)`,
   `HOME_ISLAND`. `NearbyTarget` adds `{ kind: 'home', action: 'enter' | 'exit' | 'progress' }`. Indoors the world renders
   `HomeInterior` instead of the island, daily spots, water sparkles and season particles; villagers and landmarks render
@@ -665,7 +799,9 @@ Owner: UI (`src/ui/WelcomeBack.tsx`, `welcome.ts`, `reminders.ts`, `launch.ts`, 
   `selectTodayTasks` / `selectAnytimeTasks` / `streak` (quests), `selectTrackedQuests` (villagers),
   `availableUnlocks` (progression, includes Star Blossom stand-ins). Streak wording comes from `streakLine()` (moods
   `new | fresh | going | counted | grace`; `grace` = the banked grace day is what keeps the streak alive today).
-  Positions itself under the HUD's measured bottom edge (`--wb-top`). The slide-in is off with reduced motion.
+  Positions itself under the HUD's measured bottom edge (`--wb-top`, kept up to date with a `ResizeObserver`) and ends above
+  the touch zoom button (214 px from the bottom); at ≤ 600 px height it stands beside that button instead, down to the
+  joystick's top edge, and leaves out the third button. The slide-in is off with reduced motion.
 - **Backup nudge**: a row inside the welcome card (`welcome-backup`, buttons `welcome-backup-export` /
   `welcome-backup-later`) when `playDaysSinceBackup >= 14` and the save has real content (`hasRealContent`: ≥ 5 tasks,
   ≥ 3 completions or a goal). A play day is counted once per new local day opened with real content. Showing the
@@ -695,9 +831,9 @@ Owner: UI (`src/ui/WelcomeBack.tsx`, `welcome.ts`, `reminders.ts`, `launch.ts`, 
   `?add` → quick-add; `?quests` → quest log; any of `title` / `text` / `url` → quick-add with the field prefilled
   (text, else title, else link; whitespace collapsed; 120 chars). The keys are then removed with
   `history.replaceState` (other parameters such as `?e2e` stay). During onboarding the shortcuts are ignored and
-  shared text is kept until onboarding finishes. **Requested contract**: the quick-add form has no prefill input, so
-  the title is set through the field's native value setter + an `input` event; a `useUILocal.quickAddDraft` consumed
-  by `QuickAddForm` would be cleaner.
+  shared text is kept until onboarding finishes. The text goes through
+  `useUILocal.quickAddDraft` (`{ title, size?, category? }`, set with `setQuickAddDraft`), which the quick-add sheet takes
+  as soon as it is open; forms embedded elsewhere ignore it.
 - **Install help** (Settings → Install): `captureInstallPrompt()` holds `beforeinstallprompt` from module load;
   `installState()` is `installed` (display-mode standalone / `navigator.standalone` / `appinstalled`: section hidden),
   `prompt` (button `settings-install`), `ios` (`settings-install-ios`: Share → Add to Home Screen) or `manual`
@@ -718,3 +854,53 @@ Owner: UI (`src/ui/WelcomeBack.tsx`, `welcome.ts`, `reminders.ts`, `launch.ts`, 
   level change (button, key, wheel, pinch). The existing Vibration switch (`settings-haptics`, now under
   Settings → Controls) governs all of it.
 
+### Seasons (festivals, visitors, gazette, calendar)
+
+Module `src/seasons` (public: `src/seasons/index.ts`), content in `src/content/seasons/**` and
+`src/content/items/festival.ts` (60 items: 6 per festival, 2 per traveler). All dates are local day keys; seasons come
+from `core/time.seasonOf` with `settings.hemisphere`, so everything shifts by itself in the south.
+
+```ts
+export function initSeasons(): void;                     // after initWorld(), before the save loads
+export const useSeasons: UseBoundStore<SeasonsState>;    // refresh, claimStep, exchange, buyFromVisitor, tradeWithVisitor, claimVisitorQuest, setWeekStart, markGazetteRead
+export function SeasonsScene(): JSX.Element;             // r3f, inside WorldScene: plaza dressing (2 draw calls) + today's visitor
+export const SeasonsPanel;                               // panel 'seasons', params.tab: festival | calendar | gazette | visitor
+export function SeasonsHudChip(): JSX.Element | null;    // for .hud-chips; nothing on ordinary days
+export function SeasonsWelcomeRow(p: { onOpen?: () => void }): JSX.Element | null; // for .wb-body of the welcome-back card
+export function seasonsBadgeCount(s): number;            // steps to collect + unread gazette + visitor thank-you
+export function openSeasons(tab?): void;
+export function currentFestival(day?), nextFestivals(day?, limit?), visitToday(s, day?), unreadIssue(s);
+```
+
+- **Festivals**: `FestivalDef.season` + `startOffset` (days after the season's first day) + `days` (7). An occurrence
+  is `festivalId:startDay`; it may cross a year end. At most one is on at a time (tested for 2024 to 2032, both
+  hemispheres).
+- **Steps are derived, never counted up**: progress = the completion log limited to the festival's days, without unpaid
+  same-day repeats (`isUnpaidRepeat`). Undo therefore reopens an uncollected step exactly; a collected step stays
+  collected and its tokens are never taken back (same contract as villager quests). Finished steps that were not
+  collected are paid out once on the first refresh after the festival (`settled`).
+- **Tokens** are one currency for all festivals and never expire. `exchange(itemId)` works only for the festival that
+  is on; outfits once, other pieces as often as wanted. Festival items have source `quest` and price 0, so no shop,
+  drop, gift or level reward can hand them out; `validateContent` accepts them through `eventItemIds()`.
+  `eventItemHint(id)` gives a "where from" line for the catalog.
+- **Visitors**: `visitorOn(day, seed, since)` is pure: two days in seven, never two running, not in a save's first
+  3 days. The offer is fixed and saved the first time a day is seen (`visits`). A finished visitor quest that was not
+  collected is delivered on the next refresh. Visitors have ids `guest_*`, are **not** in `CONTENT.villagers` and have
+  no friendship; they talk through `useVillagers.startGuestTalk` and `setGuestTalkHandler` (villagers `startTalk(id)` asks
+  the handler for ids that are not residents). Buying mirrors the shop's bookkeeping in `src/seasons/env.ts`
+  (`spendCoins`), because progression has no public spend action.
+- **Villagers hooks** (additive): `setFestivalGreeter(fn)`, `setGuestTalkHandler(fn)`, `onFriendshipMilestone(fn)`,
+  `useVillagers.startGuestTalk({ def, subtitle, lines, choices })`, `DialogueState.guest`, choice action `'guest'`.
+  A festival greeting opens the first chat of the day (later ones 35 % of the time); a birthday comes first.
+- **Gazette**: `dueIssue(lastTo, since, today, weekStart)`: due on the week start or the next open after it, at least
+  3 days long, one issue for a longer absence. An issue is a snapshot and never changes. The in-between record is
+  `diary` (from `item:acquired`, `unlock:claimed`, `level:up`, friendship milestones, tokens); undoing a task removes
+  its item drops from it.
+- **Notices**: one toast per load or day change at most, none during onboarding or on a save's first day.
+- **Test ids**: `panel-seasons`, `seasons-festival|calendar|gazette|visitor`, `festival-banner[data-festival]`,
+  `festival-step[data-step][data-state=open|done|claimed]`, `festival-collect`, `festival-tokens[data-tokens]`,
+  `festival-item[data-item]`, `festival-exchange`, `festival-returns`, `festival-year`, `calendar-prev|next`,
+  `calendar-day[data-day]`, `calendar-details`, `calendar-task`, `gazette-issue[data-issue]`, `gazette-moment[data-kind]`,
+  `gazette-categories|items|ahead|empty`, `gazette-older|newer|archive|weekday`, `visitor-buy|claim|pick|done`,
+  `visitor-trade[data-item]`, `visitor-badge`, `hud-seasons[data-kind=collect|gazette|visitor|festival]`,
+  `welcome-seasons`, `dialogue-guest`, `menu-seasons`.

@@ -71,11 +71,24 @@ export function tasksCompletedOn(s: Pick<QuestsData, 'dailyCounts'>, day: DayKey
   return s.dailyCounts[day] ?? 0;
 }
 
+/** An endlessly repeating task. In a goal it is an "ongoing habit", not a step to finish. A series with an end date is not. */
+export function isHabit(task: Pick<Task, 'recurrence'>): boolean {
+  return task.recurrence !== null && !task.recurrence.until;
+}
+
+/** The ongoing habits of a goal: open occurrences in manual order, and how often habits of this goal were done so far. */
+export function goalHabits(s: TasksOnly, goalId: string): { open: Task[]; timesDone: number } {
+  const habits = s.tasks.filter((t) => t.goalId === goalId && isHabit(t));
+  const open = habits.filter((t) => t.status === 'open').sort(byOrder);
+  return { open, timesDone: habits.length - open.length };
+}
+
+/** One-off steps done / in total. Ongoing habits are counted separately (`goalHabits`). */
 export function goalProgress(s: TasksOnly, goalId: string): { done: number; total: number } {
   let done = 0;
   let total = 0;
   for (const t of s.tasks) {
-    if (t.goalId !== goalId) continue;
+    if (t.goalId !== goalId || isHabit(t)) continue;
     total++;
     if (t.status === 'done') done++;
   }
@@ -114,7 +127,8 @@ export function selectNextUp(s: TasksOnly, today: DayKey = todayKey()): Task | n
 }
 
 /**
- * A goal is "ready" when it is still active, has at least one step and every step is done.
+ * A goal is "ready" when it is still active, has at least one one-off step and every one-off step is done.
+ * Ongoing habits never hold it back (and never make it ready by themselves: there is nothing to finish).
  * It stays ready until the player confirms with `completeGoal` (or adds / reopens a step).
  */
 export function isGoalReady(s: Pick<QuestsData, 'tasks' | 'goals'>, goalId: string): boolean {

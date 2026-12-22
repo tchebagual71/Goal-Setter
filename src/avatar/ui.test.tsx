@@ -3,13 +3,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const prog = vi.hoisted(() => ({ owned: new Set<string>() }));
 
+vi.mock('../world', () => vi.importActual('../world/lighting'));
 vi.mock('../content', async () => {
   const f = await import('./test-fixtures');
-  return { getItem: (id: string) => f.FIXTURE_ITEMS[id], STARTER_OUTFIT_IDS: {} };
+  return { CONTENT: { items: Object.values(f.FIXTURE_ITEMS) }, getItem: (id: string) => f.FIXTURE_ITEMS[id], STARTER_OUTFIT_IDS: {} };
+});
+vi.mock('../content/items', async () => {
+  const f = await import('./test-fixtures');
+  return { ITEMS: Object.values(f.FIXTURE_ITEMS), getWearableModel: () => undefined };
 });
 vi.mock('../progression', async () => {
   const { create } = await import('zustand');
-  const useProgress = create<{ inventory: Record<string, number> }>(() => ({ inventory: {} }));
+  const useProgress = create<{ inventory: Record<string, number>; stars: number }>(() => ({ inventory: {}, stars: 0 }));
   return { useProgress, ownsItem: (id: string) => (useProgress.getState().inventory[id] ?? 0) > 0 || prog.owned.has(id) };
 });
 
@@ -19,11 +24,12 @@ import { useSettings } from '../core/settings';
 import { CharacterCreator } from './CharacterCreator';
 import { DEFAULT_LOOK, EMPTY_OUTFIT } from './looks';
 import { useAvatar } from './store';
-import { ownedOutfitsBySlot, WardrobePanel } from './WardrobePanel';
+import { FIXTURE_ITEMS } from './test-fixtures';
+import { howToGet, lockedOutfitsBySlot, ownedOutfitsBySlot, WardrobePanel } from './WardrobePanel';
 
 describe('wardrobe', () => {
   beforeEach(() => {
-    useAvatar.setState({ look: { ...DEFAULT_LOOK }, equipped: { ...EMPTY_OUTFIT } });
+    useAvatar.setState({ look: { ...DEFAULT_LOOK }, equipped: { ...EMPTY_OUTFIT }, dyes: {}, outfits: [], history: [] });
     useProgress.setState({ inventory: { outfit_hat_beanie: 1, outfit_hat_cap: 1, outfit_acc_scarf: 1, furniture_chair: 2, outfit_top_tee: 0 } });
   });
   afterEach(cleanup);
@@ -53,7 +59,46 @@ describe('wardrobe', () => {
     expect(screen.getByText(/Finish your real tasks/)).toBeTruthy();
     fireEvent.click(screen.getByRole('tab', { name: 'Look' }));
     expect(screen.getByTestId('creator-name')).toBeTruthy();
-    expect(screen.getAllByRole('radiogroup').length).toBe(4);
+    expect(screen.getByRole('radiogroup', { name: 'Skin tone' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: 'Hair' }));
+    fireEvent.click(screen.getByTestId('creator-hair-locs'));
+    expect(useAvatar.getState().look.hairStyle).toBe('locs');
+    fireEvent.click(screen.getByTestId('avatar-undo'));
+    expect(useAvatar.getState().look.hairStyle).toBe(DEFAULT_LOOK.hairStyle);
+  });
+
+  it('lists what is not owned with how to get it, and lets you try it on without wearing it', () => {
+    const owned = ownedOutfitsBySlot({ outfit_hat_cap: 1 }, EMPTY_OUTFIT);
+    expect(lockedOutfitsBySlot(Object.values(FIXTURE_ITEMS), owned).hat.map((i) => i.id)).toEqual(['outfit_hat_beanie', 'outfit_plain_hat']);
+    const item = FIXTURE_ITEMS.outfit_hat_cap;
+    expect(howToGet(item, 0)).toBe('10 coins');
+    expect(howToGet({ ...item, unlockStars: 40 }, 0)).toBe('Shop at 40★');
+    expect(howToGet({ ...item, price: 0, sources: ['gift'] }, 0)).toBe('A gift from a friend');
+    render(<WardrobePanel />);
+    fireEvent.click(screen.getByTestId('wardrobe-locked-outfit_plain_hat'));
+    expect(screen.getByTestId('wardrobe-trying').textContent).toContain('outfit plain hat');
+    expect(useAvatar.getState().equipped.hat).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+    expect(screen.queryByTestId('wardrobe-trying')).toBeNull();
+  });
+
+  it('dyes the worn piece and saves outfits', () => {
+    render(<WardrobePanel />);
+    expect(screen.queryByTestId('wardrobe-dye')).toBeNull();
+    fireEvent.click(screen.getByTestId('wardrobe-item-outfit_hat_cap'));
+    fireEvent.click(screen.getByTestId('wardrobe-dye-part-accent'));
+    fireEvent.click(screen.getByRole('radio', { name: 'Navy' }));
+    expect(useAvatar.getState().dyes.outfit_hat_cap).toEqual({ accent: '#3d5a8c' });
+    fireEvent.click(screen.getByRole('radio', { name: 'As it came' }));
+    expect(useAvatar.getState().dyes).toEqual({});
+    fireEvent.click(screen.getByRole('tab', { name: 'Outfits' }));
+    fireEvent.click(screen.getByTestId('outfit-save'));
+    expect(useAvatar.getState().outfits).toHaveLength(1);
+    const del = screen.getByTestId('outfit-delete');
+    fireEvent.click(del);
+    expect(useAvatar.getState().outfits).toHaveLength(1);
+    fireEvent.click(del);
+    expect(useAvatar.getState().outfits).toHaveLength(0);
   });
 });
 
@@ -73,6 +118,7 @@ describe('character creator', () => {
     fireEvent.blur(name);
     expect(inputState.typing).toBe(false);
 
+    fireEvent.click(screen.getByRole('tab', { name: 'Hair' }));
     fireEvent.click(screen.getByTestId('creator-hair-curly'));
     expect(useAvatar.getState().look.hairStyle).toBe('curly');
     const curly = screen.getByTestId('creator-hair-curly');
@@ -80,7 +126,8 @@ describe('character creator', () => {
       curly.focus();
     });
     fireEvent.keyDown(curly, { key: 'ArrowRight' });
-    expect(useAvatar.getState().look.hairStyle).toBe('short');
+    expect(useAvatar.getState().look.hairStyle).toBe('coils');
+    fireEvent.click(screen.getByRole('tab', { name: 'Details' }));
     fireEvent.click(screen.getByTestId('creator-blush'));
     expect(useAvatar.getState().look.blush).toBe(false);
 

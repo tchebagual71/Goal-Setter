@@ -1,5 +1,5 @@
 import { expect, test } from './fixtures';
-import { dismissCelebrations, freshGame, readStore, taskRow, taskStatus } from './helpers';
+import { dismissCelebrations, freshGame, quickAdd, readStore, taskRow, taskStatus } from './helpers';
 
 interface T {
   id: string;
@@ -53,6 +53,31 @@ test('task editor: detailed recurring task with subtasks; completing spawns the 
   await expect.poll(() => taskStatus(page, task.id)).toBe('open');
   await expect.poll(async () => (await tasks()).length).toBe(1);
   expect(await readStore<number>(page, 'progress', 's.coins')).toBe(0);
+});
+
+test('task editor: "Do it today" pins an undated quest to Today for this day, and takes it off again', async ({ page }) => {
+  await freshGame(page, { fast: true });
+  await quickAdd(page, 'Oil the squeaky door');
+  const badge = page.getByTestId('btn-questlog').locator('.ui-badge');
+  await expect(badge).toHaveCount(0);
+  const toggle = async (expected: 'true' | 'false') => {
+    await page.locator('.hud-nextup__title').click();
+    const pin = page.getByTestId('task-editor-pin-today');
+    await pin.click();
+    await expect(pin).toHaveAttribute('aria-checked', expected);
+    expect((await pin.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    if (process.env.E2E_SHOTS) {
+      await pin.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: `${process.env.E2E_SHOTS}/editor-pin-${test.info().project.name}-${expected}.png` });
+    }
+    await page.getByTestId('task-editor-save').click();
+  };
+  await toggle('true');
+  await expect(badge).toContainText('1');
+  await expect(badge).toContainText('for today');
+  expect((await readStore<T[]>(page, 'quests', 's.tasks'))[0]!.dueDate).toBeNull();
+  await toggle('false');
+  await expect(badge).toHaveCount(0);
 });
 
 test('keyboard: N adds, Q opens the quest log, Escape dismisses the celebration', async ({ page }, info) => {

@@ -49,8 +49,15 @@ export interface PlacementCheck {
   selfCells?: ReadonlySet<string>;
 }
 
-/** 'wrongPlace': indoor piece in the garden (or the reverse); 'doorway': would block the home's door. */
-export type PlacementProblem = 'outside' | 'overlap' | 'blocked' | 'wrongPlace' | 'doorway' | null;
+/**
+ * 'wrongPlace': indoor piece in the garden (or the reverse); 'doorway': would block the home's door.
+ * Wall pieces add: 'needsWall' (not against a wall), 'window' (a window or built-in lamp is there) and
+ * 'lowWall' (the side wall is too low at that spot).
+ */
+export type PlacementProblem = 'outside' | 'overlap' | 'blocked' | 'wrongPlace' | 'doorway' | 'needsWall' | 'window' | 'lowWall' | null;
+
+/** A saved placement. `row: 0` = the lower wall row (absent = upper row, and always absent off the walls). */
+export type PlacedPiece = PlacedItem & { row?: 0 };
 
 export function placementProblem(c: PlacementCheck): PlacementProblem {
   const cells = footprintCells(c.footprint, c.x, c.z, c.rot);

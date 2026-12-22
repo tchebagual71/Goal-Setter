@@ -9,8 +9,10 @@ import type { Tokens } from './lines';
 
 export interface DialogueChoice {
   label: string;
-  action: 'claimQuest' | 'close' | 'more';
+  action: 'claimQuest' | 'close' | 'more' | 'guest';
   questId?: string;
+  /** 'guest' choices only (a traveler's chat, see `startGuestTalk`): runs after the chat has closed. */
+  run?: () => void;
 }
 
 export interface ConversationInput {
@@ -28,6 +30,8 @@ export interface ConversationInput {
   rng: Rng;
   /** The villager's own birthday greeting (already filled); the generic birthday line is used without it. */
   birthdayGreeting?: string | null;
+  /** A festival is on: the villager opens with this (already filled). A birthday comes first. */
+  festivalGreeting?: string | null;
   /** How the villager introduces their birthday quest (already filled). */
   birthdayWish?: string | null;
   /** A friendship milestone reached with this very chat: what the villager says, then what the player got. */
@@ -85,8 +89,12 @@ export function extraContext(input: Pick<ConversationInput, 'lastTalkDay' | 'tod
 
 export function buildConversation(input: ConversationInput, say: Say): Conversation {
   const steps: ConversationStep[] = [];
-  const open = openingContext(input);
-  steps.push({ context: open, text: open === 'birthday' && input.birthdayGreeting ? input.birthdayGreeting : say(open) });
+  if (input.festivalGreeting && !input.birthday) {
+    steps.push({ context: 'greeting', text: input.festivalGreeting });
+  } else {
+    const open = openingContext(input);
+    steps.push({ context: open, text: open === 'birthday' && input.birthdayGreeting ? input.birthdayGreeting : say(open) });
+  }
   for (const text of input.milestone ?? []) steps.push({ context: 'milestone', text });
   if (input.bond) steps.push({ context: 'friendship', text: input.bond });
   const extra = extraContext(input);

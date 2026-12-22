@@ -7,6 +7,7 @@ import { Suspense, useEffect, useMemo } from 'react';
 import { PlayerAvatar } from '../avatar';
 import { CelebrationOverlay, WorldEffects } from '../juice';
 import { Landmarks, PlacedDecor } from '../progression';
+import { SeasonsScene } from '../seasons';
 import { UIRoot } from '../ui';
 import { ErrorBoundary, WorldUnavailable } from './ErrorBoundary';
 import { prefetchLazyComponents } from './lazy';
@@ -47,6 +48,7 @@ export function App() {
               <Villagers />
               <PlacedDecor />
               <Landmarks />
+              <SeasonsScene />
               <WorldEffects />
             </WorldScene>
           </Suspense>

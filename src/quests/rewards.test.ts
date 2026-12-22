@@ -1,5 +1,6 @@
+import { describe, expect, it, vi } from 'vitest';
 import { mulberry32 } from '../core/rng';
-import { comboMultiplier, computeReward, dropChanceFor, GOAL_COMPLETE_REWARD, pickDrop, type RewardContext } from './rewards';
+import { comboMultiplier, computeReward, dropChanceFor, GOAL_COMPLETE_REWARD, isUnpaidRepeat, pickDrop, type RewardContext } from './rewards';
 import { makeItem, makeTask, scriptedRng } from './test-helpers';
 
 const NO_DROP = scriptedRng([0.99]);
@@ -30,6 +31,40 @@ describe('computeReward — base', () => {
     expect(r.xp).toBe(xp);
     expect(r.bonuses).toEqual([]);
     expect(r.comboMultiplier).toBe(1);
+  });
+});
+
+describe('computeReward — stars rest after 15', () => {
+  const nth = (n: number, over: Partial<RewardContext> = {}) => computeReward(ctx({ task: makeTask({ size: 'M' }), tasksTodayBefore: n - 1, ...over }), NO_DROP);
+
+  it('the 15th task still earns stars; from the 16th on only the stars change', () => {
+    expect(nth(15)).toMatchObject({ coins: 38, stars: 2, xp: 38 });
+    expect(nth(16)).toMatchObject({ coins: 38, stars: 0, xp: 38, comboMultiplier: 1.5, tasksToday: 16 });
+    expect(nth(40)).toMatchObject({ coins: 38, stars: 0, xp: 38 });
+  });
+
+  it('says so once, on the 16th, with a line that costs nothing', () => {
+    const line = (n: number) => nth(n).bonuses.filter((b) => b.label === 'Big day! Stars are resting');
+    expect(line(15)).toEqual([]);
+    expect(line(16)).toEqual([{ kind: 'combo', label: 'Big day! Stars are resting', coins: 0, stars: 0, xp: 0 }]);
+    expect(line(17)).toEqual([]);
+  });
+
+  it('other bonuses and drops carry on', () => {
+    const r = computeReward(
+      ctx({ task: makeTask({ goalId: 'g' }), tasksTodayBefore: 20, wasOverdue: true, completedSubtasks: 2, dropTable: [makeItem('decor_a', 'common')] }),
+      scriptedRng([0])
+    );
+    expect(r).toMatchObject({ coins: 15 + 10 + 4 + 5, stars: 0, xp: 15 + 5 + 5, items: ['decor_a'] });
+  });
+
+  it('a same-day repeat pays nothing, rolls nothing and does not move the combo', () => {
+    const rng = vi.fn(() => 0);
+    const r = computeReward(ctx({ repeatToday: true, tasksTodayBefore: 2, wasOverdue: true, dropTable: [makeItem('decor_a', 'common')] }), rng);
+    expect(r).toMatchObject({ coins: 0, stars: 0, xp: 0, items: [], drop: null, comboMultiplier: 1, tasksToday: 2 });
+    expect(rng).not.toHaveBeenCalled();
+    expect(isUnpaidRepeat(r)).toBe(true);
+    expect(isUnpaidRepeat(nth(30))).toBe(false);
   });
 });
 

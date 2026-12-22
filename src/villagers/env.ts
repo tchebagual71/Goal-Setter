@@ -36,6 +36,8 @@ export interface VillagerEnv {
   /** The keepsake a villager gives at a tier (0-based). */
   friendshipKeepsake: (def: VillagerDef, tier: number) => ItemId | undefined;
   birthdayLines: (id: VillagerId) => BirthdayLines | undefined;
+  /** The villager's greeting for a festival that is on today (template, not filled), or null. */
+  festivalGreeting: (def: VillagerDef) => string | null;
   /** Keepsakes handed out after a birthday party. */
   birthdayKeepsakes: () => readonly ItemId[];
   /** Friendship and birthday keepsakes (never random gifts). */
@@ -59,6 +61,13 @@ export interface VillagerEnv {
   random: () => number;
 }
 
+let festivalGreeter: ((def: VillagerDef) => string | null) | null = null;
+
+/** The seasons module tells villagers what to say during a festival (villagers never import it). */
+export function setFestivalGreeter(fn: ((def: VillagerDef) => string | null) | null): void {
+  festivalGreeter = fn;
+}
+
 let keepsakeCache: Set<ItemId> | null = null;
 
 const defaultEnv: VillagerEnv = {
@@ -70,6 +79,7 @@ const defaultEnv: VillagerEnv = {
   friendshipLines: (id) => friendshipLines(id),
   friendshipKeepsake: (def, tier) => friendshipKeepsake(def, tier),
   birthdayLines: (id) => birthdayLines(id),
+  festivalGreeting: (def) => festivalGreeter?.(def) ?? null,
   birthdayKeepsakes: () => SOCIAL.birthdayKeepsakes,
   isKeepsake: (id) => (keepsakeCache ??= keepsakeItemIds()).has(id),
   isOutfit: (id) => getItem(id)?.category === 'outfit',

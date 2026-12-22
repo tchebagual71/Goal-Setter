@@ -49,29 +49,6 @@ export function stripLaunchParams(search: string): string {
   return rest ? `?${rest}` : '';
 }
 
-/**
- * Put text into the open quick-add field as if it had been typed (the field is a controlled input, so the
- * value goes through the native setter and an `input` event). Falls back to the task editor's draft if the
- * field never appears.
- */
-function prefillQuickAdd(text: string, triesLeft = 40): void {
-  const input = document.querySelector<HTMLInputElement>('[data-testid="quickadd-input"]');
-  if (input) {
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-    if (setter) setter.call(input, text);
-    else input.value = text;
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-    input.focus({ preventScroll: true });
-    return;
-  }
-  if (triesLeft <= 0) {
-    useUILocal.getState().setEditorDraft({ title: text });
-    useUI.getState().openPanel('taskEditor');
-    return;
-  }
-  setTimeout(() => prefillQuickAdd(text, triesLeft - 1), 50);
-}
-
 /** Carry out an intent now (the player is past onboarding). */
 export function performLaunchIntent(intent: LaunchIntent): void {
   const ui = useUI.getState();
@@ -80,8 +57,8 @@ export function performLaunchIntent(intent: LaunchIntent): void {
     return;
   }
   useUILocal.getState().setMenu(false);
+  if (intent.text) useUILocal.getState().setQuickAddDraft({ title: intent.text });
   ui.setQuickAdd(true);
-  if (intent.text) prefillQuickAdd(intent.text);
 }
 
 let waiting: (() => void) | null = null;

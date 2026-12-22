@@ -7,20 +7,38 @@
  *  - Every write carries a revision checked inside the write transaction, so two tabs can't silently
  *    overwrite each other; tabs re-sync through a BroadcastChannel.
  *  - On pagehide the state is journaled synchronously to localStorage and recovered on the next boot.
+ *    A journal only wins over the IndexedDB save when it was built on top of it (see `chooseSource`).
  *  - Unreadable saves are quarantined (never overwritten blindly); imports are all-or-nothing.
- *  - Rotating backups before every import/reset/restore plus one automatic backup per day.
+ *  - Rotating backups before every import/reset/restore plus one automatic backup per day, gzipped and capped.
+ *  - Data from a newer version of the game (file or slice) is refused, and nothing is written.
+ *  - A failed write is retried, backups make room for the live save if storage is full, and the player is told once.
  *
  * Each module registers its slice once at import time via `registerSlice` and calls `markDirty()`
  * (or uses `persistStore` which subscribes a zustand store) whenever its persisted state changes.
  */
+import { COMPACTORS } from './compact';
+import { scoped } from './e2e';
 import { bus } from './events';
+import { gunzip, gzip, isPacked, pack, unpack } from './save-codec';
 import { SAVE_VERSION, type SaveFile } from './types';
+
+/** One step of a slice's migration path: turns data stored by version `from` into the shape of version `from + 1`. */
+export interface SliceMigration {
+  from: number;
+  /** Gets its own copy of the stored data (free to mutate it) and returns the upgraded data. Throw to refuse. */
+  up: (data: unknown) => unknown;
+}
 
 export interface SliceDef<T> {
   /** Unique key, e.g. 'quests', 'progression'. */
   key: string;
-  /** Bump when the slice's data shape changes; `migrate` receives the old version. */
+  /** Bump when the slice's data shape changes. Data stored by a higher version is refused. */
   version: number;
+  /**
+   * Opt-in upgrade path, oldest step first, without gaps, ending at `version - 1`. With it, `validate` and `hydrate`
+   * only ever see data in the current shape. Without it, `hydrate` gets the stored data and its version as is.
+   */
+  migrations?: readonly SliceMigration[];
   /** Snapshot persisted data (must be structured-clone/JSON safe). */
   serialize: () => T;
   /** Replace in-memory state with loaded data. */
@@ -37,7 +55,7 @@ let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let loaded = false;
 let suspend = 0;
 
-const DB_NAME = 'tidy-isles';
+const DB_NAME = scoped('tidy-isles');
 const STORE = 'saves';
 const KEY = 'main';
 const LEGACY_BACKUP_KEY = 'backup';
@@ -47,17 +65,29 @@ const CORRUPT_PREFIX = 'corrupt:';
 const MAX_BACKUPS = 5;
 const MAX_AUTO_BACKUPS = 3;
 const MAX_CORRUPT = 3;
-const JOURNAL_KEY = 'tidy-isles-journal';
-const LEGACY_FALLBACK_KEY = 'tidy-isles-fallback';
-const CHANNEL = 'tidy-isles-save';
+/** All backups together. The newest manual and the newest daily backup are kept even above it. */
+export const MAX_BACKUP_BYTES = 12 * 1024 * 1024;
+const JOURNAL_KEY = scoped('tidy-isles-journal');
+/** Journals longer than this are packed (localStorage holds about 5 million characters per site). */
+const JOURNAL_PLAIN_MAX = 2_400_000;
+const LEGACY_FALLBACK_KEY = scoped('tidy-isles-fallback');
+const CHANNEL = scoped('tidy-isles-save');
 /** Short debounce: a person's to-do list must hit disk almost immediately. */
 const AUTOSAVE_DELAY_MS = 150;
+/** Waits between attempts after a failed write (the last one repeats). */
+const RETRY_DELAYS_MS = [2_000, 10_000, 60_000];
+/** Slices a save is worthless without. */
+const REQUIRED_SLICES = ['quests', 'progression'];
 
 export function registerSlice<T>(def: SliceDef<T>): void {
-  if (slices.has(def.key)) {
-    // HMR re-registration replaces the old definition.
-    slices.delete(def.key);
-  }
+  const steps = def.migrations ?? [];
+  steps.forEach((m, i) => {
+    if (m.from !== def.version - steps.length + i) {
+      throw new Error(`Slice "${def.key}": migrations must be ordered, without gaps, and end at version ${def.version - 1}.`);
+    }
+  });
+  // HMR re-registration replaces the old definition.
+  slices.delete(def.key);
   slices.set(def.key, def as SliceDef<unknown>);
 }
 
@@ -67,7 +97,7 @@ export function getRegisteredSliceKeys(): string[] {
 
 /** Mark persisted state as changed; schedules a debounced autosave. No-op until the save is loaded. */
 export function markDirty(): void {
-  if (!loaded || suspend > 0) return;
+  if (!loaded || frozen || suspend > 0) return;
   dirty = true;
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
@@ -99,10 +129,14 @@ export function withoutAutosave(fn: () => void): void {
   }
 }
 
+/** Slices in the loaded save that this version does not know: carried along untouched, never dropped. */
+let foreign: SaveFile['slices'] = {};
+
 export function buildSaveFile(): SaveFile {
-  const out: SaveFile = { game: 'tidy-isles', version: SAVE_VERSION, savedAt: Date.now(), slices: {} };
+  const out: SaveFile = { game: 'tidy-isles', version: SAVE_VERSION, savedAt: Date.now(), slices: { ...foreign } };
   for (const s of slices.values()) {
-    out.slices[s.key] = { version: s.version, data: s.serialize() };
+    const data = s.serialize();
+    out.slices[s.key] = { version: s.version, data: COMPACTORS[s.key]?.(data) ?? data };
   }
   return out;
 }
@@ -121,47 +155,133 @@ function sliceAccepts(s: SliceDef<unknown>, data: unknown): boolean {
   return isPlainObject(data) && (!s.validate || s.validate(data));
 }
 
-/**
- * Apply a save file to all registered slices. Slices missing from the file are reset.
- * Returns the keys of slices whose data was present but rejected (they are reset).
- */
-export function applySaveFile(file: SaveFile): string[] {
+type Prepared =
+  | { kind: 'reset'; slice: SliceDef<unknown> }
+  | { kind: 'hydrate'; slice: SliceDef<unknown>; data: unknown; version: number }
+  | { kind: 'failed'; slice: SliceDef<unknown>; reason: 'newer' | 'migration' | 'shape' };
+
+/** Upgrade stored slice data to the current version. Throws if there is no path or a step fails. */
+function migrate(s: SliceDef<unknown>, steps: readonly SliceMigration[], stored: unknown, version: number): unknown {
+  if (version === s.version) return stored;
+  const first = steps.findIndex((m) => m.from === version);
+  if (first < 0) throw new Error(`No migration from version ${version}`);
+  let data: unknown = structuredClone(stored);
+  for (const m of steps.slice(first)) data = m.up(data);
+  return data;
+}
+
+function prepareSlice(s: SliceDef<unknown>, entry: unknown): Prepared {
+  if (entry === undefined || entry === null) return { kind: 'reset', slice: s };
+  if (!isPlainObject(entry)) return { kind: 'failed', slice: s, reason: 'shape' };
+  const version = typeof entry.version === 'number' ? entry.version : 1;
+  if (version > s.version) return { kind: 'failed', slice: s, reason: 'newer' };
+  let data = entry.data;
+  if (s.migrations) {
+    try {
+      data = migrate(s, s.migrations, data, version);
+    } catch (err) {
+      console.error(`[save] migration failed for slice "${s.key}"`, err);
+      return { kind: 'failed', slice: s, reason: 'migration' };
+    }
+  }
+  if (!sliceAccepts(s, data)) return { kind: 'failed', slice: s, reason: 'shape' };
+  return { kind: 'hydrate', slice: s, data, version: s.migrations ? s.version : version };
+}
+
+/** Migrate and validate every slice of a file. Touches no state. */
+function prepareFile(file: SaveFile): Prepared[] {
+  return [...slices.values()].map((s) => prepareSlice(s, file.slices[s.key]));
+}
+
+/** True if the file, or any slice this version knows, was written by a newer version. */
+function isFromNewerVersion(file: SaveFile): boolean {
+  if (file.version > SAVE_VERSION) return true;
+  for (const s of slices.values()) {
+    const entry: unknown = file.slices[s.key];
+    if (isPlainObject(entry) && typeof entry.version === 'number' && entry.version > s.version) return true;
+  }
+  return false;
+}
+
+function applyPrepared(file: SaveFile, prepared: Prepared[]): string[] {
   const failed: string[] = [];
+  foreign = {};
+  for (const [key, entry] of Object.entries(file.slices)) {
+    if (!slices.has(key) && isPlainObject(entry)) foreign[key] = entry;
+  }
   withoutAutosave(() => {
-    for (const s of slices.values()) {
-      const entry = file.slices[s.key];
-      if (!entry) {
-        s.reset();
-        continue;
+    for (const p of prepared) {
+      const s = p.slice;
+      if (p.kind === 'hydrate') {
+        try {
+          s.hydrate(p.data, p.version);
+          continue;
+        } catch (err) {
+          console.error(`[save] hydrate failed for slice "${s.key}"`, err);
+        }
       }
-      if (!isPlainObject(entry) || !sliceAccepts(s, entry.data)) {
-        failed.push(s.key);
-        s.reset();
-        continue;
-      }
-      try {
-        s.hydrate(entry.data, typeof entry.version === 'number' ? entry.version : 1);
-      } catch (err) {
-        console.error(`[save] hydrate failed for slice "${s.key}"`, err);
-        failed.push(s.key);
-        s.reset();
-      }
+      if (p.kind !== 'reset') failed.push(s.key);
+      s.reset();
     }
   });
   return failed;
 }
 
-/** Thrown by loadGame when the save could not be read. Nothing has been written; retrying is safe. */
+/**
+ * Apply a save file to all registered slices. Slices missing from the file are reset.
+ * Returns the keys of slices whose data was present but rejected (they are reset).
+ */
+export function applySaveFile(file: SaveFile): string[] {
+  return applyPrepared(file, prepareFile(file));
+}
+
+function resetAllSlices(): void {
+  foreign = {};
+  withoutAutosave(() => {
+    for (const s of slices.values()) s.reset();
+  });
+}
+
+export type SaveLoadReason = 'read-failed' | 'newer-version' | 'migration-failed';
+
+/** Thrown by loadGame when the save could not be read. The save has not been touched; retrying is safe. */
 export class SaveLoadError extends Error {
-  readonly reason: 'read-failed' | 'newer-version';
-  constructor(reason: 'read-failed' | 'newer-version', message: string) {
+  readonly reason: SaveLoadReason;
+  constructor(reason: SaveLoadReason, message: string) {
     super(message);
     this.name = 'SaveLoadError';
     this.reason = reason;
   }
 }
 
-type StoredSave = SaveFile & { rev?: number };
+/* ---------------- telling the player ---------------- */
+
+export interface SaveNotice {
+  kind: 'storage-full' | 'write-failed' | 'backup-failed' | 'newer-version' | 'damaged-part' | 'recovered';
+  /** A kind sentence or two saying what happened and what helps. */
+  message: string;
+  /** What to offer next to it. */
+  action: 'export' | 'reload' | null;
+}
+
+let onNotice: ((n: SaveNotice) => void) | null = null;
+let heldNotices: SaveNotice[] = [];
+
+/** The UI shows these to the player. Notices raised before anyone listens are delivered on subscription. */
+export function setSaveNoticeListener(fn: ((n: SaveNotice) => void) | null): void {
+  onNotice = fn;
+  if (fn) for (const n of heldNotices.splice(0)) fn(n);
+}
+
+function notify(n: SaveNotice): void {
+  if (onNotice) onNotice(n);
+  else heldNotices.push(n);
+}
+
+/** `rev` counts writes, `writer` is the tab that wrote it, `base` (journal only) the revision it was built on. */
+type StoredSave = SaveFile & { rev?: number; writer?: string; base?: number };
+
+const TAB_ID = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
 /* ---------------- IndexedDB (one kept-open connection) ---------------- */
 
@@ -207,11 +327,12 @@ function closeDb(): void {
   void p?.then((db) => db.close()).catch(() => undefined);
 }
 
-async function withStore<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore, done: (value: T) => void, tx: IDBTransaction) => void): Promise<T> {
+async function withStore<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore, done: (value: T) => void, fail: (err: unknown) => void) => void): Promise<T> {
   const attempt = async (): Promise<T> => {
     const db = await openDb();
     return new Promise<T>((resolve, reject) => {
       let result: T | undefined;
+      let failure: unknown;
       let tx: IDBTransaction;
       try {
         tx = db.transaction(STORE, mode);
@@ -220,9 +341,14 @@ async function withStore<T>(mode: IDBTransactionMode, run: (store: IDBObjectStor
         return;
       }
       tx.oncomplete = () => resolve(result as T);
-      tx.onerror = () => reject(tx.error ?? new Error('IndexedDB transaction failed'));
-      tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
-      run(tx.objectStore(STORE), (v) => (result = v), tx);
+      tx.onerror = () => reject(failure ?? tx.error ?? new Error('IndexedDB transaction failed'));
+      tx.onabort = () => reject(failure ?? tx.error ?? new Error('IndexedDB transaction aborted'));
+      // For errors thrown inside a request callback: the browser would only report a nameless abort.
+      const fail = (err: unknown) => {
+        failure = err;
+        tx.abort();
+      };
+      run(tx.objectStore(STORE), (v) => (result = v), fail);
     });
   };
   try {
@@ -263,11 +389,6 @@ function idbKeys(): Promise<string[]> {
   });
 }
 
-async function pruneKeys(prefix: string, keep: number): Promise<void> {
-  const keys = (await idbKeys()).filter((k) => k.startsWith(prefix)).sort();
-  for (const k of keys.slice(0, Math.max(0, keys.length - keep))) await idbDelete(k);
-}
-
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /* ---------------- revisions & cross-tab sync ---------------- */
@@ -276,12 +397,14 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 let knownRev = 0;
 let channel: BroadcastChannel | null = null;
 let syncing = false;
+/** Set when a newer version of the game wrote the save: this tab must never write again. */
+let frozen = false;
 
-type WriteResult = { ok: true } | { ok: false; current: StoredSave };
+type WriteResult = { ok: true; rev: number } | { ok: false; current: StoredSave };
 
 /** Write the main save only if nobody else wrote a newer revision since we last read. */
-function putMainChecked(file: SaveFile): Promise<WriteResult> {
-  return withStore<WriteResult>('readwrite', (store, done) => {
+async function putMainChecked(file: SaveFile): Promise<WriteResult> {
+  const res = await withStore<WriteResult>('readwrite', (store, done, fail) => {
     const req = store.get(KEY);
     req.onsuccess = () => {
       const cur = req.result as StoredSave | undefined;
@@ -290,12 +413,19 @@ function putMainChecked(file: SaveFile): Promise<WriteResult> {
         done({ ok: false, current: cur });
         return;
       }
-      const next: StoredSave = { ...file, rev: Math.max(knownRev, curRev) + 1 };
-      store.put(next, KEY);
-      knownRev = next.rev ?? knownRev + 1;
-      done({ ok: true });
+      const rev = Math.max(knownRev, curRev) + 1;
+      const next: StoredSave = { ...file, rev, writer: TAB_ID };
+      try {
+        store.put(next, KEY);
+        done({ ok: true, rev });
+      } catch (err) {
+        fail(err);
+      }
     };
   });
+  // Only once the transaction has committed: an aborted write must not count as a revision we have seen.
+  if (res.ok) knownRev = res.rev;
+  return res;
 }
 
 function notifyOtherTabs(): void {
@@ -312,27 +442,49 @@ export function setExternalSyncListener(fn: (() => void) | null): void {
   onExternalSync = fn;
 }
 
+/** Stop writing for good: the save on disk is one this version cannot understand. */
+function freeze(): void {
+  if (frozen) return;
+  const unsaved = dirty;
+  frozen = true;
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = null;
+  dirty = false;
+  // Adds a backup next to the newer save; does not touch it.
+  if (unsaved) void writeBackup();
+  notify({
+    kind: 'newer-version',
+    message: 'A newer Tidy Isles is open in another tab. Please reload this one so your changes keep saving.',
+    action: 'reload'
+  });
+}
+
 /** Replace in-memory state with a newer save from disk (written by another tab). */
 function adoptFromDisk(file: StoredSave): void {
+  const prepared = prepareFile(file);
+  if (isFromNewerVersion(file) || prepared.some((p) => p.kind === 'failed')) {
+    freeze();
+    return;
+  }
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = null;
   dirty = false;
   knownRev = typeof file.rev === 'number' ? file.rev : knownRev;
-  applySaveFile(file);
+  applyPrepared(file, prepared);
   withoutAutosave(() => bus.emit('save:imported', {}));
   onExternalSync?.();
 }
 
 /** If another tab saved a newer revision, adopt it. Safe to call any time after load. */
 export async function syncFromDisk(): Promise<boolean> {
-  if (!loaded || syncing) return false;
+  if (!loaded || frozen || syncing) return false;
   syncing = true;
   try {
     const cur = await idbGet<StoredSave>(KEY);
     const rev = cur && typeof cur.rev === 'number' ? cur.rev : 0;
     if (cur && isSaveFile(cur) && rev > knownRev) {
       adoptFromDisk(cur);
-      return true;
+      return !frozen;
     }
     return false;
   } catch {
@@ -357,19 +509,35 @@ function attachChannel(): void {
 
 /* ---------------- synchronous journal (survives reload/close mid-write) ---------------- */
 
+/** True while the journal in localStorage is this tab's own, or one it has taken over: only then may it be cleared. */
+let ownsJournal = false;
+
 function writeJournal(): void {
-  if (!loaded || typeof localStorage === 'undefined') return;
-  try {
-    const file: StoredSave = { ...buildSaveFile(), rev: knownRev + 1 };
-    localStorage.setItem(JOURNAL_KEY, JSON.stringify(file));
-  } catch {
-    /* quota or unavailable: the IndexedDB write below is still attempted */
+  if (!loaded || frozen || typeof localStorage === 'undefined') return;
+  const file: StoredSave = { ...buildSaveFile(), rev: knownRev + 1, base: knownRev, writer: TAB_ID };
+  const attempts = [() => JSON.stringify(file), () => JSON.stringify(pack(file))];
+  for (const text of attempts) {
+    try {
+      const json = text();
+      if (text === attempts[0] && json.length > JOURNAL_PLAIN_MAX) continue;
+      localStorage.setItem(JOURNAL_KEY, json);
+      ownsJournal = true;
+      return;
+    } catch {
+      /* quota or unavailable: try the smaller form; the IndexedDB write is still attempted */
+    }
   }
 }
 
 function clearJournal(): void {
+  if (!ownsJournal) return;
+  removeLocal(JOURNAL_KEY);
+  ownsJournal = false;
+}
+
+function removeLocal(key: string): void {
   try {
-    localStorage.removeItem(JOURNAL_KEY);
+    localStorage.removeItem(key);
   } catch {
     /* ignore */
   }
@@ -380,7 +548,8 @@ function readLocal(key: string): StoredSave | undefined {
     const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null;
     if (!raw) return undefined;
     const parsed: unknown = JSON.parse(raw);
-    return isSaveFile(parsed) ? (parsed as StoredSave) : undefined;
+    const file = isPacked(parsed) ? unpack(parsed) : parsed;
+    return isSaveFile(file) ? (file as StoredSave) : undefined;
   } catch {
     return undefined;
   }
@@ -389,32 +558,86 @@ function readLocal(key: string): StoredSave | undefined {
 /* ---------------- public lifecycle ---------------- */
 
 let lastWrite: Promise<void> = Promise.resolve();
+/** Writes that have started and not yet committed: until then the journal must cover them. */
+let writesInFlight = 0;
+let failedWrites = 0;
+let toldAboutFailure = false;
+
+function isQuotaError(err: unknown): boolean {
+  return err instanceof Error || err instanceof DOMException ? err.name === 'QuotaExceededError' : false;
+}
+
+async function writeMain(): Promise<void> {
+  if (frozen) return;
+  const file = buildSaveFile();
+  let res: WriteResult;
+  try {
+    res = await putMainChecked(file);
+  } catch (err) {
+    if (!isQuotaError(err)) throw err;
+    // The live save matters more than old copies of it.
+    await makeRoom();
+    res = await putMainChecked(file);
+  }
+  failedWrites = 0;
+  toldAboutFailure = false;
+  if (res.ok) {
+    if (!dirty) clearJournal();
+    notifyOtherTabs();
+    bus.emit('save:written', { at: file.savedAt });
+  } else {
+    // Another tab saved first. Its state wins; this tab re-syncs instead of overwriting it.
+    adoptFromDisk(res.current);
+  }
+}
+
+function onWriteFailed(err: unknown): void {
+  console.error('[save] write failed', err);
+  dirty = true;
+  writeJournal();
+  failedWrites++;
+  const full = isQuotaError(err);
+  // A single hiccup is retried quietly. Full storage will not fix itself, so say so straight away; once.
+  if (!toldAboutFailure && (full || failedWrites > 1)) {
+    toldAboutFailure = true;
+    notify(
+      full
+        ? {
+            kind: 'storage-full',
+            message: 'This device is out of storage, so your latest changes can’t be saved yet. Free up a little space, and export a copy to be safe.',
+            action: 'export'
+          }
+        : {
+            kind: 'write-failed',
+            message: 'Your latest changes couldn’t be saved just now. Tidy Isles keeps trying; you can export a copy to be safe.',
+            action: 'export'
+          }
+    );
+  }
+  if (!saveTimer) {
+    saveTimer = setTimeout(
+      () => {
+        saveTimer = null;
+        void saveNow();
+      },
+      RETRY_DELAYS_MS[Math.min(failedWrites, RETRY_DELAYS_MS.length) - 1]
+    );
+  }
+}
 
 export async function saveNow(): Promise<void> {
-  if (!loaded) return;
+  if (!loaded || frozen) return;
   if (saveTimer) {
     clearTimeout(saveTimer);
     saveTimer = null;
   }
   dirty = false;
+  writesInFlight++;
   lastWrite = lastWrite
-    .catch(() => undefined)
-    .then(async () => {
-      const file = buildSaveFile();
-      const res = await putMainChecked(file);
-      if (res.ok) {
-        if (!dirty) clearJournal();
-        notifyOtherTabs();
-        bus.emit('save:written', { at: file.savedAt });
-      } else {
-        // Another tab saved first. Its state wins; this tab re-syncs instead of overwriting it.
-        adoptFromDisk(res.current);
-      }
-    })
-    .catch((err) => {
-      console.error('[save] write failed', err);
-      dirty = true;
-      writeJournal();
+    .then(writeMain)
+    .catch(onWriteFailed)
+    .finally(() => {
+      writesInFlight = Math.max(0, writesInFlight - 1);
     });
   return lastWrite;
 }
@@ -433,23 +656,27 @@ async function readMainWithRetry(): Promise<StoredSave | undefined> {
   throw lastErr instanceof Error ? lastErr : new Error('IndexedDB read failed');
 }
 
-async function quarantine(raw: unknown): Promise<void> {
-  try {
+/** Keep an unreadable save exactly as it was found. False if it could not be stored. */
+async function quarantine(raw: unknown): Promise<boolean> {
+  const put = async () => {
+    const kept = (await idbKeys()).filter((k) => k.startsWith(CORRUPT_PREFIX)).sort();
+    const newest = kept.length > 0 ? await idbGet<unknown>(kept[kept.length - 1]!) : undefined;
+    // Retrying a boot must not fill the quarantine with copies of the same record.
+    if (newest !== undefined && JSON.stringify(newest) === JSON.stringify(raw)) return;
     await idbPut(`${CORRUPT_PREFIX}${new Date().toISOString()}`, raw);
-    await pruneKeys(CORRUPT_PREFIX, MAX_CORRUPT);
-  } catch {
-    /* best-effort */
-  }
-}
-
-async function autoBackup(file: StoredSave): Promise<void> {
+    for (const k of kept.slice(0, Math.max(0, kept.length + 1 - MAX_CORRUPT))) await idbDelete(k);
+  };
   try {
-    const d = new Date(file.savedAt || Date.now());
-    const key = `${AUTO_PREFIX}${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    await idbPut(key, file);
-    await pruneKeys(AUTO_PREFIX, MAX_AUTO_BACKUPS);
+    try {
+      await put();
+    } catch (err) {
+      if (!isQuotaError(err)) throw err;
+      await makeRoom();
+      await put();
+    }
+    return true;
   } catch {
-    /* best-effort */
+    return false;
   }
 }
 
@@ -461,64 +688,113 @@ function requestPersistentStorage(): void {
   }
 }
 
+interface Source {
+  file: StoredSave;
+  from: 'main' | 'journal' | 'legacy' | 'backup';
+}
+
+/**
+ * Which copy to load.
+ *
+ * With a readable main save, only a journal that continues it may replace it: one built on this revision (or a later
+ * one this disk never got), or one the same tab wrote after the main save. Anything else is an older branch (another
+ * tab has saved since) and must not come back over the newer save. The legacy fallback never outranks it.
+ * Without a main save, the most recent of the remaining copies wins.
+ */
+function chooseSource(main: StoredSave | undefined, journal: StoredSave | undefined, others: Source[]): Source | undefined {
+  if (main) {
+    if (journal) {
+      const base = journal.base ?? (journal.rev ?? 0) - 1;
+      const sameTab = journal.writer !== undefined && journal.writer === main.writer;
+      if (base >= (main.rev ?? 0) || (sameTab && journal.savedAt >= main.savedAt)) return { file: journal, from: 'journal' };
+    }
+    return { file: main, from: 'main' };
+  }
+  const all: Source[] = journal ? [{ file: journal, from: 'journal' }, ...others] : others;
+  return all.sort((a, b) => b.file.savedAt - a.file.savedAt)[0];
+}
+
+/** A local copy that was not loaded: if it holds something more recent, keep it as a backup before removing it. */
+async function retireLocal(key: string, file: StoredSave | undefined, chosen: StoredSave): Promise<void> {
+  if (!file) return;
+  const sameTab = file.writer !== undefined && file.writer === chosen.writer;
+  if (file.savedAt > chosen.savedAt && !sameTab && !(await writeBackup(file))) return;
+  removeLocal(key);
+}
+
 /**
  * Load the save (or start fresh). Must be called once at boot after all slices registered.
- * Throws SaveLoadError (and writes NOTHING) if the save exists but cannot be read.
+ * Throws SaveLoadError, leaving the save as it is, if one exists but cannot be read or understood.
  */
 export async function loadGame(): Promise<{ fresh: boolean }> {
   let disk: StoredSave | undefined;
-  let readFailed = false;
   try {
     disk = await readMainWithRetry();
   } catch (err) {
     console.warn('[save] IndexedDB read failed', err);
-    readFailed = true;
+    // Never fall back to a local copy here: the save we cannot see right now may be newer.
+    throw new SaveLoadError('read-failed', 'Your save could not be read from this device’s storage.');
+  }
+
+  const main = disk !== undefined && isSaveFile(disk) ? disk : undefined;
+  if (disk !== undefined && !main && !(await quarantine(disk))) {
+    throw new SaveLoadError('read-failed', 'Your save is damaged and could not be set aside safely.');
   }
 
   const journal = readLocal(JOURNAL_KEY);
   const legacy = readLocal(LEGACY_FALLBACK_KEY);
-
-  const diskValid = !!disk && isSaveFile(disk);
-  if (disk && !diskValid) await quarantine(disk);
-
-  let file: StoredSave | undefined = diskValid ? disk : undefined;
-  let fromJournal = false;
-  if (journal) {
-    const jr = journal.rev ?? 0;
-    const dr = file?.rev ?? 0;
-    if (!file || jr > dr || (jr === dr && journal.savedAt > file.savedAt)) {
-      file = journal;
-      fromJournal = true;
-    }
+  const others: Source[] = [];
+  if (!main) {
+    if (legacy) others.push({ file: legacy, from: 'legacy' });
+    const newest = (await listBackups())[0];
+    const backup = newest ? await readBackup(newest.id) : undefined;
+    if (backup) others.push({ file: backup, from: 'backup' });
   }
-  if (!file && legacy) {
-    file = legacy;
-    fromJournal = true;
-  }
+  const source = chooseSource(main, journal, others);
 
-  if (!file && readFailed) {
-    throw new SaveLoadError('read-failed', 'Your save could not be read from this device’s storage.');
-  }
-  if (file && file.version > SAVE_VERSION) {
+  // The main save is checked as well: a newer version's data must not be overwritten by an older journal.
+  if ((main && isFromNewerVersion(main)) || (source && isFromNewerVersion(source.file))) {
     throw new SaveLoadError('newer-version', 'This save was made by a newer version of Tidy Isles.');
   }
 
-  const fresh = !file;
-  knownRev = diskValid && disk ? (disk.rev ?? 0) : 0;
-  if (!file) {
-    withoutAutosave(() => {
-      for (const s of slices.values()) s.reset();
-    });
+  knownRev = main?.rev ?? 0;
+  if (!source) {
+    resetAllSlices();
   } else {
-    const failed = applySaveFile(file);
-    if (failed.length > 0) await quarantine(file);
-    else if (!readFailed) await autoBackup(file);
+    const { file, from } = source;
+    // Before hydrating: a store may keep and change the objects it is given.
+    const original = JSON.stringify(file);
+    const prepared = prepareFile(file);
+    const lost = prepared.find((p) => p.kind === 'failed' && p.reason === 'migration' && REQUIRED_SLICES.includes(p.slice.key));
+    if (lost) {
+      await quarantine(JSON.parse(original));
+      throw new SaveLoadError('migration-failed', 'Your save could not be brought up to date.');
+    }
+    const failed = applyPrepared(file, prepared);
+    if (failed.length > 0) {
+      if (!(await quarantine(JSON.parse(original)))) {
+        throw new SaveLoadError('read-failed', 'Part of your save is damaged and could not be set aside safely.');
+      }
+      notify({
+        kind: 'damaged-part',
+        message: 'A part of your save couldn’t be read, so it starts fresh. Settings → Restore backup can bring back an earlier day.',
+        action: null
+      });
+    }
+    if (from === 'backup') {
+      notify({ kind: 'recovered', message: 'Your save was damaged, so your island was brought back from its latest backup.', action: null });
+    }
+    if (from !== 'journal') await retireLocal(JOURNAL_KEY, journal, file);
+    else ownsJournal = true;
+    if (from !== 'legacy') await retireLocal(LEGACY_FALLBACK_KEY, legacy, file);
+    maintenance = tidyBackups(failed.length === 0 ? { text: original, savedAt: file.savedAt } : null);
   }
   loaded = true;
   attachChannel();
   requestPersistentStorage();
+  const fresh = !source;
   bus.emit('save:loaded', { fresh });
-  if (!readFailed && (fresh || fromJournal)) await saveNow();
+  if (source?.from !== 'main') await saveNow();
   return { fresh };
 }
 
@@ -530,14 +806,30 @@ export function hasPendingChanges(): boolean {
   return dirty;
 }
 
-/** Serialize the current game as pretty JSON. */
+/** Serialize the current game as JSON. */
 export function exportSaveJson(): string {
-  return JSON.stringify(buildSaveFile(), null, 2);
+  return JSON.stringify(buildSaveFile());
 }
 
 /** Trigger a browser download of the save. */
 export function downloadSave(): void {
-  const blob = new Blob([exportSaveJson()], { type: 'application/json' });
+  downloadJson(exportSaveJson());
+}
+
+/**
+ * For the boot error screen: download the stored save exactly as it is, without loading it.
+ * False if no copy can be read either.
+ */
+export async function downloadStoredSave(): Promise<boolean> {
+  const main = await idbGet<unknown>(KEY).catch(() => undefined);
+  const copy = main ?? readLocal(JOURNAL_KEY) ?? readLocal(LEGACY_FALLBACK_KEY);
+  if (copy === undefined) return false;
+  downloadJson(JSON.stringify(copy));
+  return true;
+}
+
+function downloadJson(json: string): void {
+  const blob = new Blob([json], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   const d = new Date();
@@ -558,64 +850,206 @@ export interface BackupInfo {
   kind: 'manual' | 'auto';
 }
 
-let lastBackupStamp = 0;
+/** A gzipped SaveFile. Backups made before compression (or where the browser lacks it) are plain SaveFiles. */
+interface CompressedBackup {
+  format: 'tidy-isles-gzip';
+  savedAt: number;
+  data: Uint8Array<ArrayBuffer>;
+}
 
-async function writeBackup(): Promise<void> {
+function isCompressedBackup(x: unknown): x is CompressedBackup {
+  return isPlainObject(x) && x.format === 'tidy-isles-gzip' && typeof x.savedAt === 'number' && ArrayBuffer.isView(x.data);
+}
+
+function backupKind(key: string): BackupInfo['kind'] | null {
+  if (key.startsWith(BACKUP_PREFIX) || key === LEGACY_BACKUP_KEY) return 'manual';
+  return key.startsWith(AUTO_PREFIX) ? 'auto' : null;
+}
+
+let lastBackupStamp = 0;
+/** Bumped by the test reset: background work started before it must not write any more. */
+let epoch = 0;
+/** Backup housekeeping started by loadGame. It runs behind the first frame; anything that reads backups waits for it. */
+let maintenance: Promise<void> = Promise.resolve();
+
+async function putBackup(key: string, text: string, savedAt: number): Promise<void> {
+  const started = epoch;
+  const data = await gzip(text);
+  if (epoch !== started) return;
+  const record: unknown = data ? ({ format: 'tidy-isles-gzip', savedAt, data } satisfies CompressedBackup) : JSON.parse(text);
+  try {
+    await idbPut(key, record);
+  } catch (err) {
+    if (!isQuotaError(err)) throw err;
+    await makeRoom();
+    await idbPut(key, record);
+  }
+}
+
+async function readBackup(key: string): Promise<StoredSave | undefined> {
+  try {
+    const raw = await idbGet<unknown>(key);
+    const file: unknown = isCompressedBackup(raw) ? JSON.parse(await gunzip(raw.data)) : raw;
+    return isSaveFile(file) ? file : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Back up the current state, or the given copy. False if it could not be stored. */
+async function writeBackup(file?: SaveFile): Promise<boolean> {
   try {
     // Strictly increasing, zero-padded stamps: keys stay sortable and two quick backups never collide.
     const stamp = (lastBackupStamp = Math.max(Date.now(), lastBackupStamp + 1));
-    await idbPut(`${BACKUP_PREFIX}${String(stamp).padStart(15, '0')}`, { ...buildSaveFile(), savedAt: stamp });
-    await pruneKeys(BACKUP_PREFIX, MAX_BACKUPS);
+    const copy = file ?? { ...buildSaveFile(), savedAt: stamp };
+    const text = JSON.stringify(copy);
+    await maintenance;
+    await putBackup(`${BACKUP_PREFIX}${String(stamp).padStart(15, '0')}`, text, copy.savedAt);
+    await pruneBackups(MAX_BACKUP_BYTES);
+    return true;
+  } catch (err) {
+    console.warn('[save] backup failed', err);
+    return false;
+  }
+}
+
+interface BackupSize {
+  id: string;
+  kind: BackupInfo['kind'];
+  savedAt: number;
+  bytes: number;
+}
+
+async function measureBackups(): Promise<BackupSize[]> {
+  const out: BackupSize[] = [];
+  for (const id of await idbKeys()) {
+    const kind = backupKind(id);
+    if (!kind) continue;
+    const raw = await idbGet<unknown>(id);
+    if (isCompressedBackup(raw)) out.push({ id, kind, savedAt: raw.savedAt, bytes: raw.data.byteLength });
+    else if (isSaveFile(raw)) out.push({ id, kind, savedAt: raw.savedAt, bytes: JSON.stringify(raw).length });
+  }
+  // Newest first. Keys of one kind sort by the time the backup was made.
+  return out.sort((a, b) => (a.id < b.id ? 1 : -1));
+}
+
+/** Drop the oldest backups beyond the per-kind counts and the byte cap; the newest of each kind always stays. */
+async function pruneBackups(maxBytes: number): Promise<void> {
+  const all = await measureBackups();
+  const keep: BackupSize[] = [];
+  for (const kind of ['manual', 'auto'] as const) {
+    keep.push(...all.filter((b) => b.kind === kind).slice(0, kind === 'manual' ? MAX_BACKUPS : MAX_AUTO_BACKUPS));
+  }
+  let total = keep.reduce((sum, b) => sum + b.bytes, 0);
+  const newest = new Set([keep.find((b) => b.kind === 'manual')?.id, keep.find((b) => b.kind === 'auto')?.id]);
+  const kept = new Set(keep.map((b) => b.id));
+  for (const b of [...keep].sort((x, y) => x.savedAt - y.savedAt)) {
+    if (total <= maxBytes) break;
+    if (newest.has(b.id)) continue;
+    kept.delete(b.id);
+    total -= b.bytes;
+  }
+  for (const b of all) if (!kept.has(b.id)) await idbDelete(b.id);
+}
+
+/** Storage is full: give the live save the space of all but the newest backup of each kind. */
+async function makeRoom(): Promise<void> {
+  try {
+    await pruneBackups(0);
   } catch {
-    /* backup is best-effort */
+    /* best-effort */
+  }
+}
+
+/** After a load: take today's automatic backup, compress backups stored by older versions, and keep to the limits. */
+async function tidyBackups(today: { text: string; savedAt: number } | null): Promise<void> {
+  const started = epoch;
+  try {
+    if (today) {
+      const d = new Date(today.savedAt || Date.now());
+      const key = `${AUTO_PREFIX}${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      await putBackup(key, today.text, today.savedAt);
+    }
+    for (const id of await idbKeys()) {
+      if (epoch !== started) return;
+      if (!backupKind(id)) continue;
+      const raw = await idbGet<unknown>(id);
+      if (isSaveFile(raw)) await putBackup(id, JSON.stringify(raw), raw.savedAt);
+    }
+    if (epoch === started) await pruneBackups(MAX_BACKUP_BYTES);
+  } catch (err) {
+    console.warn('[save] backup housekeeping failed', err);
   }
 }
 
 /** Backups available to restore, newest first (taken before imports/resets/restores, plus one per day). */
 export async function listBackups(): Promise<BackupInfo[]> {
-  const out: BackupInfo[] = [];
-  let keys: string[] = [];
   try {
-    keys = await idbKeys();
+    await maintenance;
+    const all = await measureBackups();
+    return all.map(({ id, savedAt, kind }) => ({ id, savedAt, kind })).sort((a, b) => b.savedAt - a.savedAt);
   } catch {
-    return out;
+    return [];
   }
-  for (const k of keys) {
-    const kind = k.startsWith(BACKUP_PREFIX) || k === LEGACY_BACKUP_KEY ? 'manual' : k.startsWith(AUTO_PREFIX) ? 'auto' : null;
-    if (!kind) continue;
-    const f = await idbGet<SaveFile>(k).catch(() => undefined);
-    if (f && isSaveFile(f)) out.push({ id: k, savedAt: f.savedAt, kind });
-  }
-  return out.sort((a, b) => b.savedAt - a.savedAt);
 }
 
-/** Validate a whole file before touching any state. Throws a friendly Error. */
-function assertImportable(parsed: unknown): asserts parsed is SaveFile {
+/* ---------------- storage space ---------------- */
+
+export interface StorageStatus {
+  usage: number;
+  quota: number;
+  /** True only when there is a real risk of running out soon. */
+  nearFull: boolean;
+}
+
+/** Below this much free space a save plus its backups may stop fitting. */
+const LOW_SPACE_BYTES = 25 * 1024 * 1024;
+
+/** How much room the browser gives this site, or null where it does not say. */
+export async function getStorageStatus(): Promise<StorageStatus | null> {
+  try {
+    const { usage, quota } = await navigator.storage.estimate();
+    if (usage === undefined || !quota) return null;
+    return { usage, quota, nearFull: quota - usage < LOW_SPACE_BYTES || usage / quota > 0.95 };
+  } catch {
+    return null;
+  }
+}
+
+/* ---------------- import, reset, restore ---------------- */
+
+/** Migrate and validate a whole file before touching any state. Throws a friendly Error. */
+function prepareImport(parsed: unknown): { file: SaveFile; prepared: Prepared[] } {
   if (!isSaveFile(parsed)) throw new Error('That file is not a Tidy Isles save.');
-  if (parsed.version > SAVE_VERSION) throw new Error('That save is from a newer version of Tidy Isles.');
   if (!isPlainObject(parsed.slices)) throw new Error('That save file is damaged (no data inside).');
-  for (const required of ['quests', 'progression']) {
+  if (isFromNewerVersion(parsed)) throw new Error('That save is from a newer version of Tidy Isles.');
+  for (const required of REQUIRED_SLICES) {
     if (slices.has(required) && !isPlainObject(parsed.slices[required])) {
       throw new Error('That save file is incomplete, so nothing was changed.');
     }
   }
-  for (const s of slices.values()) {
-    const entry: unknown = parsed.slices[s.key];
-    if (entry === undefined) continue;
-    if (!isPlainObject(entry) || !sliceAccepts(s, entry.data)) {
-      throw new Error('That save file is damaged, so nothing was changed.');
-    }
+  const prepared = prepareFile(parsed);
+  if (prepared.some((p) => p.kind === 'failed' || (p.kind === 'reset' && parsed.slices[p.slice.key] !== undefined))) {
+    throw new Error('That save file is damaged, so nothing was changed.');
   }
+  return { file: parsed, prepared };
 }
 
 /** Apply a whole file or nothing: on any slice failure the previous state is put back. */
-function applyAllOrNothing(file: SaveFile): void {
+function applyAllOrNothing({ file, prepared }: ReturnType<typeof prepareImport>): void {
   const before = buildSaveFile();
-  const failed = applySaveFile(file);
-  if (failed.length > 0) {
+  if (applyPrepared(file, prepared).length > 0) {
     applySaveFile(before);
     throw new Error('That save file could not be loaded, so nothing was changed.');
   }
+}
+
+const NO_BACKUP = 'A backup of your current island could not be stored, so nothing was changed. Free up a little space or export a copy first.';
+
+/** Before replacing the state: take over what another tab saved meanwhile, then back everything up. */
+async function backUpBeforeReplacing(): Promise<boolean> {
+  await syncFromDisk();
+  return !frozen && (await writeBackup());
 }
 
 /** Import a JSON save string. Keeps a backup of the previous save. Throws a friendly Error on invalid input. */
@@ -626,20 +1060,21 @@ export async function importSaveJson(json: string): Promise<void> {
   } catch {
     throw new Error('That file is not a valid save (could not read JSON).');
   }
-  assertImportable(parsed);
-  await writeBackup();
-  applyAllOrNothing(parsed);
+  const incoming = prepareImport(parsed);
+  if (!(await backUpBeforeReplacing())) throw new Error(NO_BACKUP);
+  applyAllOrNothing(incoming);
   // Listeners may fix up state (free unlocks, obstacles); emit first so the written save includes it.
   bus.emit('save:imported', {});
   await saveNow();
 }
 
-/** Wipe everything and start a fresh game (previous save kept as a backup). */
+/** Wipe everything and start a fresh game (previous save kept as a backup; without one, nothing is wiped). */
 export async function resetGame(): Promise<void> {
-  await writeBackup();
-  withoutAutosave(() => {
-    for (const s of slices.values()) s.reset();
-  });
+  if (!(await backUpBeforeReplacing())) {
+    if (!frozen) notify({ kind: 'backup-failed', message: NO_BACKUP, action: 'export' });
+    return;
+  }
+  resetAllSlices();
   // Listeners grant the fresh-game starter items; emit first so the written save already contains them.
   bus.emit('save:reset', {});
   await saveNow();
@@ -652,16 +1087,12 @@ export async function resetGame(): Promise<void> {
 export async function restoreBackup(id?: string): Promise<boolean> {
   const target = id ?? (await listBackups())[0]?.id;
   if (!target) return false;
-  const backup = await idbGet<SaveFile>(target).catch(() => undefined);
-  if (!backup || !isSaveFile(backup)) return false;
+  const backup = await readBackup(target);
+  if (!backup) return false;
   try {
-    assertImportable(backup);
-  } catch {
-    return false;
-  }
-  await writeBackup();
-  try {
-    applyAllOrNothing(backup);
+    const incoming = prepareImport(backup);
+    if (!(await backUpBeforeReplacing())) return false;
+    applyAllOrNothing(incoming);
   } catch {
     return false;
   }
@@ -678,6 +1109,15 @@ export function __resetSaveSystemForTests(): void {
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = null;
   lastWrite = Promise.resolve();
+  maintenance = Promise.resolve();
+  epoch++;
+  frozen = false;
+  foreign = {};
+  ownsJournal = false;
+  writesInFlight = 0;
+  failedWrites = 0;
+  toldAboutFailure = false;
+  heldNotices = [];
   try {
     channel?.close();
   } catch {
@@ -689,8 +1129,8 @@ export function __resetSaveSystemForTests(): void {
 
 if (typeof window !== 'undefined') {
   const flush = () => {
-    if (!loaded) return;
-    if (dirty || saveTimer) {
+    if (!loaded || frozen) return;
+    if (dirty || saveTimer || writesInFlight > 0) {
       // Synchronous journal first: an async IndexedDB write may not commit before the page dies.
       writeJournal();
       void saveNow();

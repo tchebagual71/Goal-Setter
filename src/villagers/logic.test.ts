@@ -407,6 +407,18 @@ describe('quest copy', () => {
     }
   });
 
+  it('never asks for "other" tasks: that is no category to ask for', () => {
+    expect(QUEST_TEMPLATES.filter((t) => t.params?.category === 'other')).toEqual([]);
+    const byFavorite = { ...FIXTURE_TEMPLATES[0]!, id: 'fav', kind: 'completeCategory' as const, params: undefined };
+    const asked = { ...byFavorite, id: 'asked', params: { category: 'other' as const } };
+    expect(generateQuest(fixtureVillager({ favoriteCategory: 'other' }), [byFavorite], '2026-06-15')).toBeNull();
+    expect(generateQuest(fixtureVillager(), [asked], '2026-06-15')).toBeNull();
+    for (let seed = 0; seed < 40; seed++) {
+      const q = generateQuest(fixtureVillager({ favoriteCategory: 'other' }), QUEST_TEMPLATES, '2026-06-15', mulberry32(seed));
+      expect(q?.params.category).not.toBe('other');
+    }
+  });
+
   it('every quest a real villager can get reads cleanly, in the title, the panel and the dialogue', () => {
     for (const t of QUEST_TEMPLATES) {
       for (const personality of ['cheerful', 'grumpy'] as const) {

@@ -42,7 +42,9 @@ const CATEGORY_LABEL: Record<TaskCategory, string> = {
   social: 'social',
   errands: 'errand',
   creative: 'creative',
-  'self-care': 'self-care'
+  'self-care': 'self-care',
+  // Never asked for (see templateWeight); here so every category has a word.
+  other: 'other'
 };
 const SIZE_LABEL: Record<TaskSize, string> = { S: 'small', M: 'medium', L: 'big' };
 
@@ -62,8 +64,17 @@ export function questRng(villagerId: VillagerId, day: DayKey): Rng {
   return mulberry32(hashString(`vq|${villagerId}|${day}`));
 }
 
-/** Template weight for a villager: personality match and favorite category raise the odds. */
+/** The category a template would ask this villager's quest for, if any. */
+function askedCategory(t: VillagerQuestTemplate, def: Pick<VillagerDef, 'favoriteCategory'>): TaskCategory | undefined {
+  return t.params?.category ?? (t.kind === 'completeCategory' ? def.favoriteCategory : undefined);
+}
+
+/**
+ * Template weight for a villager: personality match and favorite category raise the odds.
+ * "Other" means "no category", so a template that would ask for it weighs nothing.
+ */
 export function templateWeight(t: VillagerQuestTemplate, def: Pick<VillagerDef, 'personality' | 'favoriteCategory'>): number {
+  if (askedCategory(t, def) === 'other') return 0;
   let w = 1;
   if (t.personalities.length > 0) w = t.personalities.includes(def.personality) ? 3 : 0.4;
   if (t.params?.category) w *= t.params.category === def.favoriteCategory ? 3 : 0.6;

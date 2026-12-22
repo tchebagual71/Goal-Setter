@@ -40,7 +40,8 @@ export type GoalId = string;
 /* Quests: tasks & goals (owned by src/quests)                         */
 /* ------------------------------------------------------------------ */
 
-export const TASK_CATEGORIES = ['home', 'work', 'health', 'learning', 'social', 'errands', 'creative', 'self-care'] as const;
+/** 'other' = no particular category. It is the default for new tasks; villagers never ask for it. */
+export const TASK_CATEGORIES = ['home', 'work', 'health', 'learning', 'social', 'errands', 'creative', 'self-care', 'other'] as const;
 export type TaskCategory = (typeof TASK_CATEGORIES)[number];
 
 export type TaskSize = 'S' | 'M' | 'L';
@@ -351,7 +352,11 @@ export type ItemCategory = 'furniture' | 'decor' | 'plant' | 'lighting' | 'outdo
 /** Avatar outfit slots and the style keys the avatar module can render. */
 export const AVATAR_STYLES = {
   hat: ['none', 'beanie', 'cap', 'strawHat', 'flowerCrown', 'beret', 'bucketHat', 'wizard', 'crown', 'bow', 'headband', 'bunnyEars', 'catEars', 'chefHat', 'topHat', 'hood'],
-  hair: ['bob', 'pigtails', 'spiky', 'long', 'bun', 'curly', 'short', 'ponytail', 'buzz', 'wavy'],
+  hair: [
+    'bob', 'pigtails', 'spiky', 'long', 'bun', 'curly', 'short', 'ponytail', 'buzz', 'wavy',
+    'pixie', 'sideSweep', 'curtain', 'undercut', 'fauxHawk', 'topknot', 'spaceBuns', 'halfUp', 'braid', 'twinBraids',
+    'boxBraids', 'cornrows', 'locs', 'afro', 'coils', 'puffs', 'bald', 'headwrap', 'hijab', 'turban'
+  ],
   top: ['tee', 'hoodie', 'sweater', 'overalls', 'dress', 'raincoat', 'kimono', 'vest', 'tank', 'cardigan', 'puffer', 'apron'],
   bottom: ['shorts', 'pants', 'skirt', 'leggings', 'cargo', 'none'],
   shoes: ['sneakers', 'boots', 'sandals', 'slippers', 'rainBoots', 'loafers'],
@@ -361,6 +366,13 @@ export type AvatarSlot = keyof typeof AVATAR_STYLES;
 export type AvatarStyle<S extends AvatarSlot> = (typeof AVATAR_STYLES)[S][number];
 /** Slots that are equippable outfit items (hair is customization, not an item). */
 export type OutfitSlot = Exclude<AvatarSlot, 'hair'>;
+
+/**
+ * Where on the avatar a piece is worn. Finer than `OutfitSlot` (the shop's category): glasses, a scarf, a backpack
+ * and a hand-held item are all "accessories" but can be worn together. A `dress` (one-piece) replaces the top.
+ */
+export const WEAR_SLOTS = ['hat', 'top', 'dress', 'bottom', 'shoes', 'glasses', 'neck', 'back', 'held', 'accessory'] as const;
+export type WearSlot = (typeof WEAR_SLOTS)[number];
 
 export type OutfitPattern = 'plain' | 'stripes' | 'dots' | 'checker' | 'stars' | 'hearts' | 'flowers';
 
@@ -387,6 +399,12 @@ export interface ItemDef {
     color: string;
     accent: string;
     pattern: OutfitPattern;
+    /** Where the avatar wears it. Omitted = derived from slot + style (see src/avatar/wear.ts). */
+    wear?: WearSlot;
+    /** Dyeable parts and their UI labels. Omitted = both colours can be dyed; `{}` = not dyeable. */
+    dye?: { main?: string; accent?: string };
+    /** One-pieces only: 'hide' when the piece draws its own legs, so the equipped bottom is not drawn under it. */
+    legs?: 'show' | 'hide';
   };
   /** Tools unlock world interactions. */
   tool?: { kind: ToolKind };
@@ -500,15 +518,53 @@ export interface BuiltLandmark {
 /* Avatar (runtime, owned by src/avatar)                               */
 /* ------------------------------------------------------------------ */
 
+/** Option keys for each part of the character creator. Order = order in the pickers. */
+export const LOOK_OPTIONS = {
+  build: ['slim', 'medium', 'sturdy', 'round'],
+  height: ['short', 'medium', 'tall'],
+  faceShape: ['round', 'oval', 'heart', 'square', 'wide'],
+  eyeShape: ['oval', 'round', 'bright', 'almond', 'cat', 'sleepy', 'dot', 'smiley'],
+  lashes: ['none', 'short', 'long'],
+  brows: ['soft', 'straight', 'arched', 'thick', 'thin', 'bold', 'worried', 'none'],
+  nose: ['button', 'round', 'small', 'long', 'none'],
+  mouth: ['smile', 'small', 'grin', 'cat', 'smirk', 'calm', 'open', 'tongue'],
+  mark: ['none', 'beautyMark', 'bandage', 'stars', 'hearts', 'stripes', 'scar', 'patches'],
+  facialHair: ['none', 'stubble', 'moustache', 'handlebar', 'goatee', 'shortBeard', 'fullBeard']
+} as const;
+export type LookOptionKey = keyof typeof LOOK_OPTIONS;
+export type LookOption<K extends LookOptionKey> = (typeof LOOK_OPTIONS)[K][number];
+
 export interface AvatarLook {
   name: string;
+  /** Skin colour (any hex; the creator offers a palette plus a free picker). */
   skin: string;
+  build: LookOption<'build'>;
+  height: LookOption<'height'>;
+  faceShape: LookOption<'faceShape'>;
   hairStyle: AvatarStyle<'hair'>;
   hairColor: string;
+  /** Colour of the fabric for covered styles (headwrap, hijab, turban). */
+  coverColor: string;
+  eyeShape: LookOption<'eyeShape'>;
   eyeColor: string;
+  lashes: LookOption<'lashes'>;
+  brows: LookOption<'brows'>;
+  /** Eyebrow and facial hair colour; null follows the hair colour. */
+  browColor: string | null;
+  nose: LookOption<'nose'>;
+  mouth: LookOption<'mouth'>;
   blush: boolean;
+  blushColor: string;
+  freckles: boolean;
+  mark: LookOption<'mark'>;
+  facialHair: LookOption<'facialHair'>;
 }
-export type EquippedOutfit = Record<OutfitSlot, ItemId | null>;
+export type EquippedOutfit = Record<WearSlot, ItemId | null>;
+/** Colours the player chose for an item's dyeable parts; a missing part keeps the item's own colour. */
+export interface ItemDye {
+  main?: string;
+  accent?: string;
+}
 
 export type AvatarAnim = 'idle' | 'walk' | 'run' | 'cheer' | 'wave' | 'sit' | 'talk';
 
@@ -576,6 +632,7 @@ export interface Settings {
 }
 
 export type PanelId =
+  | 'seasons'
   | 'questLog'
   | 'taskEditor'
   | 'goals'

@@ -1,5 +1,5 @@
 /** Quick-add: the 2-tap way to put a real task into the quest log. */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { bus } from '../core/events';
 import { addDays, todayKey } from '../core/time';
 import { TASK_CATEGORIES, type Task, type TaskCategory, type TaskDraft, type TaskSize } from '../core/types';
@@ -22,6 +22,9 @@ export const SUGGESTIONS: { title: string; category: TaskCategory }[] = [
 
 const MAX_TITLE = 120;
 
+/** The row scrolls sideways on phones, so the default ("Other") comes first: what a new task gets is always in view. */
+const CATEGORY_CHIPS: readonly TaskCategory[] = [DEFAULT_CATEGORY, ...TASK_CATEGORIES.filter((c) => c !== DEFAULT_CATEGORY)];
+
 /** Optional due-date chips; at most one is on (tapping the active one turns it off). */
 const DUE_CHIPS: { id: Exclude<QuickAddDue, 'none'>; label: string; icon: IconName }[] = [
   { id: 'today', label: 'Due today', icon: 'calendar' },
@@ -39,9 +42,11 @@ export interface QuickAddFormProps {
   showOptions?: boolean;
   /** How many suggestion chips to offer while the field is empty. */
   suggestionCount?: number;
+  /** Start from (and keep listening for) `useUILocal.quickAddDraft`. Only the sheet does; embedded forms stay as they are. */
+  takeDraft?: boolean;
 }
 
-export function QuickAddForm({ onAdded, allowMore = true, submitLabel = 'Add', showOptions = true, suggestionCount = SUGGESTIONS.length }: QuickAddFormProps) {
+export function QuickAddForm({ onAdded, allowMore = true, submitLabel = 'Add', showOptions = true, suggestionCount = SUGGESTIONS.length, takeDraft = false }: QuickAddFormProps) {
   const [title, setTitle] = useState('');
   const [size, setSize] = useState<TaskSize>('S');
   const [category, setCategory] = useState<TaskCategory | null>(null);
@@ -52,6 +57,17 @@ export function QuickAddForm({ onAdded, allowMore = true, submitLabel = 'Add', s
   const inputRef = useRef<HTMLInputElement>(null);
   // A date typed into the title ("… tomorrow 3pm") is shown as a chip and wins over the due chips while it is kept.
   const typed = useTypedDue(title);
+
+  const draft = useUILocal((s) => (takeDraft ? s.quickAddDraft : null));
+  useLayoutEffect(() => {
+    if (!draft) return;
+    setTitle(draft.title);
+    if (draft.size) setSize(draft.size);
+    if (draft.category) setCategory(draft.category);
+    setError(null);
+    useUILocal.getState().setQuickAddDraft(null);
+    inputRef.current?.focus({ preventScroll: true });
+  }, [draft]);
 
   useEffect(() => {
     if (!pulse) return;
@@ -225,7 +241,7 @@ export function QuickAddForm({ onAdded, allowMore = true, submitLabel = 'Add', s
       )}
       {showOptions && (
         <div className="qa-cats" role="radiogroup" aria-label="Category">
-          {TASK_CATEGORIES.map((c) => (
+          {CATEGORY_CHIPS.map((c) => (
             <button
               key={c}
               type="button"
@@ -253,7 +269,7 @@ export function QuickAddSheet() {
   if (!open) return null;
   return (
     <Panel title="New quest" onClose={() => setQuickAdd(false)} className="qa-panel" testId="quickadd-sheet" shortcuts="none">
-      <QuickAddForm />
+      <QuickAddForm takeDraft />
     </Panel>
   );
 }

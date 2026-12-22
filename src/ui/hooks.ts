@@ -13,7 +13,8 @@ export const CATEGORY_LABEL: Record<TaskCategory, string> = {
   social: 'Social',
   errands: 'Errands',
   creative: 'Creative',
-  'self-care': 'Self-care'
+  'self-care': 'Self-care',
+  other: 'Other'
 };
 
 export const SIZE_LABEL: Record<TaskSize, string> = { S: 'Small', M: 'Medium', L: 'Large' };

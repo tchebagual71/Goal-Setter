@@ -1,21 +1,24 @@
 /** Shop panel: daily picks, furniture, outfits, tools and seasonal stock. */
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { hashString } from '../core/rng';
 import { todayKey } from '../core/time';
 import type { ItemDef, ToolKind } from '../core/types';
 import { Button, CoinIcon, Panel, StarIcon, Tabs } from '../core/ui/kit';
 import { useUI } from '../core/ui-store';
 import { allItems, isPlaceable, isTool, progressionContent, toolKindOfItem } from './content-source';
+import { KindChips, matchesSearch, ofKind, ofWear, PinButton, SearchBox, SetLabel, SetList, usePaged, WearChips, WishStrip, type KindFilter, type WearFilter } from './browse';
 import { ItemIcon } from './ItemIcon';
 import { isShopItem, sellableItems } from './shop-logic';
 import { buyBlocker, currentSeason, isToolUnlocked, shopStock, useProgress } from './store';
 import { SHOP_TIER_COSTS, TOOL_NAMES, TOOL_UNLOCK_COSTS } from './unlocks';
+import { useWorld } from '../world';
 import './progression.css';
 
-type ShopTab = 'picks' | 'furniture' | 'outfits' | 'tools' | 'seasonal';
+type ShopTab = 'picks' | 'furniture' | 'sets' | 'outfits' | 'tools' | 'seasonal';
 const TABS: { id: ShopTab; label: string }[] = [
   { id: 'picks', label: "Today's Picks" },
   { id: 'furniture', label: 'Furniture' },
+  { id: 'sets', label: 'Sets' },
   { id: 'outfits', label: 'Outfits' },
   { id: 'tools', label: 'Tools' },
   { id: 'seasonal', label: 'Seasonal' }
@@ -46,7 +49,7 @@ function KeeperFace() {
   );
 }
 
-function ShopCard({ item }: { item: ItemDef }) {
+function ShopCard({ item, isNew = false }: { item: ItemDef; isNew?: boolean }) {
   const buy = useProgress((s) => s.buy);
   const coins = useProgress((s) => s.coins);
   const stars = useProgress((s) => s.stars);
@@ -63,6 +66,8 @@ function ShopCard({ item }: { item: ItemDef }) {
         <div>
           <p className="pg-card__name">{item.name}</p>
           <span className={`pg-rarity pg-rarity--${item.rarity}`}>{item.rarity}</span>
+          {isNew && <span className="pg-new">New</span>}
+          <SetLabel itemId={item.id} />
           {owned > 0 && isPlaceable(item) && <div className="pg-owned">Owned ×{owned}</div>}
         </div>
       </div>
@@ -72,6 +77,7 @@ function ShopCard({ item }: { item: ItemDef }) {
           <CoinIcon size={16} />
           {item.price}
         </span>
+        <PinButton item={item} />
         <Button
           small
           variant={blocker ? 'secondary' : 'primary'}
@@ -121,6 +127,14 @@ export function ShopPanel() {
   const coins = useProgress((s) => s.coins);
   const stars = useProgress((s) => s.stars);
   const claimed = useProgress((s) => s.claimedUnlocks);
+  const [query, setQuery] = useState('');
+  const [kind, setKind] = useState<KindFilter>('all');
+  const [wear, setWear] = useState<WearFilter>('all');
+  // What counted as seen when the shop opened, so "New" stays put while browsing and clears next time.
+  const [seenStars] = useState(() => useProgress.getState().shopSeenStars ?? 0);
+  useEffect(() => useProgress.getState().markShopSeen(), []);
+  const isNew = (i: ItemDef) => i.unlockStars > seenStars && i.unlockStars <= stars;
+  const island = useWorld((s) => s.currentIsland);
   const day = todayKey();
   const season = currentSeason();
   const items = allItems();
@@ -130,7 +144,7 @@ export function ShopPanel() {
     const byPrice = (a: ItemDef, b: ItemDef) => a.price - b.price || a.name.localeCompare(b.name);
     switch (tab) {
       case 'picks':
-        return shopStock(day);
+        return shopStock(day, island);
       case 'furniture':
         return sellable.filter((i) => isPlaceable(i) && i.category !== 'collectible' && !i.seasons?.length).sort(byPrice);
       case 'outfits':
@@ -146,7 +160,10 @@ export function ShopPanel() {
         return [];
     }
     // `claimed` invalidates the tools tab after a Star Tree claim.
-  }, [tab, items, stars, season, day, claimed]);
+  }, [tab, items, stars, season, day, claimed, island]);
+  const searchable = tab === 'furniture' || tab === 'outfits';
+  const filtered = searchable ? list.filter((i) => matchesSearch(i, query) && (tab === 'furniture' ? ofKind(i, kind) : ofWear(i, wear))) : list;
+  const { shown, more } = usePaged(filtered, `${tab}|${query}|${kind}|${wear}`);
 
   const lockedTools = tab === 'tools' ? (Object.keys(TOOL_UNLOCK_COSTS) as ToolKind[]).filter((k) => !isToolUnlocked(k)).sort((a, b) => TOOL_UNLOCK_COSTS[a] - TOOL_UNLOCK_COSTS[b]) : [];
   const nextTier = SHOP_TIER_COSTS.find((c) => c > stars);
@@ -170,16 +187,35 @@ export function ShopPanel() {
           {line}
         </p>
       </div>
+      <WishStrip />
       <Tabs label="Shop sections" tabs={TABS} value={tab} onChange={setTab} />
-      {list.length > 0 || lockedTools.length > 0 ? (
+      {searchable && <SearchBox value={query} onChange={setQuery} label={tab === 'outfits' ? 'Search outfits' : 'Search furniture'} />}
+      {tab === 'furniture' && <KindChips items={list} value={kind} onChange={setKind} />}
+      {tab === 'outfits' && <WearChips items={list} value={wear} onChange={setWear} />}
+      {tab === 'sets' ? (
+        <SetList
+          renderPieces={(p) => (
+            <ul className="pg-grid" aria-label={`${p.set.name} pieces`}>
+              {p.pieces.map((item) => (
+                <ShopCard key={item.id} item={item} isNew={isNew(item)} />
+              ))}
+            </ul>
+          )}
+        />
+      ) : shown.length > 0 || lockedTools.length > 0 ? (
+        <>
         <ul className="pg-grid" aria-label={TABS.find((t) => t.id === tab)?.label}>
-          {list.map((item) => (
-            <ShopCard key={item.id} item={item} />
+          {shown.map((item) => (
+            <ShopCard key={item.id} item={item} isNew={isNew(item)} />
           ))}
           {lockedTools.map((k) => (
             <LockedToolCard key={k} kind={k} stars={stars} />
           ))}
         </ul>
+        {more}
+        </>
+      ) : searchable && list.length > 0 ? (
+        <p className="ti-empty">Nothing on the shelf matches that. Try another word or kind!</p>
       ) : (
         <p className="ti-empty">
           {tab === 'seasonal' ? `Nothing seasonal on the shelf this ${season}. Check back when the weather turns!` : 'The shelves are being restocked. Finish a task and pop back soon!'}

@@ -6,6 +6,8 @@ import { useUI } from '../core/ui-store';
 import { lazyComponent } from '../core/lazy';
 import { WardrobePanel } from '../avatar';
 import { CatalogPanel, InventoryPanel, ShopPanel, StarTreePanel, availableUnlocks, useProgress } from '../progression';
+import { useQuests } from '../quests';
+import { SeasonsPanel, seasonsBadgeCount, useSeasons } from '../seasons';
 import { VillagerQuestsPanel, claimableQuestCount, useVillagers } from '../villagers';
 import { GoalsPanel } from './Goals';
 import { Icon, type IconName } from './icons';
@@ -36,16 +38,20 @@ const ENTRIES: MenuEntry[] = [
   { panel: 'inventory', testId: 'menu-decorate', label: 'Decorate', icon: 'sofa', tint: 'var(--c-leaf)' },
   { panel: 'catalog', testId: 'menu-catalog', label: 'Catalog', icon: 'catalog', tint: '#f3c9a3' },
   { panel: 'travel', testId: 'menu-travel', label: 'Travel', icon: 'boat', tint: '#9fd5e6' },
+  { panel: 'seasons', testId: 'menu-seasons', label: 'Seasons', icon: 'calendar', tint: '#ffd9c7' },
   { panel: 'stats', testId: 'menu-stats', label: 'Stats', icon: 'chart', tint: '#d9c8ee' },
   { panel: 'settings', testId: 'menu-settings', label: 'Settings', icon: 'gear', tint: 'var(--c-panel-2)' }
 ];
 
 /** Live badge counts for menu entries. */
-export function useMenuBadges(): { starTree: number; villagerQuests: number } {
+export function useMenuBadges(): { starTree: number; villagerQuests: number; seasons: number } {
   useProgress((s) => s.stars);
   useProgress((s) => s.claimedUnlocks);
   useVillagers((s) => s.quests);
-  return { starTree: availableUnlocks().length, villagerQuests: claimableQuestCount() };
+  useSeasons((s) => seasonsBadgeCount(s));
+  // Festival steps are counted from the completion log, so the same number is also re-read when quests change.
+  const seasons = useQuests(() => seasonsBadgeCount(useSeasons.getState()));
+  return { starTree: availableUnlocks().length, villagerQuests: claimableQuestCount(), seasons };
 }
 
 export function MenuSheet() {
@@ -70,7 +76,7 @@ export function MenuSheet() {
       <nav aria-label="Island menu">
         <ul className="mn-grid">
           {ENTRIES.map((e) => {
-            const badge = e.panel === 'starTree' ? badges.starTree : e.panel === 'villagerQuests' ? badges.villagerQuests : 0;
+            const badge = e.panel === 'starTree' ? badges.starTree : e.panel === 'villagerQuests' ? badges.villagerQuests : e.panel === 'seasons' ? badges.seasons : 0;
             return (
               <li key={e.testId}>
                 <button
@@ -131,6 +137,8 @@ export function PanelHost() {
       return <InventoryPanel />;
     case 'starTree':
       return <StarTreePanel />;
+    case 'seasons':
+      return <SeasonsPanel />;
     case 'villagerQuests':
       return <VillagerQuestsPanel />;
     default:

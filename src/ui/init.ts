@@ -4,7 +4,7 @@ import { inputState } from '../core/input';
 import { getSettings } from '../core/settings';
 import { todayKey } from '../core/time';
 import { useUI } from '../core/ui-store';
-import { isGoalReady, useQuests } from '../quests';
+import { isGoalReady, isHabit, isUnpaidRepeat, STAR_TASKS_PER_DAY, useQuests } from '../quests';
 import { useWorld } from '../world';
 import { useComfort } from './comfort';
 import { startReminders, stopReminders } from './reminders';
@@ -171,8 +171,14 @@ export function initUI(): void {
       const stars = record.reward.stars;
       const parts = [`+${coins} coins`];
       if (stars > 0) parts.push(`+${stars} ${stars === 1 ? 'star' : 'stars'}`);
+      // Kind notes for the two gentle limits; never framed as something lost.
+      const text = isUnpaidRepeat(record.reward)
+        ? 'Done again, lovely! Repeating quests pay out once a day.'
+        : record.reward.tasksToday === STAR_TASKS_PER_DAY + 1
+          ? `That’s a big day! Stars rest after ${STAR_TASKS_PER_DAY}, coins keep coming. ${parts.join(', ')}`
+          : `Nice! ${parts.join(', ')}`;
       const id = toast({
-        text: `Nice! ${parts.join(', ')}`,
+        text,
         tone: 'reward',
         // Dismissed by expireUndoToast (kept alive while a celebration covers it); this is only a safety net.
         ttlMs: 10 * 60_000,
@@ -182,7 +188,8 @@ export function initUI(): void {
       if (prev) useUI.getState().dismissToast(prev);
       undoToastFor.set(task.id, id);
       later(() => expireUndoToast(id), UNDO_TOAST_MS);
-      announceReadyGoal(task.goalId);
+      // A habit can go on long after its goal became ready: only finishing a real step is news.
+      if (!isHabit(task)) announceReadyGoal(task.goalId);
     }),
     bus.on('task:deleted', ({ task }) => dropUndoToast(task.id)),
     bus.on('celebration:start', () => {

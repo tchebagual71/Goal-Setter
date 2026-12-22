@@ -7,8 +7,10 @@ import type { DialogueContext, VillagerId } from '../core/types';
 import { findVillager } from './env';
 import { lineFor, useVillagers } from './store';
 
-export { useVillagers, claimableQuestCount, selectTrackedQuests, isBestFriend, FRIENDSHIP_MAX } from './store';
-export type { VillagersState, DialogueChoice, DialogueState, MilestoneGift } from './store';
+export { useVillagers, claimableQuestCount, selectTrackedQuests, isBestFriend, onFriendshipMilestone, FRIENDSHIP_MAX } from './store';
+export type { VillagersState, DialogueChoice, DialogueState, GuestSpeaker, GuestTalk, MilestoneGift } from './store';
+// Hook for the seasons module: what villagers say while a festival is on.
+export { setFestivalGreeter } from './env';
 // Friendship milestones and birthdays (pure helpers, for any surface that shows hearts or dates).
 export { bondProgress, bondText, heartsOf, type BondProgress } from './logic/friendship';
 export { isBirthdayOn, isBirthdayQuest, nextBirthday, upcomingBirthdays, birthdayLabel, type UpcomingBirthday } from './logic/birthdays';
@@ -32,7 +34,16 @@ export function villagerPositions(): { id: VillagerId; x: number; z: number }[] 
   return [...villagerRuntime.entries()].filter(([, r]) => r.present).map(([id, r]) => ({ id, x: r.x, z: r.z }));
 }
 
+type GuestTalkHandler = (id: string) => boolean;
+let guestTalk: GuestTalkHandler | null = null;
+
+/** The seasons module answers "talk to <id>" for travelers (ids that are not residents). Return true when handled. */
+export function setGuestTalkHandler(fn: GuestTalkHandler | null): void {
+  guestTalk = fn;
+}
+
 export function startTalk(id: VillagerId): void {
+  if (!findVillager(id) && guestTalk?.(id)) return;
   useVillagers.getState().startTalk(id);
 }
 

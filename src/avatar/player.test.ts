@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('../world', () => ({ playerRuntime: { x: 0, y: 0, z: 0, facing: 0, moving: false, running: false } }));
+vi.mock('../world', () => ({ heightAt: () => 0, useWorld: { getState: () => ({ location: 'island', currentIsland: 'sprout-cove' }) }, playerRuntime: { x: 0, y: 0, z: 0, facing: 0, moving: false, running: false } }));
 vi.mock('../content', () => ({ getItem: () => undefined, STARTER_OUTFIT_IDS: {} }));
 vi.mock('../progression', () => ({ ownsItem: () => false }));
 

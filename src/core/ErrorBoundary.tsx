@@ -2,8 +2,8 @@
  * Error boundaries. OWNER: lead (src/core).
  * A crash in the 3D world or in one panel must never take the to-do list (or the save) down with it.
  */
-import { Component, type ErrorInfo, type ReactNode } from 'react';
-import { downloadSave, isLoaded } from './save';
+import { Component, useState, type ErrorInfo, type ReactNode } from 'react';
+import { downloadSave, downloadStoredSave, isLoaded } from './save';
 
 interface Props {
   children: ReactNode;
@@ -46,8 +46,13 @@ export function WorldUnavailable() {
   );
 }
 
-/** Full-screen recovery card: the player can always get their data out. */
+/** Full-screen recovery card: the player can always get their data out, even when the save would not load. */
 export function CrashScreen({ title, message, onRetry }: { title: string; message: string; onRetry?: () => void }) {
+  const [noCopy, setNoCopy] = useState(false);
+  const exportData = () => {
+    if (isLoaded()) downloadSave();
+    else void downloadStoredSave().then((ok) => setNoCopy(!ok));
+  };
   return (
     <div className="ti-crash" role="alert">
       <div className="ti-crash__card">
@@ -57,12 +62,11 @@ export function CrashScreen({ title, message, onRetry }: { title: string; messag
           <button type="button" className="ti-btn" onClick={() => (onRetry ? onRetry() : window.location.reload())}>
             Try again
           </button>
-          {isLoaded() && (
-            <button type="button" className="ti-btn ti-btn--secondary" onClick={() => downloadSave()}>
-              Export my data
-            </button>
-          )}
+          <button type="button" className="ti-btn ti-btn--secondary" onClick={exportData}>
+            Export my data
+          </button>
         </div>
+        {noCopy && <p role="status">Your data can’t be read from this device right now, so there is nothing to export yet. Please try again in a moment.</p>}
       </div>
     </div>
   );

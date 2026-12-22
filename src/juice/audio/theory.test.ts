@@ -93,7 +93,10 @@ describe('island signatures', () => {
       expect(statement[3][0].len, m).toBeGreaterThanOrEqual(eighths - 2);
       expect([0, 7]).toContain(cadence);
       // melody register stays between an octave below and two octaves above the tonic octave
-      for (const bar of statement) for (const n of bar) expect(n.deg, m).toBeGreaterThanOrEqual(-3), expect(n.deg, m).toBeLessThanOrEqual(7);
+      for (const bar of statement) for (const n of bar) {
+        expect(n.deg, m).toBeGreaterThanOrEqual(-3);
+        expect(n.deg, m).toBeLessThanOrEqual(7);
+      }
     }
   });
 });
@@ -121,13 +124,11 @@ describe('section composer', () => {
           expect(p.beats).toBe(4 * spec.beatsPerBar);
           expect(p.index).toBe(index);
           expect(p.events.length).toBeGreaterThan(4);
-          for (const e of p.events) {
-            expect(e.beat).toBeGreaterThanOrEqual(0);
-            expect(e.beat).toBeLessThan(p.beats);
-            expect(e.dur).toBeGreaterThan(0);
-            expect(e.vel).toBeGreaterThan(0);
-            if (e.voice !== 'perc') expect(allowed.has(e.midi % 12), `${m} ${index} ${e.voice}`).toBe(true);
-          }
+          // One assertion per section, not per note: tens of thousands of expect() calls took seconds on their own.
+          const bad = p.events.filter(
+            (e) => !(e.beat >= 0 && e.beat < p.beats && e.dur > 0 && e.vel > 0 && (e.voice === 'perc' || allowed.has(e.midi % 12)))
+          );
+          expect(bad, `${m} ${index} ${phase}`).toEqual([]);
         }
       }
     }

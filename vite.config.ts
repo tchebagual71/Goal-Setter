@@ -73,7 +73,12 @@ export default defineConfig({
         codeSplitting: {
           groups: [
             { name: 'three', test: /node_modules[\\/]three[\\/]/, priority: 2 },
-            { name: 'vendor', test: /node_modules[\\/]/, priority: 1 }
+            { name: 'vendor', test: /node_modules[\\/]/, priority: 1 },
+            // Game data grows with every content update and is needed from the first frame (a placed or worn item
+            // is looked up synchronously). On its own it downloads next to the code, and a code-only release
+            // leaves it cached. Its few helpers from src/core come along (they have to load first anyway).
+            { name: 'items', test: /src[\\/]content[\\/]items[\\/]/, priority: 1 },
+            { name: 'dialogue', test: /src[\\/]content[\\/](dialogue[\\/]|friendship)/, priority: 1 }
           ]
         }
       }

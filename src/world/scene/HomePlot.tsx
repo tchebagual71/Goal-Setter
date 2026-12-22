@@ -11,7 +11,7 @@ import { bus } from '../../core/events';
 import { getSettings } from '../../core/settings';
 import { toonMaterial } from '../../core/three/toon';
 import type { HomeStage, Vec2 } from '../../core/types';
-import { homeStageFor, useProgress } from '../../progression';
+import { homeExterior, homeStageFor, useProgress } from '../../progression';
 import type { IslandData } from '../gen/island';
 import { terrainHeight } from '../gen/shape';
 import { HOME_HALF_D, HOME_HALF_W, homeSignSpot } from '../home';
@@ -31,7 +31,6 @@ const WINDOW = '#ffe6a6';
 const SNOW = '#f7fbff';
 /** Roof (and shutter) color follows the wallpaper the player picked inside. */
 export const HOME_ROOFS = ['#f2a093', '#86cdb0', '#eda2c2', '#8dbfe8'] as const;
-const DOORS = ['#7cc4b8', '#f6c56f', '#8fb7e8', '#f3a08c'] as const;
 
 interface PlotGeo {
   fixed: THREE.BufferGeometry;
@@ -243,18 +242,17 @@ function stage3(f: GeoBuilder, g: GeoBuilder, s: GeoBuilder, roof: string, door:
 }
 
 const cache = new Map<string, PlotGeo>();
-function plotGeo(stage: HomeStage, style: number, sign_: Vec2): PlotGeo {
-  const key = `${stage}|${style}`;
+function plotGeo(stage: HomeStage, roof: string, door: string, sign_: Vec2): PlotGeo {
+  const key = `${stage}|${roof}|${door}`;
   let geo = cache.get(key);
   if (geo) return geo;
   const f = new GeoBuilder();
   const g = new GeoBuilder();
   const s = new GeoBuilder();
-  const roof = HOME_ROOFS[style % HOME_ROOFS.length];
   if (stage === 0) stage0(f);
   else if (stage === 1) stage1(f);
   else if (stage === 2) stage2(f);
-  else stage3(f, g, s, roof, DOORS[style % DOORS.length]);
+  else stage3(f, g, s, roof, door);
   const sg = new GeoBuilder();
   sign(sg, sign_.x, sign_.z, roof);
   geo = { fixed: f.build(), glow: g.build(), snow: s.build(), sign: sg.build() };
@@ -277,7 +275,9 @@ const _s = new THREE.Vector3();
 export function HomePlot({ data, snowy }: { data: IslandData; snowy: boolean }) {
   const home = data.layout.home;
   const tasks = useProgress((s) => s.home.tasksBest);
-  const style = useProgress((s) => s.home.wall);
+  // Roof and door colours are the player's exterior choice (progression owns the palette).
+  const roof = useProgress((s) => homeExterior(s.home).roof);
+  const door = useProgress((s) => homeExterior(s.home).door);
   const stage = homeStageFor(tasks);
   const rise = useRef(0);
   const group = useRef<THREE.Group>(null);
@@ -298,8 +298,8 @@ export function HomePlot({ data, snowy }: { data: IslandData; snowy: boolean }) 
   const geo = useMemo(() => {
     if (!home) return null;
     const sp = homeSignSpot(home);
-    return plotGeo(stage, style, { x: sp.x - home.x, z: sp.z - home.z });
-  }, [home, stage, style]);
+    return plotGeo(stage, roof, door, { x: sp.x - home.x, z: sp.z - home.z });
+  }, [home, stage, roof, door]);
 
   useFrame((state, dt) => {
     const g = group.current;

@@ -27,12 +27,21 @@ test('home: real tasks build it stage by stage, then it can be entered, decorate
     const t = window.__tidy as { bus: { on: (e: string, f: (p: { stage: number }) => void) => void } };
     t.bus.on('home:stageChanged', (e) => (window as unknown as { __homeStage: (n: number) => void }).__homeStage(e.stage));
   });
+  // Cards also move on by themselves, so count the ones the game shows instead of the ones the test managed to tap away.
+  const cards: string[] = [];
+  await page.exposeFunction('__card', (kind: string) => void cards.push(kind));
+  await page.evaluate(() => {
+    const t = window.__tidy as { bus: { on: (e: string, f: (p: { kind: string }) => void) => void } };
+    t.bus.on('celebration:start', (e) => (window as unknown as { __card: (k: string) => void }).__card(e.kind));
+  });
+  const homeCards = () => cards.filter((k) => k === 'home').length;
   for (const [count, stage, remaining] of [
     [2, 1, '8'],
     [3, 2, '5']
   ] as const) {
     await storeCompleteTasks(page, Array.from({ length: count }, () => 'S' as const), `Stage ${stage} chore`);
-    expect(await dismissCelebrations(page, 300)).toContain('home');
+    await dismissCelebrations(page, 300);
+    await expect.poll(homeCards).toBe(stage);
     await expect(hint).toHaveAttribute('data-remaining', remaining);
     expect(stages.at(-1)).toBe(stage);
   }
@@ -40,7 +49,8 @@ test('home: real tasks build it stage by stage, then it can be entered, decorate
   expect(await page.evaluate(() => (window.__tidy as { enterHome: () => boolean }).enterHome())).toBe(false);
 
   await storeCompleteTasks(page, ['S', 'S', 'S', 'S', 'S'], 'Last chore');
-  expect(await dismissCelebrations(page, 300)).toContain('home');
+  await dismissCelebrations(page, 300);
+  await expect.poll(homeCards).toBe(3);
   expect(stages).toEqual([1, 2, 3]);
   await expect(hint).toHaveCount(0);
 
@@ -132,4 +142,26 @@ test('home: an old save with furniture out on the island gets it packed for the 
   await expect(page.getByText('Your furniture is packed and waiting for your new home.').first()).toBeVisible();
   expect(await readStore<string[]>(page, 'progress', 's.placed.map((p) => p.uid)')).toEqual(['old-2']);
   expect(await readStore<number>(page, 'progress', `s.inventory[${JSON.stringify(chair)}] ?? 0`)).toBe(1);
+});
+
+test('home: wall pieces that used to stand on the floor are hung up on load', async ({ page }) => {
+  await freshGame(page, { fast: true });
+  const json = await page.evaluate(() => (window.__tidy as { exportSaveJson: () => string }).exportSaveJson());
+  const save = JSON.parse(json) as { slices: { progression: { data: Record<string, unknown> } } };
+  const data = save.slices.progression.data;
+  data.home = { tasksBest: 10, wall: 0, floor: 0 };
+  data.placed = [
+    { uid: 'w1', itemId: 'wall_star_tapestry', islandId: 'home', x: 1, z: -3, rot: 0 },
+    { uid: 'w2', itemId: 'wall_harbor_map', islandId: 'home', x: -2, z: -2, rot: 2 },
+    { uid: 'f1', itemId: 'furniture_sprout_table', islandId: 'home', x: 2, z: -1, rot: 0 }
+  ];
+  await page.evaluate((text) => (window.__tidy as { importSaveJson: (t: string) => unknown }).importSaveJson(text), JSON.stringify(save));
+  await expect(page.getByText('Your wall pieces now hang on the walls.').first()).toBeVisible();
+  const placed = await readStore<{ uid: string; x: number; z: number; rot: number }[]>(page, 'progress', 's.placed');
+  expect(placed.map((p) => p.uid)).toEqual(['w1', 'w2', 'f1']);
+  expect(placed[2]).toMatchObject({ x: 2, z: -1 });
+  for (const p of placed.slice(0, 2)) {
+    const against = p.rot === 0 ? p.z === HOME_ROOM_0.minZ : p.rot === 1 ? p.x === HOME_ROOM_0.minX : p.x === HOME_ROOM_0.maxX;
+    expect(against, JSON.stringify(p)).toBe(true);
+  }
 });

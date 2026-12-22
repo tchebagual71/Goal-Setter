@@ -7,8 +7,10 @@ import type { ItemDef, Rarity, RewardBonus, RewardBreakdown, RewardBundle, Task,
 
 export interface RewardContext {
   task: Task;
-  /** Completions already recorded today (before this one). */
+  /** Completions already recorded today (before this one), not counting same-day repeats of a recurring task. */
   tasksTodayBefore: number;
+  /** A recurring task whose series was already completed today: it is recorded and counted, but pays only once a day. */
+  repeatToday?: boolean;
   /** Streak length in days after this completion is counted. */
   streakDaysAfter: number;
   isFirstOfDay: boolean;
@@ -43,6 +45,9 @@ export const COMBO_STEP = 0.1;
 export const COMBO_MAX = 1.5;
 /** Nth task of the day that grants a combo star. */
 export const COMBO_STAR_TASKS: readonly number[] = [3, 5];
+
+/** Completions a day that earn stars. After these the stars rest until tomorrow; coins and XP carry on as usual. */
+export const STAR_TASKS_PER_DAY = 15;
 
 /** Granted once per goal on `goal:completed`. */
 export const GOAL_COMPLETE_REWARD: Readonly<RewardBundle> = Object.freeze({ coins: 100, stars: 5, xp: 100, items: [] });
@@ -89,14 +94,40 @@ function bonus(kind: RewardBonus['kind'], label: string, b: { coins: number; sta
   return { kind, label, coins: b.coins, stars: b.stars, xp: b.xp };
 }
 
+/** The Nth completion of the day (N >= 1) comes after the stars have gone to rest. */
+export function starsRestAt(nthToday: number): boolean {
+  return nthToday > STAR_TASKS_PER_DAY;
+}
+
+/** True for the reward of a same-day repeat: nothing was paid, not even the base. */
+export function isUnpaidRepeat(r: Pick<RewardBreakdown, 'base'>): boolean {
+  return r.base.coins === 0 && r.base.stars === 0 && r.base.xp === 0;
+}
+
 /**
  * Compute the full reward breakdown for one completion.
  * Totals = round(base × combo) + bonuses; every number is an integer.
+ * From the 16th task of the day on, stars rest (0); coins, XP and drops are unchanged. A same-day repeat pays nothing.
+ * Whatever is decided here is what the completion record keeps, so undo takes back exactly what was given.
  * RNG call order: drop roll, then (only on a hit) rarity, then item.
  */
 export function computeReward(ctx: RewardContext, rng: Rng = defaultRng): RewardBreakdown {
+  const before = Math.max(0, Math.floor(ctx.tasksTodayBefore));
+  if (ctx.repeatToday) {
+    return {
+      ...emptyBundle(),
+      base: { coins: 0, stars: 0, xp: 0 },
+      // A line that says why there is nothing to count up (the celebration card lists every bonus label).
+      bonuses: [bonus('combo', 'Again today! Rewarded once a day', { coins: 0, stars: 0, xp: 0 })],
+      comboMultiplier: 1,
+      tasksToday: Math.max(1, before),
+      streakDays: Math.max(0, Math.floor(ctx.streakDaysAfter)),
+      drop: null
+    };
+  }
+  const tasksToday = before + 1;
   const base = { ...BASE_REWARD[ctx.task.size] };
-  const tasksToday = Math.max(0, Math.floor(ctx.tasksTodayBefore)) + 1;
+  if (starsRestAt(tasksToday)) base.stars = 0;
   const combo = comboMultiplier(tasksToday);
   const bonuses: RewardBonus[] = [];
 
@@ -109,6 +140,10 @@ export function computeReward(ctx: RewardContext, rng: Rng = defaultRng): Reward
   }
   if (COMBO_STAR_TASKS.includes(tasksToday)) {
     bonuses.push(bonus('combo', 'Combo star!', { coins: 0, stars: 1, xp: 0 }));
+  }
+
+  if (tasksToday === STAR_TASKS_PER_DAY + 1) {
+    bonuses.push(bonus('combo', 'Big day! Stars are resting', { coins: 0, stars: 0, xp: 0 }));
   }
 
   const streak = Math.max(0, Math.floor(ctx.streakDaysAfter));

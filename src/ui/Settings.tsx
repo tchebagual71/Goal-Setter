@@ -16,6 +16,7 @@ import { useSettings } from '../core/settings';
 import { now } from '../core/time';
 import type { Settings } from '../core/types';
 import { Button, Panel } from '../core/ui/kit';
+import { StorageNotice } from '../core/ui/StorageNotice';
 import { useUI } from '../core/ui-store';
 import { noteExported, useComfort } from './comfort';
 import { Icon } from './icons';
@@ -255,7 +256,7 @@ export function SettingsPanel() {
   };
 
   const replayTutorial = () => {
-    useUIPrefs.getState().setPrefs({ onboardingStep: 0, onboardingTaskId: null });
+    useUIPrefs.getState().setPrefs({ onboardingStep: 0, onboardingTaskIds: [] });
     update({ onboarded: false });
     useUI.getState().closeAll();
   };
@@ -360,6 +361,7 @@ export function SettingsPanel() {
       </Section>
 
       <Section title="Your save">
+        <StorageNotice />
         <p className="st-note">Everything stays on this device. Export a copy to move it or keep it safe.</p>
         <div className="st-actions">
           <Button
@@ -413,7 +415,7 @@ export function SettingsPanel() {
 
       <Section title="Start over">
         <div className="st-actions">
-          <Button variant="secondary" onClick={replayTutorial}>
+          <Button variant="secondary" data-testid="settings-replay" onClick={replayTutorial}>
             <Icon name="sparkle" size={18} /> Replay the tutorial
           </Button>
           {resetStage === 0 && (

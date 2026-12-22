@@ -1,0 +1,16 @@
+/* Item, hair and body pictures; loaded with thumbs.tsx wherever they are shown. OWNER: avatar. */
+.wd-thumb {
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+.wd-thumb canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+}
+.wd-thumb canvas.is-ready {
+  opacity: 1;
+}

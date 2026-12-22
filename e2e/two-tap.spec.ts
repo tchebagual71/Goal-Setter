@@ -1,6 +1,6 @@
 import { type Locator, type Page } from '@playwright/test';
 import { expect, test } from './fixtures';
-import { dismissCelebrations, freshGame, storeCompleteTasks, taskRow, taskStatus, waitForTask } from './helpers';
+import { dismissCelebrations, freshGame, taskRow, taskStatus, waitForTask } from './helpers';
 
 /** Counts taps so each flow can assert the two-tap rule. */
 function tapper() {
@@ -79,11 +79,16 @@ test('two-tap rule: add and complete from world, a panel and the quest log', asy
 
 test('two-tap rule holds with stacked toasts: panel header shortcuts stay tappable', async ({ page }) => {
   await freshGame(page, { fast: true });
-  // Two completions + the unlock they cause leave several toasts (undo, unlock) on screen.
-  await storeCompleteTasks(page, ['L'], 'First');
-  await storeCompleteTasks(page, ['L'], 'Second');
-  await dismissCelebrations(page, 300);
-  await expect.poll(() => page.locator('.ui-toast').count()).toBeGreaterThanOrEqual(3);
+  // The stack itself is what matters here. Toasts from real completions leave on their own clock (6 s, or 4 s after
+  // the celebration), which a slow machine can use up before the first tap: these stay until the test is over.
+  await page.evaluate(() => {
+    const ui = (window.__tidy as Record<string, { getState: () => { toast: (t: unknown) => void } }>).ui.getState();
+    const action = { label: 'Undo', run: () => undefined };
+    for (const text of ['Nice! +60 coins, +4 stars', 'Nice! +72 coins, +4 stars', 'New unlock ready in the Star Tree: Blossom Key!']) {
+      ui.toast({ text, tone: 'reward', ttlMs: 10 * 60_000, action });
+    }
+  });
+  await expect(page.locator('.ui-toast')).toHaveCount(3);
   for (const entry of ['travel', 'shop', 'starTree']) {
     await page.getByTestId('menu-btn').click();
     await page.getByTestId(`menu-${entry}`).click();

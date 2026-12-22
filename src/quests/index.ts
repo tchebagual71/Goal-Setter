@@ -31,6 +31,8 @@ export {
   isDueToday,
   tasksCompletedOn,
   goalProgress,
+  isHabit,
+  goalHabits,
   selectStats
 } from './selectors';
 export { nextDueDate, nextOccurrenceDue, hasNextOccurrence, describeRecurrence } from './recurrence';
@@ -67,6 +69,8 @@ export {
   BASE_REWARD,
   RARITY_WEIGHTS,
   GOAL_COMPLETE_REWARD,
+  STAR_TASKS_PER_DAY,
+  isUnpaidRepeat,
   type RewardContext
 } from './rewards';
 export { TITLE_MAX, NOTES_MAX, DEFAULT_CATEGORY, DEFAULT_SIZE } from './sanitize';

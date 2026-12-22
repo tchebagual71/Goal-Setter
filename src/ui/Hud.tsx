@@ -5,6 +5,7 @@ import { CoinIcon, StarIcon } from '../core/ui/kit';
 import { useUI } from '../core/ui-store';
 import { availableUnlocks, homeHintText, homeProgress, homeProgressText, levelForXp, useProgress } from '../progression';
 import { comboMultiplier, selectNextUp, tasksCompletedOn, useQuests } from '../quests';
+import { SeasonsHudChip } from '../seasons';
 import { useGameClock } from '../world';
 import { formatHour, useAnimatedNumber, useToday } from './hooks';
 import { formatCompact, formatExact } from './hudFormat';
@@ -17,7 +18,7 @@ import { claimSummary } from './welcome';
 function MenuButton() {
   const setMenu = useUILocal((s) => s.setMenu);
   const badges = useMenuBadges();
-  const total = badges.starTree + badges.villagerQuests;
+  const total = badges.starTree + badges.villagerQuests + badges.seasons;
   return (
     <button
       type="button"
@@ -151,7 +152,9 @@ function ComboChip() {
   return (
     <div className="hud-chip hud-combo" data-testid="hud-combo" role="status" aria-label={`Combo: ${count} tasks today, times ${mult.toFixed(1)}`}>
       <Icon name="bolt" size={16} />
-      <span aria-hidden="true">Combo ×{mult.toFixed(1)}</span>
+      <span aria-hidden="true">
+        <span className="hud-combo__word">Combo </span>×{mult.toFixed(1)}
+      </span>
     </div>
   );
 }
@@ -223,12 +226,12 @@ export function ClaimChip() {
 }
 
 function NextUp() {
-  const qs = useQuests();
+  const tasks = useQuests((s) => s.tasks);
   const today = useToday();
   const openPanel = useUI((s) => s.openPanel);
   const setQuickAdd = useUI((s) => s.setQuickAdd);
   const [checking, setChecking] = useState<string | null>(null);
-  const next = useMemo(() => selectNextUp(qs, today), [qs, today]);
+  const next = useMemo(() => selectNextUp({ tasks }, today), [tasks, today]);
 
   if (!next) {
     return (
@@ -276,6 +279,7 @@ export function Hud() {
         <ClockChip />
         <div className="hud-chips">
           <ClaimChip />
+          <SeasonsHudChip />
           <ComboChip />
           <HomeChip />
           <StreakChip />

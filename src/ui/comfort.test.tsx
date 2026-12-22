@@ -14,7 +14,7 @@ import { BACKUP_NUDGE_DAYS, DEFAULT_COMFORT, sanitizeComfort, useComfort } from 
 import { inStickZone, Joystick, STICK_SLOP, Toasts } from './Controls';
 import { ClaimChip } from './Hud';
 import { __resetUIForTests, initUI } from './init';
-import { __resetLaunchForTests, parseLaunchIntent, runLaunchIntent, sharedTextToTitle, stripLaunchParams } from './launch';
+import { __resetLaunchForTests, parseLaunchIntent, performLaunchIntent, runLaunchIntent, sharedTextToTitle, stripLaunchParams } from './launch';
 import { QuickAddSheet } from './QuickAdd';
 import { checkDueTimes, checkMorning, dueMessage, dueMinutes, dueReminders, isMorning, morningMessage, syncBadge } from './reminders';
 import { lastExportText, reminderNote, SettingsPanel } from './Settings';
@@ -502,6 +502,19 @@ describe('launch intents', () => {
     await waitFor(() => expect((screen.getByTestId('quickadd-input') as HTMLInputElement).value).toBe('Call the dentist'));
     fireEvent.click(screen.getByTestId('quickadd-submit'));
     expect(addTask.mock.calls[0]![0]).toMatchObject({ title: 'Call the dentist' });
+  });
+
+  it('text shared while quick-add is already open replaces the title, once', () => {
+    render(<QuickAddSheet />);
+    const field = () => (screen.getByTestId('quickadd-input') as HTMLInputElement).value;
+    act(() => useUI.getState().setQuickAdd(true));
+    fireEvent.change(screen.getByTestId('quickadd-input'), { target: { value: 'half typ' } });
+    act(() => performLaunchIntent({ kind: 'add', text: 'Buy stamps' }));
+    expect(field()).toBe('Buy stamps');
+    expect(useUILocal.getState().quickAddDraft).toBeNull();
+    act(() => useUI.getState().setQuickAdd(false));
+    act(() => useUI.getState().setQuickAdd(true));
+    expect(field()).toBe('');
   });
 
   it('during onboarding shortcuts are ignored but shared text is kept until onboarding is done', () => {

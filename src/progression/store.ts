@@ -32,7 +32,7 @@ import type {
 import { ISLAND_IDS } from '../core/types';
 import { useUI } from '../core/ui-store';
 import { sayLine } from '../villagers';
-import { getIslandLayout, isWalkable, registerObstacle, unregisterObstacle } from '../world';
+import { getIslandLayout, isWalkable, registerObstacle, unregisterObstacle, useWorld } from '../world';
 import {
   blossomBase,
   blossomNode,
@@ -54,7 +54,9 @@ import {
   canPlaceIn,
   clampStyleIndex,
   HOME_FINISHED,
+  HOME_DOOR_STYLES,
   HOME_FLOORS,
+  HOME_ROOF_STYLES,
   HOME_WALLS,
   homeRoomArea,
   homeRoomLevelFor,
@@ -64,9 +66,13 @@ import {
   type HomeRoomLevel
 } from './home';
 import { LEVEL_ITEM_EVERY, LEVEL_UP_COINS, levelForXp } from './levels';
-import { cellKey, footprintCells, occupiedCells, placementProblem, type PlacementProblem, type Rot } from './placement';
-import { computeShopStock, inSeason, isShopItem } from './shop-logic';
+import { mountIn, pieceInfo } from './mount';
+import { cellKey, footprintCells, footprintCenter, occupiedCells, placementProblem, type PlacedPiece, type PlacementProblem, type Rot } from './placement';
+import { setProgressList } from './sets';
+import { computeShopStock, DAILY_PICKS, inSeason, isShopItem } from './shop-logic';
 import { buildUnlockTree, nodesCrossed, TOOL_NAMES } from './unlocks';
+import { onWall, wallAnchors, wallProblem, wallSideOf, wallSlots, type WallPiece, type WallRow } from './walls';
+import { FURNISH_SETS } from '../content/items/furnish';
 
 /* ------------------------------------------------------------------ */
 /* Types                                                               */
@@ -118,7 +124,7 @@ export interface PersistedProgress {
   inventory: Record<ItemId, number>;
   discovered: ItemId[];
   claimedUnlocks: string[];
-  placed: PlacedItem[];
+  placed: PlacedPiece[];
   landmarks: BuiltLandmark[];
   completionsSinceGift: number;
   catalogMilestonesClaimed: number[];
@@ -128,6 +134,14 @@ export interface PersistedProgress {
   home: HomeState;
   /** Star Blossoms: the repeating track past the last Star Tree node (see ./blossoms.ts). */
   blossoms: BlossomState;
+  /** Furnishing sets whose completion thank-you was paid (once each, never again after an undo). */
+  setsClaimed?: string[];
+  /** Items the player is saving for, first = the current goal. */
+  wishlist?: ItemId[];
+  /** Pieces new to the bag since it was last opened. */
+  bagNew?: ItemId[];
+  /** Star count at the last shop visit: anything unlocked after it is marked "New". */
+  shopSeenStars?: number;
 }
 
 /** The player's home (see ./home.ts for the rules). */
@@ -137,6 +151,9 @@ export interface HomeState {
   /** Index into HOME_WALLS / HOME_FLOORS. */
   wall: number;
   floor: number;
+  /** Index into HOME_ROOF_STYLES / HOME_DOOR_STYLES. Absent = follows the wall color, as it always has. */
+  roof?: number;
+  door?: number;
 }
 
 export interface ProgressState extends PersistedProgress {
@@ -148,11 +165,20 @@ export interface ProgressState extends PersistedProgress {
    */
   claimBlossom: (index: number, choice: string) => boolean;
   /** `place` is an island id (its garden area) or 'home' (inside the finished home). */
-  placeItem: (itemId: ItemId, place: PlaceId, x: number, z: number, rot: 0 | 1 | 2 | 3) => PlacedItem | null;
-  moveItem: (uid: string, x: number, z: number, rot: 0 | 1 | 2 | 3) => boolean;
+  placeItem: (itemId: ItemId, place: PlaceId, x: number, z: number, rot: 0 | 1 | 2 | 3, row?: WallRow) => PlacedPiece | null;
+  /** Small pieces standing on a moved table come along. `row` only matters for wall pieces. */
+  moveItem: (uid: string, x: number, z: number, rot: 0 | 1 | 2 | 3, row?: WallRow) => boolean;
   storeItem: (uid: string) => void;
-  /** Free wallpaper / floor choice for the home. */
-  setHomeStyle: (patch: { wall?: number; floor?: number }) => void;
+  /** Put everything placed here back in the bag. Returns how many pieces. */
+  storeAll: (place: PlaceId) => number;
+  /** Free wallpaper / floor / roof / door choice for the home. */
+  setHomeStyle: (patch: { wall?: number; floor?: number; roof?: number; door?: number }) => void;
+  /** Pin or unpin something to save for. */
+  toggleWish: (itemId: ItemId) => void;
+  /** Make a pinned item the current goal. */
+  focusWish: (itemId: ItemId) => void;
+  markBagSeen: () => void;
+  markShopSeen: () => void;
 }
 
 export const LEDGER_CAP = 200;
@@ -177,7 +203,11 @@ export function defaultProgress(): PersistedProgress {
     levelRewardedUpTo: 1,
     ledger: [],
     home: { tasksBest: 0, wall: 0, floor: 0 },
-    blossoms: defaultBlossoms()
+    blossoms: defaultBlossoms(),
+    setsClaimed: [],
+    wishlist: [],
+    bagNew: [],
+    shopSeenStars: 0
   };
 }
 
@@ -199,14 +229,37 @@ export const useProgress = create<ProgressState>(() => ({
   buy: (itemId) => buyItem(itemId),
   claimUnlock: (nodeId) => claimUnlockNode(nodeId, false),
   claimBlossom: (index, choice) => claimBlossomReward(index, choice),
-  placeItem: (itemId, islandId, x, z, rot) => placeItemAt(itemId, islandId, x, z, rot),
-  moveItem: (id, x, z, rot) => movePlaced(id, x, z, rot),
+  placeItem: (itemId, islandId, x, z, rot, row) => placeItemAt(itemId, islandId, x, z, rot, row),
+  moveItem: (id, x, z, rot, row) => movePlaced(id, x, z, rot, row),
   storeItem: (id) => storePlaced(id),
+  storeAll: (place) => storeAllPlaced(place),
+  toggleWish: (id) => {
+    const list = get().wishlist ?? [];
+    if (list.includes(id)) set({ wishlist: list.filter((w) => w !== id) });
+    else if (canWish(id)) set({ wishlist: [...list, id].slice(-WISHLIST_MAX) });
+  },
+  focusWish: (id) => {
+    const list = get().wishlist ?? [];
+    if (list.includes(id) && list[0] !== id) set({ wishlist: [id, ...list.filter((w) => w !== id)] });
+  },
+  markBagSeen: () => {
+    if (get().bagNew?.length) set({ bagNew: [] });
+  },
+  markShopSeen: () => {
+    if (get().shopSeenStars !== get().stars) set({ shopSeenStars: get().stars });
+  },
   setHomeStyle: (patch) => {
     const h = get().home;
     const wall = patch.wall === undefined ? h.wall : clampStyleIndex(patch.wall, HOME_WALLS.length);
     const floor = patch.floor === undefined ? h.floor : clampStyleIndex(patch.floor, HOME_FLOORS.length);
-    if (wall !== h.wall || floor !== h.floor) set({ home: { ...h, wall, floor } });
+    const roof = patch.roof === undefined ? h.roof : clampStyleIndex(patch.roof, HOME_ROOF_STYLES.length);
+    const door = patch.door === undefined ? h.door : clampStyleIndex(patch.door, HOME_DOOR_STYLES.length);
+    if (wall !== h.wall || floor !== h.floor || roof !== h.roof || door !== h.door) {
+      const next: HomeState = { ...h, wall, floor };
+      if (roof !== undefined) next.roof = roof;
+      if (door !== undefined) next.door = door;
+      set({ home: next });
+    }
   }
 }));
 
@@ -476,7 +529,9 @@ export function grant(reward: RewardBundle, source: GrantSource | string, opts: 
   const earnedNow = computeBlossomStatus(stars, blossoms, base).earned;
   if (earnedNow > 0 && blossoms.seed === 0) blossoms = { ...blossoms, seed: newBlossomSeed() };
 
+  const fresh = opts.silent ? [] : newItems.filter((id) => isPlaceable(itemById(id)));
   set({ coins, stars, xp, level, inventory, discovered, levelRewardedUpTo, blossoms });
+  if (fresh.length) set({ bagNew: [...(s.bagNew ?? []).filter((id) => !fresh.includes(id)), ...fresh].slice(-60) });
 
   for (const a of acquired) bus.emit('item:acquired', a);
   emitWallet();
@@ -487,6 +542,7 @@ export function grant(reward: RewardBundle, source: GrantSource | string, opts: 
     for (let n = earnedBefore + 1; n <= earnedNow; n++) bus.emit('unlock:available', { node: blossomNode(n, base) });
   }
   checkCatalogMilestones(!!opts.silent);
+  if (newItems.length) checkFurnishSets(!!opts.silent);
   return newItems;
 }
 
@@ -632,6 +688,47 @@ export function checkCatalogMilestones(silent = false): void {
   }
 }
 
+/** Pay the one-time thank-you for every furnishing set that just became complete. */
+export function checkFurnishSets(silent = false): void {
+  for (const p of setProgressList(get().discovered)) {
+    const claimed = get().setsClaimed ?? [];
+    if (!p.complete || claimed.includes(p.set.id)) continue;
+    set({ setsClaimed: [...claimed, p.set.id] });
+    grant({ coins: p.reward, stars: 0, xp: 0, items: [] }, 'catalog', { silent });
+    if (!silent) useUI.getState().toast({ text: `${p.set.name} set complete! Here are ${p.reward} coins for your next cozy idea.`, tone: 'reward', ttlMs: 6000 });
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Wishlist                                                            */
+/* ------------------------------------------------------------------ */
+
+export const WISHLIST_MAX = 12;
+
+/** Anything the shop sells (now or later) that isn't a one-time piece already owned. */
+export function canWish(id: ItemId): boolean {
+  const item = itemById(id);
+  return !!item && isShopItem(item) && !((item.outfit || isTool(item)) && ownsItem(id));
+}
+
+export interface WishGoal {
+  item: ItemDef;
+  /** Coins still needed (0 = affordable now). */
+  coinsToGo: number;
+  starsToGo: number;
+}
+
+let goalCache: { key: string; goal: WishGoal | null } | null = null;
+/** The pinned item the player is saving for. Stable while nothing changes, so it works as a store selector. */
+export function wishGoal(s: Pick<PersistedProgress, 'wishlist' | 'coins' | 'stars'> = get()): WishGoal | null {
+  const item = itemById(s.wishlist?.[0] ?? '');
+  const key = item ? `${item.id}|${s.coins}|${s.stars}` : '';
+  if (goalCache?.key === key && goalCache.goal?.item === item) return goalCache.goal;
+  const goal = item ? { item, coinsToGo: Math.max(0, item.price - s.coins), starsToGo: Math.max(0, item.unlockStars - s.stars) } : null;
+  goalCache = { key, goal };
+  return goal;
+}
+
 /** Number of discovered items that exist in content. */
 export function discoveredCount(): number {
   return get().discovered.filter((id) => !!itemById(id)).length;
@@ -645,8 +742,10 @@ export function currentSeason(): Season {
   return seasonOf(now(), getSettings().hemisphere);
 }
 
-export function shopStock(day: DayKey): ItemDef[] {
-  return computeShopStock(allItems(), day, get().stars, currentSeason());
+/** Today's picks at the stall of the island the player is on (or was on before stepping inside). */
+export function shopStock(day: DayKey, island: IslandId = useWorld.getState().currentIsland): ItemDef[] {
+  const local = FURNISH_SETS.find((f) => f.islandId === island)?.id;
+  return computeShopStock(allItems(), day, get().stars, currentSeason(), DAILY_PICKS, island, (i) => !!local && pieceInfo(i).setId === local);
 }
 
 /** Why an item can't be bought right now, or null if it can. */
@@ -673,6 +772,8 @@ function buyItem(itemId: ItemId): boolean {
   }
   const item = itemById(itemId) as ItemDef;
   set({ coins: get().coins - item.price, coinsSpent: get().coinsSpent + item.price });
+  const wishes = get().wishlist;
+  if (wishes?.includes(itemId)) set({ wishlist: wishes.filter((w) => w !== itemId) });
   bus.emit('shop:purchased', { itemId, price: item.price });
   grant({ coins: 0, stars: 0, xp: 0, items: [itemId] }, 'shop');
   return true;
@@ -728,6 +829,12 @@ export function homeRoomLevel(): HomeRoomLevel {
   return homeRoomLevelFor(get().claimedUnlocks);
 }
 
+/** The cottage's outside colors: the player's pick, or the ones that have always gone with their wall color. */
+export function homeExterior(home: HomeState = get().home): { roof: string; door: string } {
+  const pick = (styles: typeof HOME_ROOF_STYLES, chosen: number | undefined) => (styles[chosen ?? home.wall % 4] ?? styles[0]).color;
+  return { roof: pick(HOME_ROOF_STYLES, home.roof), door: pick(HOME_DOOR_STYLES, home.door) };
+}
+
 /**
  * Tell progression the player's lifetime completed-task count (core glue calls this after every
  * completion, undo and load). The home keeps the highest count ever seen, so undo never un-builds it.
@@ -759,45 +866,95 @@ export function decorAreaOf(place: PlaceId): ReturnType<typeof homeRoomArea> {
   return place === 'home' ? homeRoomArea(homeRoomLevel()) : getIslandLayout(place).decorArea;
 }
 
-export function placementProblemFor(itemId: ItemId, place: PlaceId, x: number, z: number, rot: Rot, ignoreUid?: string): PlacementProblem {
+const cellsOf = (p: PlacedPiece) => footprintCells(footprintOf(p.itemId) ?? [1, 1], p.x, p.z, p.rot);
+const mountOf = (p: Pick<PlacedPiece, 'itemId' | 'islandId'>) => mountIn(itemById(p.itemId), p.islandId);
+
+/** A placed wall piece as slot geometry. */
+export function wallPieceOf(p: Pick<PlacedPiece, 'itemId' | 'x' | 'z' | 'rot'> & { row?: WallRow }): WallPiece {
+  const item = itemById(p.itemId);
+  return { footprint: item?.model?.footprint ?? [1, 1], x: p.x, z: p.z, rot: p.rot, row: p.row ?? 1, tall: !!item && pieceInfo(item).tall };
+}
+
+/** The table, dresser or shelf at a cell whose top small pieces can stand on. */
+export function surfaceAt(place: PlaceId, x: number, z: number, ignore?: ReadonlySet<string>): { uid: string; top: number } | null {
+  for (const p of get().placed) {
+    if (p.islandId !== place || ignore?.has(p.uid)) continue;
+    const item = itemById(p.itemId);
+    const top = item ? pieceInfo(item).top : null;
+    if (top !== null && cellsOf(p).some((c) => c.x === x && c.z === z)) return { uid: p.uid, top };
+  }
+  return null;
+}
+
+/** Small pieces standing on this one. */
+export function ridersOf(host: PlacedPiece): PlacedPiece[] {
+  const item = itemById(host.itemId);
+  if (!item || pieceInfo(item).top === null) return [];
+  const cells = new Set(cellsOf(host).map((c) => cellKey(c.x, c.z)));
+  return get().placed.filter((p) => p.islandId === host.islandId && p.uid !== host.uid && mountOf(p) === 'small' && cells.has(cellKey(p.x, p.z)));
+}
+
+/**
+ * Why a piece can't go somewhere, or null. Pieces share the room in layers: rugs and paths only mind each other,
+ * furniture stands on top of them, small things may stand on a clear tabletop, and wall pieces only mind the wall.
+ */
+export function placementProblemFor(itemId: ItemId, place: PlaceId, x: number, z: number, rot: Rot, ignoreUid?: string, row: WallRow = 1): PlacementProblem {
   const fp = footprintOf(itemId) ?? [1, 1];
   const s = get();
-  if (!canPlaceIn(itemById(itemId), place)) return 'wrongPlace';
+  const item = itemById(itemId);
+  if (!canPlaceIn(item, place)) return 'wrongPlace';
   if (place === 'home' && !isHomeBuilt()) return 'wrongPlace';
+  const mount = mountIn(item, place);
   const self = ignoreUid ? s.placed.find((p) => p.uid === ignoreUid) : undefined;
-  const selfCells = self ? new Set(footprintCells(footprintOf(self.itemId) ?? [1, 1], self.x, self.z, self.rot).map((c) => cellKey(c.x, c.z))) : undefined;
+  if (mount === 'wall') {
+    const piece = wallPieceOf({ itemId, x, z, rot, row });
+    const problem = wallProblem(piece, homeRoomLevel());
+    if (problem) return problem;
+    const taken = new Set(s.placed.filter((p) => p.islandId === place && p.uid !== ignoreUid && mountOf(p) === 'wall').flatMap((p) => wallSlots(wallPieceOf(p))));
+    return wallSlots(piece).some((k) => taken.has(k)) ? 'overlap' : null;
+  }
+  const ignore = new Set<string>(self ? [self.uid, ...ridersOf(self).map((p) => p.uid)] : []);
+  const others = s.placed.filter((p) => p.islandId === place && !ignore.has(p.uid));
+  const layer = (m: string) => others.filter((p) => mountOf(p) === m);
+  const onTop = mount === 'small' && surfaceAt(place, x, z, ignore) !== null;
+  const minds = mount === 'rug' ? layer('rug') : onTop ? layer('small') : [...layer('floor'), ...layer('small')];
+  // Our own pieces register obstacles with the world; those cells are judged by the layers above, not by terrain.
+  const ownCells = new Set(s.placed.filter((p) => p.islandId === place && mountOf(p) !== 'wall').flatMap((p) => cellsOf(p).map((c) => cellKey(c.x, c.z))));
   const base = placementProblem({
     footprint: fp,
     x,
     z,
     rot,
     decorArea: decorAreaOf(place),
-    occupied: occupiedCells(s.placed, place, footprintOf, ignoreUid),
+    occupied: occupiedCells(minds, place, footprintOf),
     walkable: place === 'home' ? () => true : (cx, cz) => isWalkable(place, cx, cz),
-    selfCells
+    selfCells: ownCells
   });
-  if (base !== null || place !== 'home') return base;
+  if (base !== null || place !== 'home' || mount === 'rug') return base;
   return footprintCells(fp, x, z, rot).some((c) => isHomeDoorCell(c.x, c.z)) ? 'doorway' : null;
 }
 
 /* obstacles registered with the world, so we can clear them on reload */
 const registered = new Set<string>();
 
-function obstacleIdsFor(p: PlacedItem): string[] {
-  const n = footprintCells(footprintOf(p.itemId) ?? [1, 1], p.x, p.z, p.rot).length;
-  return Array.from({ length: n }, (_, i) => `${p.uid}#${i}`);
+function obstacleIdsFor(p: PlacedPiece): string[] {
+  return Array.from({ length: cellsOf(p).length }, (_, i) => `${p.uid}#${i}`);
 }
 
-function registerPlaced(p: PlacedItem): void {
-  footprintCells(footprintOf(p.itemId) ?? [1, 1], p.x, p.z, p.rot).forEach((c, i) => {
+/** Rugs, paths and wall pieces never get in the way of walking. */
+function registerPlaced(p: PlacedPiece): void {
+  const mount = mountOf(p);
+  if (mount === 'rug' || mount === 'wall') return;
+  cellsOf(p).forEach((c, i) => {
     const id = `${p.uid}#${i}`;
     registerObstacle(id, p.islandId, c.x, c.z, 0.45);
     registered.add(id);
   });
 }
 
-function unregisterPlaced(p: PlacedItem): void {
+function unregisterPlaced(p: PlacedPiece): void {
   for (const id of obstacleIdsFor(p)) {
+    if (!registered.has(id)) continue;
     unregisterObstacle(id);
     registered.delete(id);
   }
@@ -837,12 +994,18 @@ export function registerAllObstacles(): void {
   for (const lm of s.landmarks) registerLandmark(lm);
 }
 
-function placeItemAt(itemId: ItemId, islandId: PlaceId, x: number, z: number, rot: Rot): PlacedItem | null {
+/** Only wall pieces on the lower row carry `row`, so every other save entry looks exactly as it always has. */
+function withRow(p: PlacedItem, row: WallRow | undefined): PlacedPiece {
+  const item = itemById(p.itemId);
+  return row === 0 && mountOf(p) === 'wall' && item && !pieceInfo(item).tall ? { ...p, row: 0 } : p;
+}
+
+function placeItemAt(itemId: ItemId, islandId: PlaceId, x: number, z: number, rot: Rot, row?: WallRow): PlacedPiece | null {
   const s = get();
   const item = itemById(itemId);
   if (!isPlaceable(item) || (s.inventory[itemId] ?? 0) <= 0 || !isPlace(islandId)) return null;
-  if (placementProblemFor(itemId, islandId, x, z, rot) !== null) return null;
-  const p: PlacedItem = { uid: uid('pl'), itemId, islandId, x: Math.round(x), z: Math.round(z), rot };
+  if (placementProblemFor(itemId, islandId, x, z, rot, undefined, row) !== null) return null;
+  const p = withRow({ uid: uid('pl'), itemId, islandId, x: Math.round(x), z: Math.round(z), rot }, row);
   const inventory = { ...s.inventory };
   if (inventory[itemId] <= 1) delete inventory[itemId];
   else inventory[itemId] -= 1;
@@ -852,19 +1015,35 @@ function placeItemAt(itemId: ItemId, islandId: PlaceId, x: number, z: number, ro
   return p;
 }
 
-function movePlaced(id: string, x: number, z: number, rot: Rot): boolean {
+/** Where a small piece ends up when the table it stands on moves and turns. */
+function rideAlong(rider: PlacedPiece, from: PlacedPiece, to: PlacedPiece): PlacedPiece {
+  const fp = footprintOf(from.itemId) ?? [1, 1];
+  const a = footprintCenter(fp, from.x, from.z, from.rot);
+  const b = footprintCenter(fp, to.x, to.z, to.rot);
+  const turns = (to.rot - from.rot + 4) % 4;
+  let dx = rider.x - a.x;
+  let dz = rider.z - a.z;
+  // One quarter turn about +Y takes (x, z) to (z, -x).
+  for (let i = 0; i < turns; i++) [dx, dz] = [dz, -dx];
+  return { ...rider, x: Math.round(b.x + dx), z: Math.round(b.z + dz), rot: ((rider.rot + turns) % 4) as Rot };
+}
+
+function movePlaced(id: string, x: number, z: number, rot: Rot, row?: WallRow): boolean {
   const s = get();
   const p = s.placed.find((q) => q.uid === id);
   if (!p) return false;
-  if (placementProblemFor(p.itemId, p.islandId, x, z, rot, id) !== null) return false;
-  const next: PlacedItem = { ...p, x: Math.round(x), z: Math.round(z), rot };
-  unregisterPlaced(p);
-  set({ placed: s.placed.map((q) => (q.uid === id ? next : q)) });
-  registerPlaced(next);
+  if (placementProblemFor(p.itemId, p.islandId, x, z, rot, id, row) !== null) return false;
+  const next = withRow({ uid: p.uid, itemId: p.itemId, islandId: p.islandId, x: Math.round(x), z: Math.round(z), rot }, row);
+  const moved = new Map<string, PlacedPiece>([[id, next]]);
+  for (const r of ridersOf(p)) moved.set(r.uid, rideAlong(r, p, next));
+  for (const q of s.placed) if (moved.has(q.uid)) unregisterPlaced(q);
+  set({ placed: s.placed.map((q) => moved.get(q.uid) ?? q) });
+  for (const q of moved.values()) registerPlaced(q);
   bus.emit('ui:sfx', { name: 'place' });
   return true;
 }
 
+/** Back to the bag. Small things that stood on it simply settle onto the floor of the same cell. */
 function storePlaced(id: string): void {
   const s = get();
   const p = s.placed.find((q) => q.uid === id);
@@ -872,6 +1051,75 @@ function storePlaced(id: string): void {
   unregisterPlaced(p);
   set({ placed: s.placed.filter((q) => q.uid !== id), inventory: { ...s.inventory, [p.itemId]: (s.inventory[p.itemId] ?? 0) + 1 } });
   bus.emit('ui:sfx', { name: 'pickup' });
+}
+
+function storeAllPlaced(place: PlaceId): number {
+  const s = get();
+  const here = s.placed.filter((p) => p.islandId === place);
+  if (here.length === 0) return 0;
+  restorePlacements(s.placed.filter((p) => p.islandId !== place));
+  bus.emit('ui:sfx', { name: 'pickup' });
+  return here.length;
+}
+
+/**
+ * Put the placements back to an earlier (or later) list, moving the difference in or out of the bag. Pieces are
+ * only ever swapped between room and bag, never created: refuses when the bag no longer holds what is needed.
+ */
+export function restorePlacements(target: readonly PlacedPiece[]): boolean {
+  const s = get();
+  const inventory = { ...s.inventory };
+  for (const p of s.placed) inventory[p.itemId] = (inventory[p.itemId] ?? 0) + 1;
+  for (const p of target) inventory[p.itemId] = (inventory[p.itemId] ?? 0) - 1;
+  if (Object.values(inventory).some((n) => n < 0)) return false;
+  for (const id of Object.keys(inventory)) if (inventory[id] === 0) delete inventory[id];
+  for (const p of s.placed) unregisterPlaced(p);
+  set({ placed: [...target], inventory });
+  for (const p of target) registerPlaced(p);
+  return true;
+}
+
+/**
+ * Make sure every wall piece at home really hangs on a wall. Needed for saves from when wall pieces stood on the
+ * floor, and after a room upgrade moves the walls outward. A piece keeps its wall and position when it can,
+ * otherwise takes the nearest free slot, and only goes back to the bag when no wall has room.
+ */
+export function settleWallPieces(): { moved: number; packed: number } {
+  const before = get().placed;
+  const isWall = (p: PlacedPiece) => p.islandId === 'home' && !!itemById(p.itemId) && mountOf(p) === 'wall';
+  if (!isHomeBuilt() || !before.some(isWall)) return { moved: 0, packed: 0 };
+  const level = homeRoomLevel();
+  const kept: PlacedPiece[] = before.filter((p) => !isWall(p));
+  const taken = new Set<string>();
+  const fits = (p: PlacedPiece) => {
+    const w = wallPieceOf(p);
+    return wallProblem(w, level) === null && !wallSlots(w).some((k) => taken.has(k));
+  };
+  const hang = (p: PlacedPiece) => {
+    wallSlots(wallPieceOf(p)).forEach((k) => taken.add(k));
+    kept.push(p);
+  };
+  const loose = before.filter(isWall).filter((p) => {
+    if (!fits(p)) return true;
+    hang(p);
+    return false;
+  });
+  if (loose.length === 0) return { moved: 0, packed: 0 };
+  let packed = 0;
+  for (const p of loose) {
+    const fp = footprintOf(p.itemId) ?? [1, 1];
+    const side = wallSideOf(p.rot) ?? 'back';
+    const { row: _row, ...bare } = p;
+    const home = onWall(side, side === 'back' ? p.x : p.z, fp, level);
+    const spots = [home, ...wallAnchors(fp, level).sort((a, b) => Math.hypot(a.x - home.x, a.z - home.z) - Math.hypot(b.x - home.x, b.z - home.z))];
+    const rows: WallRow[] = p.row === 0 ? [0, 1] : [1, 0];
+    const options = spots.flatMap((at) => rows.map((row) => withRow({ ...bare, ...at }, row)));
+    const spot = options.find(fits);
+    if (spot) hang(spot);
+    else packed++;
+  }
+  restorePlacements(before.flatMap((p) => kept.find((k) => k.uid === p.uid) ?? []));
+  return { moved: loose.length - packed, packed };
 }
 
 /* ------------------------------------------------------------------ */
@@ -926,13 +1174,15 @@ const numArr = (v: unknown): number[] => (Array.isArray(v) ? v.filter((x): x is 
 const isIsland = (v: unknown): v is IslandId => typeof v === 'string' && (ISLAND_IDS as readonly string[]).includes(v);
 const isPlace = (v: unknown): v is PlaceId => v === 'home' || isIsland(v);
 
-function sanitizePlaced(v: unknown): PlacedItem[] {
+function sanitizePlaced(v: unknown): PlacedPiece[] {
   if (!Array.isArray(v)) return [];
-  const out: PlacedItem[] = [];
+  const out: PlacedPiece[] = [];
   for (const p of v) {
     if (!isObj(p) || typeof p.uid !== 'string' || typeof p.itemId !== 'string' || !isPlace(p.islandId)) continue;
     const rot = num(p.rot, 0);
-    out.push({ uid: p.uid, itemId: p.itemId, islandId: p.islandId, x: Math.round(num(p.x, 0)), z: Math.round(num(p.z, 0)), rot: ([0, 1, 2, 3].includes(rot) ? rot : 0) as Rot });
+    const piece: PlacedPiece = { uid: p.uid, itemId: p.itemId, islandId: p.islandId, x: Math.round(num(p.x, 0)), z: Math.round(num(p.z, 0)), rot: ([0, 1, 2, 3].includes(rot) ? rot : 0) as Rot };
+    if (p.row === 0) piece.row = 0;
+    out.push(piece);
   }
   return out;
 }
@@ -1005,17 +1255,24 @@ export function hydrateProgress(data: unknown): PersistedProgress {
     levelRewardedUpTo: Math.max(level, Math.round(num(data.levelRewardedUpTo, level))),
     ledger: sanitizeLedger(data.ledger),
     home: sanitizeHome(data.home),
-    blossoms
+    blossoms,
+    setsClaimed: [...new Set(strArr(data.setsClaimed))],
+    wishlist: [...new Set(strArr(data.wishlist))].slice(0, WISHLIST_MAX),
+    bagNew: [...new Set(strArr(data.bagNew))].slice(-60),
+    shopSeenStars: Math.max(0, Math.round(num(data.shopSeenStars, stars)))
   };
 }
 
 function sanitizeHome(v: unknown): HomeState {
   if (!isObj(v)) return { tasksBest: 0, wall: 0, floor: 0 };
-  return {
+  const home: HomeState = {
     tasksBest: Math.max(0, Math.floor(num(v.tasksBest, 0))),
     wall: clampStyleIndex(v.wall, HOME_WALLS.length),
     floor: clampStyleIndex(v.floor, HOME_FLOORS.length)
   };
+  if (typeof v.roof === 'number') home.roof = clampStyleIndex(v.roof, HOME_ROOF_STYLES.length);
+  if (typeof v.door === 'number') home.door = clampStyleIndex(v.door, HOME_DOOR_STYLES.length);
+  return home;
 }
 
 export function serializeProgress(): PersistedProgress {
@@ -1036,7 +1293,11 @@ export function serializeProgress(): PersistedProgress {
     levelRewardedUpTo: s.levelRewardedUpTo,
     ledger: s.ledger,
     home: s.home,
-    blossoms: s.blossoms
+    blossoms: s.blossoms,
+    setsClaimed: s.setsClaimed,
+    wishlist: s.wishlist,
+    bagNew: s.bagNew,
+    shopSeenStars: s.shopSeenStars
   };
 }
 

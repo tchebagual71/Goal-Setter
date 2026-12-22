@@ -80,7 +80,7 @@ describe('quests persistence', () => {
     });
     const s = q();
     expect(s.tasks).toHaveLength(1);
-    expect(s.tasks[0]).toMatchObject({ id: 'ok', size: 'S', category: 'home', dueDate: null, goalId: null, status: 'done', completedAt: 5 });
+    expect(s.tasks[0]).toMatchObject({ id: 'ok', size: 'S', category: 'other', dueDate: null, goalId: null, status: 'done', completedAt: 5 });
     expect(s.tasks[0].subtasks).toHaveLength(1);
     expect(s.goals).toEqual([expect.objectContaining({ id: 'g', islandId: 'sprout-cove', status: 'complete', rewardClaimed: true })]);
     expect(s.completions).toHaveLength(1);

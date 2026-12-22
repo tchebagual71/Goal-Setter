@@ -1,16 +1,24 @@
-/** First-run onboarding: pitch → look → meet the guide → add a real task → check it off → tips. */
+/**
+ * First-run onboarding: pitch → look → meet the guide → brain-dump (up to 3 real tasks) → check one off, see the
+ * celebration and its undo → the Star Tree ("N★ to your first island") and the home plot.
+ * Skippable at every step; Settings → "Replay the tutorial" starts it again.
+ */
 import { useEffect, useRef, useState } from 'react';
 import { CharacterCreator, useAvatar } from '../avatar';
 import { GUIDE_VILLAGER_ID, getVillager } from '../content';
 import { bus } from '../core/events';
 import { useSettings } from '../core/settings';
-import { Button } from '../core/ui/kit';
+import { todayKey } from '../core/time';
+import type { IslandId, Task } from '../core/types';
+import { Button, StarIcon } from '../core/ui/kit';
+import { useUI } from '../core/ui-store';
 import { useCelebration } from '../juice';
-import { useQuests } from '../quests';
+import { getUnlockTree, homeProgress, isIslandUnlocked, useProgress } from '../progression';
+import { describeDue, useQuests } from '../quests';
 import { VillagerPortrait, sayLine } from '../villagers';
 import { Icon } from './icons';
 import { QuickAddForm } from './QuickAdd';
-import { ONBOARDING_STEPS, useUIPrefs } from './store';
+import { ONBOARDING_MAX_TASKS, ONBOARDING_STEPS, useUIPrefs } from './store';
 import { TaskCheckbox, completeWithFlourish } from './TaskRow';
 
 export function finishOnboarding(): void {
@@ -25,7 +33,6 @@ export function Onboarding() {
 
 function OnboardingFlow() {
   const step = useUIPrefs((s) => s.onboardingStep);
-  const taskId = useUIPrefs((s) => s.onboardingTaskId);
   const setPrefs = useUIPrefs((s) => s.setPrefs);
   const celebrating = useCelebration((s) => s.current !== null);
   const cardRef = useRef<HTMLDivElement>(null);
@@ -83,9 +90,9 @@ function OnboardingFlow() {
         {step === 0 && <StepWelcome onNext={next} />}
         {step === 1 && <StepLook onNext={next} />}
         {step === 2 && <StepGuide onNext={next} />}
-        {step === 3 && <StepAddTask onAdded={(id) => setPrefs({ onboardingTaskId: id, onboardingStep: 4 })} />}
-        {step === 4 && <StepComplete taskId={taskId} onDone={() => go(5)} onBack={() => go(3)} />}
-        {step === 5 && <StepTips />}
+        {step === 3 && <StepBrainDump onNext={(any) => go(any ? 4 : 5)} />}
+        {step === 4 && <StepComplete onNext={() => go(5)} />}
+        {step === 5 && <StepStarTree />}
       </div>
     </div>
   );
@@ -166,37 +173,115 @@ function StepGuide({ onNext }: { onNext: () => void }) {
   );
 }
 
-function StepAddTask({ onAdded }: { onAdded: (taskId: string) => void }) {
+function focusNext(step: HTMLElement | null): void {
+  step?.querySelector<HTMLElement>('[data-testid="onboarding-next"]')?.focus({ preventScroll: true });
+}
+
+/** The tasks added in this run of the tutorial that still exist, in the order they were added. */
+function useOnboardingTasks(): Task[] {
+  const ids = useUIPrefs((s) => s.onboardingTaskIds);
+  const tasks = useQuests((s) => s.tasks);
+  return ids.map((id) => tasks.find((t) => t.id === id)).filter((t): t is Task => t !== undefined);
+}
+
+function StepBrainDump({ onNext }: { onNext: (any: boolean) => void }) {
+  const added = useOnboardingTasks();
+  const full = added.length >= ONBOARDING_MAX_TASKS;
+  const stepRef = useRef<HTMLDivElement>(null);
+  // The field leaves once three things are in: carry the focus on to the way forward.
+  useEffect(() => {
+    if (full) focusNext(stepRef.current);
+  }, [full]);
   return (
-    <div className="onb-step">
+    <div className="onb-step" ref={stepRef}>
       <h2 id="onb-title" className="onb-title">
-        Add your first quest
+        What’s on your mind?
       </h2>
-      <p className="onb-lead">Pick something real and small you can do soon. A suggestion works great!</p>
-      <QuickAddForm allowMore={false} showOptions={false} suggestionCount={4} onAdded={(t) => onAdded(t.id)} />
+      <p className="onb-lead">
+        Jot down up to three real things, big or tiny. Dates work too: try “Call mom <strong>tomorrow 3pm</strong>”.
+      </p>
+      {added.length > 0 && (
+        <ul className="onb-dump" aria-label="Your first quests">
+          {added.map((t) => (
+            <li key={t.id} className="onb-dump__item" data-testid="onboarding-added">
+              <Icon name="check" size={18} />
+              <span className="onb-dump__text">
+                <span className="onb-dump__title">{t.title}</span>
+                {t.dueDate && <span className="onb-dump__due">{describeDue(t.dueDate, t.dueTime, todayKey())}</span>}
+              </span>
+              <button type="button" className="te-iconbtn" aria-label={`Remove “${t.title}”`} title="Remove" onClick={() => useQuests.getState().deleteTask(t.id)}>
+                <Icon name="close" size={16} />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {!full && (
+        <QuickAddForm
+          allowMore={false}
+          showOptions={false}
+          suggestionCount={added.length === 0 ? 3 : 0}
+          onAdded={(t) => {
+            useUIPrefs.getState().setPrefs({ onboardingTaskIds: [...added.map((x) => x.id), t.id] });
+          }}
+        />
+      )}
+      <Button variant={added.length > 0 ? 'primary' : 'secondary'} data-testid="onboarding-next" onClick={() => onNext(added.length > 0)}>
+        {full ? 'That’s plenty!' : added.length > 0 ? 'That’s all for now' : 'Nothing right now'} <Icon name="right" size={18} />
+      </Button>
     </div>
   );
 }
 
-function StepComplete({ taskId, onDone, onBack }: { taskId: string | null; onDone: () => void; onBack: () => void }) {
-  const task = useQuests((s) => (taskId ? s.tasks.find((t) => t.id === taskId) : undefined));
-  const [checked, setChecked] = useState(false);
-  const done = task?.status === 'done';
+function StepComplete({ onNext }: { onNext: () => void }) {
+  const tasks = useOnboardingTasks();
+  const completions = useQuests((s) => s.completions);
+  const [checking, setChecking] = useState<string | null>(null);
+  const [undone, setUndone] = useState(false);
+  const done = tasks.filter((t) => t.status === 'done');
+  const last = done.length > 0 ? completions[completions.map((c) => done.some((t) => t.id === c.taskId)).lastIndexOf(true)] : undefined;
+  const stepRef = useRef<HTMLDivElement>(null);
+  const celebrating = useCelebration((s) => s.current !== null);
 
+  // The checkbox that was tapped is gone: once the celebration closes, continue from the result card.
   useEffect(() => {
-    if (!done) return;
-    const t = setTimeout(onDone, 600);
-    return () => clearTimeout(t);
-  }, [done, onDone]);
+    if (last && !celebrating) focusNext(stepRef.current);
+  }, [last, celebrating]);
 
-  if (!task) {
+  if (last) {
+    const { coins, stars } = last.reward;
     return (
-      <div className="onb-step">
+      <div className="onb-step" data-testid="onboarding-done" ref={stepRef}>
         <h2 id="onb-title" className="onb-title">
-          Let’s add a quest first
+          That’s the whole trick!
         </h2>
-        <Button data-testid="onboarding-next" data-onb-primary onClick={onBack}>
-          Add a quest
+        <div className="onb-task onb-task--done">
+          <span className="onb-task__tick" aria-hidden="true">
+            <Icon name="check" size={22} />
+          </span>
+          <span className="onb-task__title">{last.taskTitle}</span>
+          <Button
+            variant="secondary"
+            small
+            data-testid="onboarding-undo"
+            onClick={() => {
+              useQuests.getState().uncompleteTask(last.taskId);
+              setChecking(null);
+              setUndone(true);
+            }}
+          >
+            <Icon name="undo" size={16} /> Undo
+          </Button>
+        </div>
+        <p className="onb-lead">
+          You earned <strong>{coins} coins</strong> and{' '}
+          <strong>
+            {stars} {stars === 1 ? 'star' : 'stars'}
+          </strong>
+          . Checked off the wrong thing? Undo puts everything back exactly as it was, any time.
+        </p>
+        <Button data-testid="onboarding-next" data-onb-primary onClick={onNext}>
+          Lovely! <Icon name="right" size={18} />
         </Button>
       </div>
     );
@@ -205,83 +290,140 @@ function StepComplete({ taskId, onDone, onBack }: { taskId: string | null; onDon
   return (
     <div className="onb-step">
       <h2 id="onb-title" className="onb-title">
-        Now check it off!
+        {undone ? 'All undone!' : 'Finished one already?'}
       </h2>
-      <p className="onb-lead">Did it already, or do it now. We’ll wait! Then tap the circle.</p>
-      <div className="onb-task">
-        <TaskCheckbox
-          big
-          checked={checked || done}
-          label={`Complete “${task.title}”`}
-          testId="onboarding-check"
-          onCheck={() =>
-            completeWithFlourish(task.id, () => {
-              bus.emit('ui:sfx', { name: 'complete' });
-              setChecked(true);
-            })
-          }
-        />
-        <span className="onb-task__title">{task.title}</span>
-      </div>
-      <p className="onb-hint">
-        <Icon name="undo" size={14} /> Tapped by mistake? Every completion can be undone.
+      <p className="onb-lead" aria-live="polite">
+        {undone
+          ? 'The coins and stars went back, and your quest is open again. Tap the circle whenever it’s really done.'
+          : 'Or is one quick enough to do now? Take your time, then tap its circle.'}
       </p>
+      {tasks.map((t) => (
+        <div className="onb-task" key={t.id}>
+          <TaskCheckbox
+            big
+            checked={checking === t.id}
+            label={`Complete “${t.title}”`}
+            testId="onboarding-check"
+            onCheck={() => {
+              if (checking) return;
+              completeWithFlourish(t.id, () => {
+                bus.emit('ui:sfx', { name: 'complete' });
+                setChecking(t.id);
+              });
+            }}
+          />
+          <span className="onb-task__title">{t.title}</span>
+        </div>
+      ))}
+      <Button variant="secondary" data-testid="onboarding-next" onClick={onNext}>
+        {undone ? 'Next' : 'I’ll do them later'} <Icon name="right" size={18} />
+      </Button>
     </div>
   );
 }
 
-function StepTips() {
+function StepStarTree() {
+  const stars = useProgress((s) => s.stars);
+  useProgress((s) => s.claimedUnlocks);
+  const homeTasks = useProgress((s) => s.home.tasksBest);
+  const islands = getUnlockTree().filter((n) => n.kind === 'island');
+  const island = islands.find((n) => !isIslandUnlocked(n.targetId as IslandId));
+  const left = island ? Math.max(0, island.starCost - stars) : 0;
+  const home = homeProgress(homeTasks);
+  const first = !!island && !islands.some((n) => isIslandUnlocked(n.targetId as IslandId));
+  const pct = island && island.starCost > 0 ? Math.min(100, Math.round((stars / island.starCost) * 100)) : 100;
+
   return (
     <div className="onb-step">
       <h2 id="onb-title" className="onb-title">
-        You’re all set!
+        Your Star Tree
       </h2>
+      {island ? (
+        <div className="onb-star" data-testid="onboarding-island" data-stars-left={left}>
+          <StarTreeArt />
+          <p className="onb-star__big">
+            {left > 0 ? (
+              <>
+                {left}
+                <StarIcon size={26} />
+                <span className="sr-only">{left === 1 ? ' star' : ' stars'}</span> to your {first ? 'first' : 'next'} island
+              </>
+            ) : (
+              <>{island.label} is ready to claim!</>
+            )}
+          </p>
+          <div className="gl-progress" role="progressbar" aria-label={`Stars for ${island.label}`} aria-valuemin={0} aria-valuemax={island.starCost} aria-valuenow={Math.min(stars, island.starCost)}>
+            <span className="gl-progress__fill" style={{ width: `${pct}%` }} />
+          </div>
+          {left > 0 && <p className="onb-star__sub">Every real task you finish brings {island.label} closer.</p>}
+        </div>
+      ) : (
+        <div className="onb-star" data-testid="onboarding-island" data-stars-left={0}>
+          <StarTreeArt />
+          <p className="onb-star__big">Every island is yours!</p>
+        </div>
+      )}
       <ul className="onb-tips">
+        <li data-testid="onboarding-home">
+          <span className="onb-tips__icon" style={{ background: 'var(--c-sky)' }}>
+            <Icon name="house" size={20} />
+          </span>
+          <span>
+            {home.finished ? (
+              <>
+                <strong>Your home is finished.</strong> Step inside any time and make it yours.
+              </>
+            ) : (
+              <>
+                <strong>Your home plot is waiting</strong> right here on Sprout Cove. {home.toFinish} more {home.toFinish === 1 ? 'task' : 'tasks'} and you can move in.
+              </>
+            )}
+          </span>
+        </li>
         <li>
           <span className="onb-tips__icon" style={{ background: 'var(--c-mint)' }}>
             <Icon name="plus" size={20} />
           </span>
           <span>
-            <strong>Two taps, anywhere.</strong> The big + adds a task; the Quests button checks one off. The Next-up chip up top is just one tap.
-          </span>
-        </li>
-        <li>
-          <span className="onb-tips__icon" style={{ background: 'var(--c-lemon)' }}>
-            <Icon name="tree" size={20} />
-          </span>
-          <span>
-            <strong>Stars grow the Star Tree.</strong> Claim new islands, neighbors and landmarks from the menu.
-          </span>
-        </li>
-        <li>
-          <span className="onb-tips__icon" style={{ background: 'var(--c-pink)' }}>
-            <Icon name="chat" size={20} />
-          </span>
-          <span>
-            <strong>Chat with villagers.</strong> They offer bonus quests that wrap your real tasks for extra rewards.
-          </span>
-        </li>
-        <li>
-          <span className="onb-tips__icon" style={{ background: 'var(--c-sky)' }}>
-            <Icon name="house" size={20} />
-          </span>
-          <span>
-            <strong>Finish tasks to build your home.</strong> Your plot is waiting on Sprout Cove. Ten tasks and you can move in and decorate.
-          </span>
-        </li>
-        <li>
-          <span className="onb-tips__icon" style={{ background: 'var(--c-peach)' }}>
-            <Icon name="flag" size={20} />
-          </span>
-          <span>
-            <strong>Big goals build landmarks.</strong> Group tasks into a goal and watch something special rise.
+            <strong>The big + adds a task</strong> from anywhere. Quests is where they all live.
           </span>
         </li>
       </ul>
       <Button data-testid="onboarding-next" data-onb-primary onClick={finishOnboarding}>
         Start exploring <Icon name="sparkle" size={18} />
       </Button>
+      <Button
+        variant="ghost"
+        small
+        data-testid="onboarding-startree"
+        onClick={() => {
+          finishOnboarding();
+          useUI.getState().openPanel('starTree');
+        }}
+      >
+        <Icon name="tree" size={18} /> See the Star Tree
+      </Button>
     </div>
+  );
+}
+
+function StarTreeArt() {
+  return (
+    <svg className="onb-art" width="120" height="84" viewBox="0 0 120 84" aria-hidden="true">
+      <ellipse cx="60" cy="76" rx="42" ry="7" fill="#9bd77a" />
+      <path d="M56 76c1-14 0-22-8-30l4-3 8 9 8-9 4 3c-8 8-9 16-8 30z" fill="#b98a5a" />
+      <circle cx="40" cy="36" r="17" fill="#8fd17e" />
+      <circle cx="80" cy="36" r="17" fill="#8fd17e" />
+      <circle cx="60" cy="25" r="21" fill="#6fbf73" />
+      {[
+        [60, 16],
+        [42, 33],
+        [79, 32],
+        [61, 38]
+      ].map(([x, y]) => (
+        <path key={`${x}-${y}`} transform={`translate(${x} ${y})`} d="M0-7l2 5 5 .4-4 3.4 1.3 5.2L0 4.2-4.3 7-3 1.8-7-1.6-2-2z" fill="var(--c-star)" />
+      ))}
+    </svg>
   );
 }
 

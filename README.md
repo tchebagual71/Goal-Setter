@@ -19,7 +19,7 @@ It is a task app first and a game second. Adding or completing a task is never m
 
 ## Requirements
 
-- Node.js 20+ (tested with Node 22) and npm 10+
+- Node.js 22.22+ (CI uses the latest 22) and npm 10+
 
 ## Running locally
 
@@ -45,8 +45,9 @@ quests and + buttons to the left. Vibration can be switched off in the same plac
 ## Building
 
 ```bash
-npm run build        # type-checks (tsc -b) and builds to dist/
-npm run preview      # serves dist/ at http://localhost:4173
+npm run build        # type-checks, builds to dist/ and checks the build against the policy in vercel.json
+npm run serve        # serves dist/ at http://localhost:4173 with the production headers
+npm run preview      # the same without the headers (vite preview)
 ```
 
 ## Testing
@@ -54,7 +55,8 @@ npm run preview      # serves dist/ at http://localhost:4173
 ```bash
 npm test             # unit tests (Vitest)
 npm run typecheck    # TypeScript only
-npm run build && npm run e2e   # Playwright end-to-end playtests against a fresh `vite preview` of dist/
+npm run lint         # ESLint: TypeScript, React hooks, floating promises, module boundaries (docs/CONTRACTS.md)
+npm run build && npm run e2e   # Playwright end-to-end playtests against dist/, served with the production headers
 ```
 
 The end-to-end suite runs a new player through the full loop on a phone viewport and on desktop. The player
@@ -62,11 +64,27 @@ adds a task, completes it, sees the celebration, undoes and redoes it, spends co
 Star Tree unlocks and sails to every island. It then reloads to verify persistence and exports and re-imports
 the save.
 
-New specs: `e2e/welcome-back.spec.ts` (welcome-back card, HUD claim chip layout at 360 / 390 / desktop) and
+`e2e/platform.spec.ts` covers the security headers, starting offline, and the isolation of test mode. Also:
+`e2e/welcome-back.spec.ts` (welcome-back card, HUD claim chip layout at 360 / 390 / desktop) and
 `e2e/launch-shortcuts.spec.ts` (app-icon shortcuts, share target, manifest, reminders/install settings, left-handed
 layout, floating joystick).
 
-If your environment ships its own Chromium, set `PW_CHROMIUM_PATH` to that binary. While iterating, `npx playwright test -c e2e/local.config.ts` serves a private build on port 4199.
+If your environment ships its own Chromium, set `PW_CHROMIUM_PATH` to that binary. While iterating, `npx playwright test -c e2e/local.config.ts` serves a private build (`E2E_DIST`) on its own port (`E2E_PORT`, 4199
+by default).
+
+### Test mode (`?e2e`)
+
+The suite drives production builds through `window.__tidy`, which is installed only when the address contains `?e2e`.
+Opening that address by accident cannot harm a player's island: in test mode the game uses a **separate** database
+(`tidy-isles--e2e`), journal and tab channel, so the real save is neither read nor written. The tab title says "test
+mode". The flag is read from the URL at each load and never stored; without it there are no hooks.
+
+### Continuous integration
+
+`.github/workflows/ci.yml` runs on every pull request and on `main`: `npm ci`, types, lint, unit tests and the build,
+then the Playwright suite (Chromium with software WebGL) in six parallel jobs, three per project, against that same
+build. A failed test is retried once; if a job still fails, its HTML report is attached to the run for a week. There
+are no secrets and no deploy step (Vercel deploys from the repository by itself).
 
 ## Deploying
 
@@ -82,6 +100,20 @@ hosted on any static host, at the domain root or in a subfolder:
 After the first visit the service worker caches the app, so it works offline and can be installed. Use
 "Add to Home Screen" on mobile or the install icon in desktop Chrome or Edge. Updates install automatically
 on the next visit.
+
+### Headers
+
+`vercel.json` holds the production headers:
+
+- **Content-Security-Policy:** everything from this origin only: no inline scripts, no `eval`, no other hosts. The one
+  inline block, the boot splash `<style>` in `index.html`, is allowed by its hash. After editing it, `npm run build`
+  fails and prints the hash to put into `vercel.json`.
+- **Caching:** `index.html`, `sw.js`, `sw-notify.js` and the manifest are revalidated on every visit; the hashed files
+  in `assets/` are cached for a year.
+- `nosniff`, no framing, no referrer, and camera, microphone, location, payment and USB switched off.
+
+Other hosts need the same headers in their own format; the game works without them. On Vercel preview deployments the
+policy blocks Vercel's comment toolbar, which is harmless.
 
 ## Installing
 
@@ -130,6 +162,29 @@ switching; the island you were on is kept as a backup too, so a restore can be u
 If the save cannot be read at launch, the game shows a retry screen and writes nothing, so a temporary storage
 error never replaces your island with a fresh one. With the game open in two tabs, the tab that is behind
 catches up to the other instead of overwriting it.
+
+If the device runs out of storage, the game drops old backups to make room, keeps the latest changes in the journal,
+goes on retrying, and tells you once, with a button to export a copy.
+
+### Save internals (`src/core/save.ts`)
+
+| Where | What |
+|-------|------|
+| IndexedDB `tidy-isles`, store `saves`, key `main` | the live save: plain JSON-safe data, with a revision (`rev`) and the tab that wrote it (`writer`) |
+| `auto:<day>`, `backup:<stamp>` | backups, gzipped: the last 3 days and the last 5 manual ones, 12 MB together at most (the newest of each kind always stays) |
+| `corrupt:<time>` | the last 3 records that could not be read, exactly as they were found |
+| localStorage `tidy-isles-journal` | written synchronously when the page closes with unsaved changes; packed when it is large |
+
+- **Loading.** A journal replaces the live save only if it continues it (it was built on that revision, or the same tab
+  wrote it later). A leftover from before another tab's save is kept as a backup instead of being applied. If the live
+  save is damaged, it is set aside and the newest other copy is used.
+- **Size.** Every completion record and everything the quest log can show, search or undo is kept. `src/core/compact.ts`
+  leaves out done tasks that no screen can reach any more (their completion record is beyond the 5,000 kept, and they
+  are not a step of a goal). For a simulated heavy player (about 16 completions a day for two years) the save went from 8.2 MB,
+  growing without limit, to 4.8 MB and levelling off, a journal from 8.2 MB (too large for localStorage) to 2.1 MB, and a
+  backup from 8.2 MB to 0.4 MB.
+- **Versions.** Each slice has a version and may declare migrations (docs/CONTRACTS.md §6). Data from a newer version is
+  refused, on load, on import and from another tab, and nothing is written over it.
 
 ## Project layout
 

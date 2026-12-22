@@ -268,7 +268,7 @@ function TaskView({ card, reduced }: { card: TaskCard; reduced: boolean }) {
         </div>
       )}
       <p className="cel-sr">
-        {n > 1 ? `${n} quests complete` : 'Quest complete'}: {last.taskTitle}. You earned {rewardText(taskTotals(card))}.
+        {n > 1 ? `${n} quests complete` : 'Quest complete'}: {last.taskTitle}.{rewardText(taskTotals(card)) ? ` You earned ${rewardText(taskTotals(card))}.` : ''}
         {combo >= 2 ? ` Combo ${combo}.` : ''}
         {streak >= 2 ? ` ${streak}-day streak.` : ''}
         {drop && item ? ` ${RARITY_LABEL[drop.rarity]} find: ${item.name}.` : ''}

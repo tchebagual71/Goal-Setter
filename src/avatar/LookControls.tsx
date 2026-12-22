@@ -1,13 +1,16 @@
 /**
- * Look customization controls (name, skin, hair style & color, eye color, blush) shared by the onboarding
- * CharacterCreator and the wardrobe's Look tab. OWNER: avatar.
+ * Look customization controls (name, body, face, eyes, hair, details) shared by the onboarding CharacterCreator and
+ * the wardrobe's Look tab, plus the colour picker used for dyes. OWNER: avatar.
  */
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode } from 'react';
+import { memo, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { bus } from '../core/events';
 import { inputState } from '../core/input';
-import { AVATAR_STYLES } from '../core/types';
-import { cleanName, EYE_COLORS, HAIR_COLORS, HAIR_LABELS, NAME_MAX, SKIN_TONES, type HairStyle } from './looks';
+import { LOOK_OPTIONS, type AvatarLook, type LookOptionKey } from '../core/types';
+import { Tabs } from '../core/ui/kit';
+import { drawFace, EYES, EYE_X, EYE_Y, MOUTH, faceKey } from './face';
+import { BLUSH_COLORS, cleanName, EYE_COLORS, FABRIC_COLORS, HAIR_COLORS, HAIR_GROUPS, HAIR_LABELS, isCovered, LOOK_LABELS, NAME_MAX, SKIN_TONES, type HairStyle, type PaletteColor } from './looks';
 import { useAvatar } from './store';
+import { BodyThumb, HeadThumb } from './thumbs';
 import './avatar.css';
 
 export interface RadioOption<T extends string> {
@@ -84,68 +87,13 @@ export function RadioGroup<T extends string>({
   );
 }
 
-function SwatchDot({ color }: { color: string }) {
+function SwatchDot({ color, auto = false }: { color: string; auto?: boolean }) {
   return (
-    <span className="wd-dot" style={{ background: color }} aria-hidden="true">
+    <span className={`wd-dot${auto ? ' wd-dot--auto' : ''}`} style={{ background: color }} aria-hidden="true">
       <svg className="wd-dot__check" width="16" height="16" viewBox="0 0 16 16">
         <path d="M3.5 8.5l3 3 6-7" stroke="#fff" strokeWidth="2.6" fill="none" strokeLinecap="round" strokeLinejoin="round" />
       </svg>
     </span>
-  );
-}
-
-const HAIR_SHAPES: Record<HairStyle, (c: string) => ReactElement> = {
-  bob: (c) => <path d="M7 22a13 13 0 0126 0v8h-4v-9q-9-1-18 0v9H7z" fill={c} />,
-  pigtails: (c) => (
-    <>
-      <path d="M8 20a12 12 0 0124 0q-12-5-24 0z" fill={c} />
-      <ellipse cx="5" cy="24" rx="3.5" ry="6" fill={c} />
-      <ellipse cx="35" cy="24" rx="3.5" ry="6" fill={c} />
-    </>
-  ),
-  spiky: (c) => <path d="M8 21l-2-8 6 3 2-8 4 6 4-8 3 8 5-5v8l4 2-4 2q-12-6-22 0z" fill={c} />,
-  long: (c) => <path d="M7 21a13 13 0 0126 0v15h-5V21q-8-4-16 0v15H7z" fill={c} />,
-  bun: (c) => (
-    <>
-      <circle cx="20" cy="6.5" r="5" fill={c} />
-      <path d="M8 20a12 12 0 0124 0q-12-4-24 0z" fill={c} />
-    </>
-  ),
-  curly: (c) => (
-    <>
-      {[
-        [9, 18],
-        [13, 12],
-        [20, 9.5],
-        [27, 12],
-        [31, 18],
-        [7.5, 25],
-        [32.5, 25]
-      ].map(([x, y], i) => (
-        <circle key={i} cx={x} cy={y} r="4.6" fill={c} />
-      ))}
-    </>
-  ),
-  short: (c) => <path d="M8 21a12 12 0 0124 0q-4-4-10-3-6-1-14 3z" fill={c} />,
-  ponytail: (c) => (
-    <>
-      <path d="M31 14q8 4 5 16-2-8-6-10z" fill={c} />
-      <path d="M8 20a12 12 0 0124 0q-12-4-24 0z" fill={c} />
-    </>
-  ),
-  buzz: (c) => <path d="M9 19a11 11 0 0122 0q-11-3-22 0z" fill={c} opacity="0.85" />,
-  wavy: (c) => <path d="M7 21a13 13 0 0126 0q2 4 0 7 2 4-1 7h-3q2-3 0-6 2-4-1-7-8-3-16 0-3 3-1 7-2 3 0 6H8q-3-3-1-7-2-3 0-7z" fill={c} />
-};
-
-/** Mini SVG head showing a hair style (decorative). */
-export function HairIcon({ style, color, skin, size = 40 }: { style: HairStyle; color: string; skin: string; size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 40 40" aria-hidden="true">
-      <circle cx="20" cy="22" r="12" fill={skin} />
-      <circle cx="16" cy="24" r="1.4" fill="#3b2f2a" />
-      <circle cx="24" cy="24" r="1.4" fill="#3b2f2a" />
-      {HAIR_SHAPES[style](color)}
-    </svg>
   );
 }
 
@@ -213,58 +161,260 @@ export function NameField({ autoFocus = false, onValidChange }: { autoFocus?: bo
   );
 }
 
-/** Skin, hair, eyes and blush pickers bound to the avatar store. */
-export function LookPickers() {
-  const look = useAvatar((s) => s.look);
-  const setLook = useAvatar((s) => s.setLook);
-  const blushId = useId();
-  const swatchOpts = (list: readonly { color: string; label: string }[]): RadioOption<string>[] =>
-    list.map((c) => ({ value: c.color, label: c.label, content: <SwatchDot color={c.color} /> }));
-  const skinOpts = swatchOpts(SKIN_TONES);
-  const skinValue = SKIN_TONES.some((s) => s.color === look.skin) ? look.skin : SKIN_TONES[0].color;
-  const hairOpts: RadioOption<HairStyle>[] = AVATAR_STYLES.hair.map((h) => ({
-    value: h,
-    label: HAIR_LABELS[h],
-    content: (
-      <span className="wd-hair-opt">
-        <HairIcon style={h} color={look.hairColor} skin={look.skin} size={36} />
-        <span className="wd-hair-opt__label">{HAIR_LABELS[h]}</span>
+const HAS_COLOR = (list: readonly PaletteColor[], v: string) => list.some((c) => c.color.toLowerCase() === v.toLowerCase());
+
+/**
+ * Colour choices as swatches plus a free "any colour" picker. `none` adds a first choice that means "automatic" or
+ * "as it came"; its value is null.
+ */
+export function ColorPicker({ label, palette, value, onChange, testIdPrefix, none, row = false }: {
+  label: string;
+  palette: readonly PaletteColor[];
+  value: string | null;
+  onChange: (color: string | null) => void;
+  testIdPrefix?: string;
+  none?: { label: string; color: string };
+  /** One horizontally scrolling line instead of wrapping. */
+  row?: boolean;
+}) {
+  const refs = useRef<(HTMLButtonElement | null)[]>([]);
+  const labelId = useId();
+  const opts: { value: string | null; label: string; color: string }[] = [...(none ? [{ value: null, label: none.label, color: none.color }] : []), ...palette.map((c) => ({ value: c.color, label: c.label, color: c.color }))];
+  const custom = value !== null && !HAS_COLOR(palette, value);
+  const found = value === null ? (none ? 0 : -1) : opts.findIndex((o) => o.value?.toLowerCase() === value.toLowerCase());
+  const pick = (i: number, focus: boolean) => {
+    const j = (i + opts.length) % opts.length;
+    if (j !== found) {
+      bus.emit('ui:sfx', { name: 'toggle' });
+      onChange(opts[j].value);
+    }
+    if (focus) refs.current[j]?.focus();
+  };
+  return (
+    <div className="wd-group">
+      <span className="ti-label" id={labelId}>
+        {label}
       </span>
-    )
-  }));
+      <div className={`wd-colors${row ? ' wd-colors--row' : ''}`}>
+        <div role="radiogroup" aria-labelledby={labelId} className="wd-colors__set">
+          {opts.map((o, i) => (
+            <button
+              key={o.value ?? 'none'}
+              ref={(el) => {
+                refs.current[i] = el;
+              }}
+              type="button"
+              role="radio"
+              aria-checked={i === found}
+              aria-label={o.label}
+              title={o.label}
+              tabIndex={i === Math.max(0, found) ? 0 : -1}
+              className="wd-radio"
+              data-testid={testIdPrefix ? `${testIdPrefix}-${o.value ?? 'auto'}` : undefined}
+              onClick={() => pick(i, false)}
+              onKeyDown={(e) => {
+                const keys: Record<string, number> = { ArrowRight: i + 1, ArrowDown: i + 1, ArrowLeft: i - 1, ArrowUp: i - 1, Home: 0, End: opts.length - 1 };
+                if (e.key in keys) {
+                  e.preventDefault();
+                  pick(keys[e.key], true);
+                }
+              }}
+            >
+              <SwatchDot color={o.color} auto={o.value === null} />
+            </button>
+          ))}
+        </div>
+        <label className={`wd-radio wd-any${custom ? ' is-on' : ''}`} title="Any colour">
+          <span className="wd-dot wd-dot--any" style={custom && value ? { background: value } : undefined} aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 16 16">
+              {custom ? <path d="M3.5 8.5l3 3 6-7" stroke="#fff" strokeWidth="2.6" fill="none" strokeLinecap="round" strokeLinejoin="round" /> : <path d="M8 3v10M3 8h10" stroke="#fff" strokeWidth="2.6" strokeLinecap="round" />}
+            </svg>
+          </span>
+          <input type="color" aria-label={`${label}: any colour`} data-testid={testIdPrefix ? `${testIdPrefix}-any` : undefined} value={value ?? none?.color ?? palette[0].color} onChange={(e) => onChange(e.target.value)} />
+        </label>
+      </div>
+    </div>
+  );
+}
+
+/** Parts of the face shown on option buttons: centre and width in metres around the head centre. */
+const CROPS = {
+  eyes: { x: EYE_X, y: EYE_Y + 0.006, w: 0.13 },
+  brows: { x: EYE_X, y: EYE_Y + 0.032, w: 0.15 },
+  mouth: { x: 0, y: -0.116, w: 0.115 },
+  face: { x: 0, y: -0.038, w: 0.39 }
+} as const;
+
+/** A drawn close-up of one facial feature. */
+const FaceCrop = memo(
+  function FaceCrop({ look, crop, size = 52 }: { look: AvatarLook; crop: keyof typeof CROPS; size?: number }) {
+    const ref = useRef<HTMLCanvasElement>(null);
+    const key = faceKey(look);
+    useEffect(() => {
+      const c = ref.current?.getContext('2d');
+      if (!c) return;
+      const px = size * 2;
+      const { x, y, w } = CROPS[crop];
+      c.setTransform(1, 0, 0, 1, 0, 0);
+      c.fillStyle = look.skin;
+      c.fillRect(0, 0, px, px);
+      // drawFace covers 0.4 m around the head centre.
+      const full = (px * 0.4) / w;
+      c.translate(px / 2 - full / 2 - (x / 0.4) * full, px / 2 - full / 2 + (y / 0.4) * full);
+      drawFace(c, look, EYES.open, MOUTH.rest, full, 0, true);
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [key, crop, size]);
+    return <canvas ref={ref} width={size * 2} height={size * 2} style={{ width: size, height: size }} className="wd-facecrop" aria-hidden="true" />;
+  },
+  (a, b) => a.crop === b.crop && a.size === b.size && faceKey(a.look) === faceKey(b.look)
+);
+
+function Captioned({ children, text }: { children: ReactNode; text: string }) {
+  return (
+    <span className="wd-opt">
+      {children}
+      <span className="wd-opt__label">{text}</span>
+    </span>
+  );
+}
+
+function Switch({ label, on, onChange, testId }: { label: string; on: boolean; onChange: (v: boolean) => void; testId: string }) {
+  const id = useId();
+  return (
+    <div className="wd-group wd-switch-row">
+      <span className="ti-label" id={id}>
+        {label}
+      </span>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={on}
+        aria-labelledby={id}
+        className="wd-switch"
+        data-testid={testId}
+        onClick={() => {
+          bus.emit('ui:sfx', { name: 'toggle' });
+          onChange(!on);
+        }}
+      >
+        <span className="wd-switch__knob" aria-hidden="true" />
+        {on ? 'On' : 'Off'}
+      </button>
+    </div>
+  );
+}
+
+export type LookTab = 'body' | 'face' | 'eyes' | 'hair' | 'extras';
+const LOOK_TABS: { id: LookTab; label: string }[] = [
+  { id: 'body', label: 'Body' },
+  { id: 'hair', label: 'Hair' },
+  { id: 'eyes', label: 'Eyes' },
+  { id: 'face', label: 'Face' },
+  { id: 'extras', label: 'Details' }
+];
+/** Tabs that are easier to judge close up. */
+export const isFaceTab = (t: LookTab): boolean => t !== 'body';
+
+/** Every look option, in tabs. `onTab` lets the owner move the preview's camera to match. */
+export function LookEditor({ tab, onTab, withName = false }: { tab: LookTab; onTab: (t: LookTab) => void; withName?: boolean }) {
+  const look = useAvatar((s) => s.look);
+  const equipped = useAvatar((s) => s.equipped);
+  const dyes = useAvatar((s) => s.dyes);
+  const setLook = useAvatar((s) => s.setLook);
+
+  /** Options of one look field, drawn by `pic`. */
+  const options = <K extends LookOptionKey>(key: K, pic: (l: AvatarLook) => ReactNode): RadioOption<AvatarLook[K] & string>[] =>
+    (LOOK_OPTIONS[key] as readonly string[] as readonly (AvatarLook[K] & string)[]).map((v) => {
+      const label = (LOOK_LABELS[key] as Record<string, string>)[v];
+      return { value: v, label, content: <Captioned text={label}>{pic({ ...look, [key]: v })}</Captioned> };
+    });
+  const group = <K extends LookOptionKey>(key: K, label: string, pic: (l: AvatarLook) => ReactNode) => (
+    <RadioGroup label={label} options={options(key, pic)} value={look[key] as AvatarLook[K] & string} onChange={(v) => setLook({ [key]: v } as Partial<AvatarLook>)} className="wd-radios--pics" testIdPrefix={`creator-${key}`} />
+  );
+  const covered = isCovered(look.hairStyle);
 
   return (
     <div className="wd-pickers">
-      <RadioGroup label="Skin tone" options={skinOpts} value={skinValue} onChange={(skin) => setLook({ skin })} className="wd-radios--swatches" testIdPrefix="creator-skin" />
-      <RadioGroup label="Hair style" options={hairOpts} value={look.hairStyle} onChange={(hairStyle) => setLook({ hairStyle })} className="wd-radios--hair" testIdPrefix="creator-hair" />
-      <RadioGroup
-        label="Hair color"
-        options={swatchOpts(HAIR_COLORS)}
-        value={look.hairColor}
-        onChange={(hairColor) => setLook({ hairColor })}
-        className="wd-radios--swatches"
-        testIdPrefix="creator-haircolor"
-      />
-      <RadioGroup label="Eye color" options={swatchOpts(EYE_COLORS)} value={look.eyeColor} onChange={(eyeColor) => setLook({ eyeColor })} className="wd-radios--swatches" testIdPrefix="creator-eyes" />
-      <div className="wd-group wd-switch-row">
-        <span className="ti-label" id={blushId}>
-          Rosy cheeks
-        </span>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={look.blush}
-          aria-labelledby={blushId}
-          className="wd-switch"
-          data-testid="creator-blush"
-          onClick={() => {
-            bus.emit('ui:sfx', { name: 'toggle' });
-            setLook({ blush: !look.blush });
-          }}
-        >
-          <span className="wd-switch__knob" aria-hidden="true" />
-          <span className="wd-switch__text">{look.blush ? 'On' : 'Off'}</span>
-        </button>
+      <Tabs label="Look sections" tabs={LOOK_TABS} value={tab} onChange={onTab} />
+      <div role="tabpanel" aria-label={LOOK_TABS.find((t) => t.id === tab)?.label} className="wd-pickers__page">
+        {tab === 'body' && (
+          <>
+            {withName && <NameField />}
+            <ColorPicker label="Skin tone" palette={SKIN_TONES} value={look.skin} onChange={(c) => c && setLook({ skin: c })} testIdPrefix="creator-skin" />
+            {group('build', 'Build', (l) => (
+              <BodyThumb look={l} equipped={equipped} dyes={dyes} size={76} />
+            ))}
+            {group('height', 'Height', (l) => (
+              <BodyThumb look={l} equipped={equipped} dyes={dyes} size={76} />
+            ))}
+          </>
+        )}
+        {tab === 'hair' && (
+          <>
+            {covered && <ColorPicker label="Fabric colour" palette={FABRIC_COLORS} value={look.coverColor} onChange={(c) => c && setLook({ coverColor: c })} testIdPrefix="creator-cover" />}
+            <ColorPicker label={covered ? 'Hair and brow colour' : 'Hair colour'} palette={HAIR_COLORS} value={look.hairColor} onChange={(c) => c && setLook({ hairColor: c })} testIdPrefix="creator-haircolor" />
+            {HAIR_GROUPS.map((g) => (
+              <RadioGroup<HairStyle>
+                key={g.label}
+                label={g.label}
+                options={g.styles.map((h) => ({
+                  value: h,
+                  label: HAIR_LABELS[h],
+                  content: (
+                    <Captioned text={HAIR_LABELS[h]}>
+                      <HeadThumb look={{ ...look, hairStyle: h, facialHair: 'none', mark: 'none' }} size={68} yaw={0.5} />
+                    </Captioned>
+                  )
+                }))}
+                value={look.hairStyle}
+                onChange={(hairStyle) => setLook({ hairStyle })}
+                className="wd-radios--pics"
+                testIdPrefix="creator-hair"
+              />
+            ))}
+          </>
+        )}
+        {tab === 'eyes' && (
+          <>
+            {group('eyeShape', 'Eye shape', (l) => (
+              <FaceCrop look={l} crop="eyes" />
+            ))}
+            <ColorPicker label="Eye colour" palette={EYE_COLORS} value={look.eyeColor} onChange={(c) => c && setLook({ eyeColor: c })} testIdPrefix="creator-eyes" />
+            {group('lashes', 'Lashes', (l) => (
+              <FaceCrop look={l} crop="eyes" />
+            ))}
+            {group('brows', 'Brows', (l) => (
+              <FaceCrop look={l} crop="brows" />
+            ))}
+            <ColorPicker label="Brow colour" palette={HAIR_COLORS} value={look.browColor} none={{ label: 'Match hair', color: look.hairColor }} onChange={(browColor) => setLook({ browColor })} testIdPrefix="creator-browcolor" />
+          </>
+        )}
+        {tab === 'face' && (
+          <>
+            {group('faceShape', 'Face shape', (l) => (
+              <HeadThumb look={{ ...l, hairStyle: 'buzz', facialHair: 'none' }} size={68} yaw={0} />
+            ))}
+            {group('mouth', 'Mouth', (l) => (
+              <FaceCrop look={{ ...l, facialHair: 'none' }} crop="mouth" />
+            ))}
+            {group('nose', 'Nose', (l) => (
+              <HeadThumb look={{ ...l, facialHair: 'none' }} size={68} yaw={0.75} />
+            ))}
+            {group('facialHair', 'Facial hair', (l) => (
+              <HeadThumb look={l} size={68} yaw={0.25} />
+            ))}
+          </>
+        )}
+        {tab === 'extras' && (
+          <>
+            <Switch label="Rosy cheeks" on={look.blush} onChange={(blush) => setLook({ blush })} testId="creator-blush" />
+            {look.blush && <ColorPicker label="Cheek colour" palette={BLUSH_COLORS} value={look.blushColor} onChange={(c) => c && setLook({ blushColor: c })} testIdPrefix="creator-blushcolor" />}
+            <Switch label="Freckles" on={look.freckles} onChange={(freckles) => setLook({ freckles })} testId="creator-freckles" />
+            {group('mark', 'Face details', (l) => (
+              <FaceCrop look={l} crop="face" size={64} />
+            ))}
+          </>
+        )}
       </div>
     </div>
   );

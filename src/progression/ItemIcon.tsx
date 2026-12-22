@@ -1,7 +1,9 @@
-/** DOM item icon: an SVG front projection of the item's primitive model, an outfit silhouette or a tool glyph. */
+/** DOM item icon: an SVG front projection of the item's primitive model, the avatar's own picture of a garment or a tool glyph. */
 import { memo, useId, type ReactNode } from 'react';
+import { ItemThumb } from '../avatar';
 import type { ItemDef, ItemId, ModelSpec, OutfitPattern, Primitive, ToolKind } from '../core/types';
 import { itemById, toolKindOfItem } from './content-source';
+import { modelBounds, primitiveHalfExtents } from './mount';
 
 /* ------------------------------------------------------------------ */
 /* color helpers                                                       */
@@ -47,42 +49,11 @@ export interface ProjectedPart {
   bounds: [number, number, number, number]; // minX, minY, maxX, maxY (svg space)
 }
 
-function localHalfExtents(p: Primitive): [number, number, number] {
-  const s = p.size;
-  switch (p.shape) {
-    case 'box':
-    case 'roundedBox':
-      return [(s[0] ?? 1) / 2, (s[1] ?? 1) / 2, (s[2] ?? 1) / 2];
-    case 'sphere':
-    case 'icosahedron':
-    case 'dodecahedron': {
-      const r = s[0] ?? 0.5;
-      return [r, r, r];
-    }
-    case 'cylinder': {
-      const r = Math.max(s[0] ?? 0.5, s[1] ?? s[0] ?? 0.5);
-      return [r, (s[2] ?? 1) / 2, r];
-    }
-    case 'cone':
-      return [s[0] ?? 0.5, (s[1] ?? 1) / 2, s[0] ?? 0.5];
-    case 'torus': {
-      const R = (s[0] ?? 0.5) + (s[1] ?? 0.15);
-      return [R, R, s[1] ?? 0.15];
-    }
-    case 'capsule': {
-      const r = s[0] ?? 0.3;
-      return [r, (s[1] ?? 0.6) / 2 + r, r];
-    }
-    default:
-      return [0.5, 0.5, 0.5];
-  }
-}
-
 export function projectPrimitive(p: Primitive): ProjectedPart {
   const [px, py, pz] = p.position ?? [0, 0, 0];
   const [rx, ry, rz] = p.rotation ?? [0, 0, 0];
   const [sx, sy, sz] = p.scale ?? [1, 1, 1];
-  const [hx0, hy0, hz0] = localHalfExtents(p);
+  const [hx0, hy0, hz0] = primitiveHalfExtents(p);
   const hx = hx0 * Math.abs(sx), hy = hy0 * Math.abs(sy), hz = hz0 * Math.abs(sz);
   const m = eulerMatrix(rx, ry, rz);
   const ex = Math.abs(m[0]) * hx + Math.abs(m[1]) * hy + Math.abs(m[2]) * hz;
@@ -160,6 +131,22 @@ export function projectPrimitive(p: Primitive): ProjectedPart {
   return { shape, color: p.color, opacity: p.opacity ?? 1, depth: pz + ez * 0.25, bounds: [cx - ex, cy - ey, cx + ex, cy + ey] };
 }
 
+/** Top view of a flat part (mats, discs): x stays right, +z points down the page. */
+function projectFromAbove(p: Primitive): ProjectedPart {
+  const [px, py, pz] = p.position ?? [0, 0, 0];
+  const turn = p.rotation?.[1] ?? 0;
+  const [sx, , sz] = p.scale ?? [1, 1, 1];
+  const [hx0, , hz0] = primitiveHalfExtents(p);
+  const hx = hx0 * Math.abs(sx), hz = hz0 * Math.abs(sz);
+  const c = Math.abs(Math.cos(turn)), s = Math.abs(Math.sin(turn));
+  const ex = c * hx + s * hz, ez = s * hx + c * hz;
+  const boxy = p.shape === 'box' || p.shape === 'roundedBox';
+  const shape: IconShape = boxy
+    ? { kind: 'rect', x: px - hx, y: pz - hz, w: hx * 2, h: hz * 2, rx: Math.min(hx, hz) * 0.08, rotate: (-turn * 180) / Math.PI, cx: px, cy: pz }
+    : { kind: 'ellipse', cx: px, cy: pz, rx: ex, ry: ez };
+  return { shape, color: p.color, opacity: p.opacity ?? 1, depth: py + (primitiveHalfExtents(p)[1] ?? 0), bounds: [px - ex, pz - ez, px + ex, pz + ez] };
+}
+
 export interface ProjectedModel {
   parts: ProjectedPart[];
   viewBox: string;
@@ -170,7 +157,9 @@ const projCache = new WeakMap<ModelSpec, ProjectedModel>();
 export function projectModel(spec: ModelSpec): ProjectedModel {
   const hit = projCache.get(spec);
   if (hit) return hit;
-  const parts = spec.parts.map(projectPrimitive).sort((a, b) => a.depth - b.depth);
+  // Rugs and paths would be a thin line from the front: look at them from above.
+  const flat = modelBounds(spec.parts).max[1] <= 0.12;
+  const parts = spec.parts.map(flat ? projectFromAbove : projectPrimitive).sort((a, b) => a.depth - b.depth);
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   for (const p of parts) {
     minX = Math.min(minX, p.bounds[0]);
@@ -385,7 +374,8 @@ export const ItemIcon = memo(function ItemIcon({ itemId, size = 48, silhouette =
   if (!item) {
     body = <span className="pg-icon-fallback" style={{ width: size * 0.7, height: size * 0.7, background: '#d8ccb8' }} />;
   } else if (item.outfit) {
-    body = <OutfitSvg outfit={item.outfit} size={size} />;
+    // The real garment, drawn by the avatar module; the flat outline stands in until it is ready or without WebGL.
+    body = <ItemThumb itemId={item.id} size={size} fallback={<OutfitSvg outfit={item.outfit} size={size} />} />;
   } else if (item.tool || item.category === 'tool') {
     const kind = item.tool?.kind ?? toolKindOfItem(item.id) ?? 'net';
     body = <ToolSvg kind={kind} color={item.iconColor} size={size} />;

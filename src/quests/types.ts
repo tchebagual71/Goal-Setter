@@ -46,10 +46,14 @@ export interface QuestsActions {
   addGoal: (draft: GoalDraft) => Goal;
   updateGoal: (id: string, patch: GoalPatch) => void;
   /**
-   * The player's explicit "that's everything, build it": completes a ready goal (active, ≥ 1 step, all done).
+   * The player's explicit "that's everything, build it": completes a ready goal (active, ≥ 1 one-off step, all done).
+   * `habits` says what happens to the goal's ongoing habits: 'keep' (default) leaves them repeating, 'end' removes
+   * their open occurrences (`task:deleted` each, before `goal:completed`); everything already done stays.
    * Emits `goal:completed` (reward once per goal). Returns false if the goal is not ready.
    */
-  completeGoal: (id: string) => boolean;
+  completeGoal: (id: string, opts?: { habits?: 'keep' | 'end' }) => boolean;
+  /** Puts deleted tasks back exactly as they were (undo for ended habits). Skips ids that exist. Emits `task:added`. */
+  putBackTasks: (snapshots: readonly Task[]) => void;
   deleteGoal: (id: string, deleteTasks: boolean) => void;
 }
 

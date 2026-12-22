@@ -105,10 +105,32 @@ describe('quick add: typed dates', () => {
     expect((screen.getByTestId('task-editor-time') as HTMLInputElement).value).toBe('09:00');
   });
 
+  it('the editor pins a quest for today and takes the pin off again', () => {
+    cleanup();
+    const t = q().addTask({ title: 'Someday' });
+    const toggle = () => {
+      useUI.setState({ panel: 'taskEditor', params: { taskId: t.id }, stack: [] });
+      const { unmount } = render(<TaskEditorPanel />);
+      const was = screen.getByTestId('task-editor-pin-today').getAttribute('aria-checked');
+      fireEvent.click(screen.getByTestId('task-editor-pin-today'));
+      fireEvent.click(screen.getByTestId('task-editor-save'));
+      unmount();
+      return was;
+    };
+    const task = () => q().tasks.find((x) => x.id === t.id);
+    expect(toggle()).toBe('false');
+    expect(task()).toMatchObject({ pinnedDay: '2026-12-21', dueDate: null });
+    expect(toggle()).toBe('true');
+    expect(task()?.pinnedDay).toBeUndefined();
+    // A pin from another day has lapsed: it reads as off.
+    q().updateTask(t.id, { pinnedDay: '2026-12-20' });
+    expect(toggle()).toBe('false');
+  });
+
   it('shows which category a new task gets instead of filing it silently', () => {
-    expect(screen.getByTestId('quickadd-cat-home').getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByTestId('quickadd-cat-other').getAttribute('aria-checked')).toBe('true');
     fireEvent.click(screen.getByTestId('quickadd-cat-work'));
-    expect(screen.getByTestId('quickadd-cat-home').getAttribute('aria-checked')).toBe('false');
+    expect(screen.getByTestId('quickadd-cat-other').getAttribute('aria-checked')).toBe('false');
     typeQuickAdd('Send report');
     fireEvent.click(screen.getByTestId('quickadd-submit'));
     expect(q().tasks[0].category).toBe('work');

@@ -2,6 +2,7 @@
  * Test-only fixtures for progression: a small content pack plus lightweight stand-ins for the world,
  * avatar, villagers and content modules (wired with vi.mock in the *.test files).
  */
+import type { ReactNode } from 'react';
 import { create } from 'zustand';
 import type { ContentPack, IslandDef, IslandId, IslandLayout, ItemDef, ToolKind } from '../core/types';
 import type { ProgressionContent } from './content-source';
@@ -160,7 +161,9 @@ export const worldMock = {
 };
 
 export const avatarMock = {
-  isEquipped: (id: string) => mockState.equipped.has(id)
+  ItemThumb: ({ fallback }: { fallback?: ReactNode }) => fallback ?? null,
+  isEquipped: (id: string) => mockState.equipped.has(id),
+  wearSlotOf: (item: ItemDef | undefined) => item?.outfit?.wear ?? item?.outfit?.slot ?? null
 };
 
 export const villagersMock = {
@@ -172,7 +175,10 @@ export const contentMock = {
   CONTENT: { islands: FIXTURE_ISLANDS, villagers: [], items: [], landmarks: [], dialogue: [], questTemplates: [] },
   STARTER_ITEM_IDS: [],
   TOOL_ITEM_IDS: FIXTURE_TOOLS,
-  CATALOG_MILESTONES: []
+  CATALOG_MILESTONES: [],
+  WARDROBE_SETS: [],
+  wardrobeSetOf: () => undefined,
+  eventItemHint: () => null
 };
 
 /** Deterministic RNG that replays the given values (then repeats the last). */

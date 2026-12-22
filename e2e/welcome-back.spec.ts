@@ -7,6 +7,10 @@ const SHOTS = process.env.E2E_SHOTS;
 type Box = { x: number; y: number; width: number; height: number };
 const overlaps = (a: Box, b: Box) => a.x < b.x + b.width - 0.5 && b.x < a.x + a.width - 0.5 && a.y < b.y + b.height - 0.5 && b.y < a.y + a.height - 0.5;
 
+/** Let the Seasons module think that a festival is on (Snowglow Week): its chip and card row appear. */
+const festivalOn = (page: Page) =>
+  page.evaluate(() => (window.__tidy as Record<string, { setState: (p: unknown) => void }>).seasons.setState({ day: '2026-12-28' }));
+
 async function box(page: Page, selector: string): Promise<Box> {
   const b = await page.locator(selector).first().boundingBox();
   if (!b) throw new Error(`${selector} is not on screen`);
@@ -125,26 +129,40 @@ test('welcome-back: buttons go straight to the panels; Escape and the keyboard w
 test('welcome-back: Escape puts the card away without opening anything', async ({ page }) => {
   await freshGame(page, { fast: true });
   await playYesterday(page);
+  // Something to claim too: the card at its fullest, with all three buttons and the claim chip in the HUD.
+  await page.evaluate(() => (window.__tidy as { progress: { setState: (p: unknown) => void } }).progress.setState({ stars: 12 }));
+  await page.evaluate(() => (window.__tidy as { saveNow: () => Promise<void> }).saveNow());
   await openGame(page, { fast: true });
   const card = page.getByTestId('welcome-back');
   await expect(card).toBeVisible();
 
+  await festivalOn(page);
+  await expect(page.getByTestId('welcome-seasons')).toContainText('Snowglow Week');
+
   // The card sits between the HUD and the bottom controls, clear of both, on small phones too.
   const project = test.info().project.name;
-  for (const width of project === 'mobile' ? [360, 390] : [1280]) {
-    await page.setViewportSize({ width, height: project === 'mobile' ? 640 : 800 });
+  const sizes = project === 'mobile' ? [[360, 640], [320, 568], [390, 640], [360, 760]] : [[1280, 800]];
+  for (const [width, height] of sizes as [number, number][]) {
+    await page.setViewportSize({ width, height });
     await expect(card).toBeVisible();
     const c = await box(page, '[data-testid="welcome-back"]');
     expect(c.x, `card inside the left edge at ${width}`).toBeGreaterThanOrEqual(0);
     expect(c.x + c.width, `card inside the right edge at ${width}`).toBeLessThanOrEqual(width + 0.5);
-    for (const s of ['[data-testid="menu-btn"]', '[data-testid="hud-streak"]', '.hud-clock', '[data-testid="fab-add"]', '[data-testid="btn-questlog"]', ...(project === 'mobile' ? ['[data-testid="joystick"]'] : [])])
-      expect(overlaps(c, await box(page, s)), `the card covers ${s} at ${width}px`).toBe(false);
+    // Everything that can be touched stays free: the HUD, the dock, the joystick and the zoom button above it.
+    for (const s of ['[data-testid="menu-btn"]', '[data-testid="hud-streak"]', '.hud-clock', '.hud-nextup', '[data-testid="fab-add"]', '[data-testid="btn-questlog"]', '[data-testid="zoom-btn"]', ...(project === 'mobile' ? ['[data-testid="joystick"]'] : [])])
+      expect.soft(overlaps(c, await box(page, s)), `the card covers ${s} at ${width}x${height}`).toBe(false);
+    // The title and the buttons are always in view; only the list in between scrolls, and it keeps a readable height.
+    for (const s of ['.wb-head', '.wb-actions']) {
+      const part = await box(page, s);
+      expect.soft(part.y >= c.y - 0.5 && part.y + part.height <= c.y + c.height + 0.5, `${s} inside the card at ${width}x${height}`).toBe(true);
+    }
+    expect.soft((await box(page, '.wb-body')).height, `readable body at ${width}x${height}`).toBeGreaterThanOrEqual(48);
     for (const id of ['welcome-close', 'welcome-open-quests']) {
       const b = await box(page, `[data-testid="${id}"]`);
       expect(b.height, `${id} tap height at ${width}`).toBeGreaterThanOrEqual(44);
       expect(b.width, `${id} tap width at ${width}`).toBeGreaterThanOrEqual(44);
     }
-    if (SHOTS) await page.screenshot({ path: `${SHOTS}/welcome-${width}.png` });
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/welcome-${width}x${height}.png` });
   }
 
   await page.keyboard.press('Escape');
@@ -155,11 +173,35 @@ test('welcome-back: Escape puts the card away without opening anything', async (
   await expect(page.getByTestId('questlog-panel')).toBeVisible();
 });
 
+test('seasons: the festival row on the card and the menu tile open the Seasons panel', async ({ page }) => {
+  await freshGame(page, { fast: true });
+  await playYesterday(page);
+  await openGame(page, { fast: true });
+  await festivalOn(page);
+  await page.getByTestId('welcome-seasons').getByRole('button', { name: /Snowglow Week/ }).click();
+  await expect(page.getByTestId('welcome-back')).toHaveCount(0);
+  await expect(page.getByRole('tab', { name: 'Festival' })).toBeVisible();
+  await expect(page.locator('.ti-panel :focus')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await page.getByTestId('menu-btn').click();
+  await expect(page.getByTestId('menu-seasons')).toBeVisible();
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/menu-${test.info().project.name}.png` });
+  await page.getByTestId('menu-seasons').click();
+  await expect(page.getByRole('tab', { name: 'Festival' })).toBeVisible();
+});
+
 test('hud: the ready-to-claim chip fits with every other chip (no overlaps) and opens the Star Tree', async ({ page }) => {
   const project = test.info().project.name;
   const widths = project === 'mobile' ? [360, 390] : [1280];
   await freshGame(page, { fast: true });
   await expect(page.getByTestId('hud-claim')).toHaveCount(0);
+  // The second day of Snowglow Week: the Seasons chip joins the row.
+  await page.evaluate(() => {
+    const t = window.__tidy as { setFrozenTime: (ms: number) => void; bus: { emit: (e: string, p: unknown) => void } };
+    t.setFrozenTime(new Date(2026, 11, 28, 12).getTime());
+    t.bus.emit('day:changed', { dayKey: '2026-12-28' });
+  });
+  await expect(page.getByTestId('hud-seasons')).toBeVisible();
   // Combo chip (2 tasks today), home chip, streak chip, a big wallet, and an island to claim.
   await page.evaluate(() => {
     const t = window.__tidy as {
@@ -181,7 +223,7 @@ test('hud: the ready-to-claim chip fits with every other chip (no overlaps) and 
     await expect(page.getByTestId('hud-combo')).toBeVisible();
 
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/hud-claim-${width}.png` });
-    const sels = ['[data-testid="menu-btn"]', '[data-testid="hud-coins"]', '[data-testid="hud-stars"]', '[data-testid="hud-level"]', '.hud-clock', '.hud-claim__chip', '[data-testid="hud-combo"]', '.hud-home__chip', '[data-testid="hud-streak"]', '.hud-nextup'];
+    const sels = ['[data-testid="menu-btn"]', '[data-testid="hud-coins"]', '[data-testid="hud-stars"]', '[data-testid="hud-level"]', '.hud-clock', '.hud-claim__chip', '.sn-hud__chip', '[data-testid="hud-combo"]', '.hud-home__chip', '[data-testid="hud-streak"]', '.hud-nextup'];
     const boxes: [string, Box][] = [];
     for (const s of sels) boxes.push([s, await box(page, s)]);
     for (const [s, b] of boxes) {
@@ -191,7 +233,7 @@ test('hud: the ready-to-claim chip fits with every other chip (no overlaps) and 
     for (let i = 0; i < boxes.length; i++)
       for (let j = i + 1; j < boxes.length; j++) expect(overlaps(boxes[i]![1], boxes[j]![1]), `${boxes[i]![0]} overlaps ${boxes[j]![0]} at ${width}px`).toBe(false);
     // All status chips share one row on a phone.
-    const row = ['.hud-claim__chip', '[data-testid="hud-combo"]', '.hud-home__chip', '[data-testid="hud-streak"]'].map((s) => boxes.find(([k]) => k === s)![1]);
+    const row = ['.hud-claim__chip', '.sn-hud__chip', '[data-testid="hud-combo"]', '.hud-home__chip', '[data-testid="hud-streak"]'].map((s) => boxes.find(([k]) => k === s)![1]);
     expect(Math.max(...row.map((b) => b.y)) - Math.min(...row.map((b) => b.y))).toBeLessThan(8);
     // The tap target is full size even though the chip is small.
     const target = await box(page, '[data-testid="hud-claim"]');

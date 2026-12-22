@@ -1,11 +1,11 @@
 /** On-screen controls: + button, quest-log button, contextual action button, touch joystick, toasts. */
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { getVillager } from '../content';
 import { bus } from '../core/events';
 import { inputState, setJoystick, shapeStick } from '../core/input';
-import type { SpotKind } from '../core/types';
+import type { SpotKind, Task } from '../core/types';
 import { useUI } from '../core/ui-store';
-import { selectTodayTasks, useQuests } from '../quests';
+import { isForToday, useQuests } from '../quests';
 import { triggerInteract, useWorld, ZOOM_NAMES, type NearbyTarget } from '../world';
 import { useComfort } from './comfort';
 import { useToday } from './hooks';
@@ -32,10 +32,16 @@ export function FabAdd() {
   );
 }
 
+function countForToday(tasks: readonly Task[], today: string): number {
+  let n = 0;
+  for (const t of tasks) if (isForToday(t, today)) n++;
+  return n;
+}
+
 export function QuestLogButton() {
-  const qs = useQuests();
   const today = useToday();
-  const count = useMemo(() => selectTodayTasks(qs, today).length, [qs, today]);
+  // A number, so the button only re-renders when the badge itself changes.
+  const count = useQuests((s) => countForToday(s.tasks, today));
   return (
     <button
       type="button"

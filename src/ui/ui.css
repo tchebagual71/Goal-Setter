@@ -335,6 +335,12 @@
   color: #5a4210;
   animation: ui-slidein 0.3s ease;
 }
+/* Phones: with a Seasons chip in the row too, the bolt and the number say it. */
+@media (max-width: 430px) {
+  .hud-chips:has(.sn-hud) .hud-combo__word {
+    display: none;
+  }
+}
 .hud-nextup {
   align-self: flex-start;
   display: flex;
@@ -1349,6 +1355,41 @@
   line-height: 1.35;
   color: #6b4e0d;
 }
+.gl-ready__q {
+  margin: 0 0 6px;
+  font-weight: 800;
+  font-size: 14px;
+  color: #6b4e0d;
+}
+.gl-habitnote {
+  margin: 0 12px 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.4;
+  color: var(--c-ink-soft);
+}
+.gl-habits {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 2px dashed var(--c-line);
+}
+.gl-habits__h {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 15px;
+  font-weight: 900;
+}
+.gl-habits .te-hint {
+  margin: 0;
+}
 .gl-ready__actions {
   display: flex;
   flex-wrap: wrap;
@@ -1357,6 +1398,12 @@
 .gl-ready__build {
   flex: 1 1 220px;
   animation: gl-ready-glow 1.8s ease-in-out infinite;
+}
+@media (max-width: 380px) {
+  .gl-ready__build {
+    padding-inline: 10px;
+    font-size: 15px;
+  }
 }
 @keyframes gl-ready-glow {
   50% {
@@ -1569,6 +1616,9 @@
   padding: 0;
   color: var(--c-ink);
 }
+.te-switch__hint {
+  margin: -4px 0 0;
+}
 .te-switch__track {
   width: 48px;
   height: 28px;
@@ -1682,7 +1732,7 @@
   gap: 4px;
 }
 .gl-card__count {
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 800;
   color: var(--c-ink-soft);
 }
@@ -2625,15 +2675,91 @@
   font-size: 18px;
   font-weight: 900;
 }
-.onb-hint {
+.onb-task--done {
+  background: #eef9ee;
+}
+.onb-task--done .onb-task__title {
+  flex: 1;
+}
+.onb-task__title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.onb-task__tick {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--c-mint-deep);
+  color: #fff;
+}
+.onb-dump {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  text-align: left;
+}
+.onb-dump__item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 4px 2px 12px;
+  background: #fff;
+  border-radius: 16px;
+  box-shadow: var(--shadow-sm);
+}
+.onb-dump__item > svg {
+  flex: none;
+  color: var(--c-mint-deep);
+}
+.onb-dump__text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.onb-dump__title {
+  font-weight: 800;
+  overflow-wrap: anywhere;
+}
+.onb-dump__due {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--c-ink-soft);
+}
+.onb-star {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 14px 12px;
+  background: #fff;
+  border-radius: 22px;
+  box-shadow: var(--shadow-sm);
+}
+.onb-star .gl-progress {
+  width: 100%;
+}
+.onb-star__big {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-size: 20px;
+  font-weight: 900;
+}
+.onb-star__sub {
   margin: 0;
   font-size: 14px;
   font-weight: 700;
   color: var(--c-ink-soft);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
 }
 .onb-tips {
   list-style: none;
@@ -2889,7 +3015,8 @@ body:has(.ti-backdrop) .ui-toast:not(:last-child) {
   right: calc(var(--safe-right) + 10px);
   max-width: 420px;
   margin: 0 auto;
-  max-height: calc(100dvh - var(--wb-top, calc(var(--safe-top) + 156px)) - var(--safe-bottom) - 158px);
+  /* 214px = the joystick (14 + 136) and the zoom button above it (158 + 48), plus a little air. */
+  max-height: calc(100dvh - var(--wb-top, calc(var(--safe-top) + 156px)) - var(--safe-bottom) - 214px);
   display: flex;
   flex-direction: column;
   border-radius: 22px;
@@ -3039,6 +3166,47 @@ body:has(.ti-backdrop) .ui-toast:not(:last-child) {
   gap: 6px;
   padding: 0 14px;
   white-space: nowrap;
+}
+@media (max-height: 660px) and (orientation: portrait) {
+  /* Small phones: keep the buttons on one row and give the height to the list. */
+  .wb-head {
+    padding: 8px 6px 2px 14px;
+  }
+  .wb-title {
+    font-size: 18px;
+  }
+  .wb-actions {
+    padding: 6px 10px 10px;
+    gap: 6px;
+  }
+  .wb-actions .ti-btn {
+    padding: 0 8px;
+    font-size: 15px;
+  }
+  .wb-actions .ti-btn svg {
+    display: none;
+  }
+}
+@media (max-height: 600px) and (max-width: 420px) and (orientation: portrait) {
+  /* Very small phones: stand beside the zoom button instead of above it, down to the joystick's top edge. */
+  .wb-card {
+    left: calc(var(--safe-left) + 70px);
+    max-height: calc(100dvh - var(--wb-top, calc(var(--safe-top) + 156px)) - var(--safe-bottom) - 158px);
+  }
+  html[data-hand='left'] .wb-card {
+    left: calc(var(--safe-left) + 10px);
+    right: calc(var(--safe-right) + 70px);
+  }
+  .wb-sub {
+    display: none;
+  }
+  .wb-head {
+    align-items: center;
+  }
+  /* Bonus quests are also in the menu; a second row of buttons would leave no room to read. */
+  .wb-actions .ti-btn:nth-child(3) {
+    display: none;
+  }
 }
 @media (min-width: 760px) {
   .wb-card {

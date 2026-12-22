@@ -1,7 +1,8 @@
 /** Avatar public API (CONTRACTS §4.3). OWNER: avatar. */
 import { lazyComponent } from '../core/lazy';
 export { useAvatar, isEquipped, STARTER_OUTFIT, initAvatar, slotForItemId, slotOfItem, starterOutfit, type AvatarState } from './store';
-export { Avatar, outfitVisual, type AvatarController, type AvatarProps, type OutfitVisual } from './Avatar';
+export { Avatar, type AvatarController, type AvatarProps } from './Avatar';
+export { outfitVisual, wearSlotOf, dyeParts, type Dyes, type OutfitVisual, type SavedOutfit } from './wear';
 export { PlayerAvatar } from './PlayerAvatar';
 export type { AvatarPreviewProps } from './AvatarPreview';
 export type { OutfitIconProps } from './OutfitIcon';
@@ -11,5 +12,7 @@ export type { OutfitIconProps } from './OutfitIcon';
 export const AvatarPreview = lazyComponent(() => import('./AvatarPreview').then((m) => m.AvatarPreview));
 export const CharacterCreator = lazyComponent(() => import('./CharacterCreator').then((m) => m.CharacterCreator));
 export const WardrobePanel = lazyComponent(() => import('./WardrobePanel').then((m) => m.WardrobePanel));
+/** Picture of a wearable drawn from its real model. Props: itemId, size (CSS px), dyes?, fallback? (shown until drawn, or without WebGL). */
+export const ItemThumb = lazyComponent(() => import('./thumbs').then((m) => m.ItemThumb));
 export { patternMaterial } from './patterns';
 export { SKIN_TONES, HAIR_COLORS, EYE_COLORS, HAIR_LABELS, DEFAULT_LOOK } from './looks';

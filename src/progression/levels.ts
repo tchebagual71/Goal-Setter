@@ -3,21 +3,23 @@ export function xpToNext(level: number): number {
   return 50 + 25 * level;
 }
 
-export function levelForXp(xp: number): { level: number; into: number; needed: number } {
-  let level = 1;
-  let rest = Math.max(0, Math.floor(Number.isFinite(xp) ? xp : 0));
-  while (rest >= xpToNext(level)) {
-    rest -= xpToNext(level);
-    level++;
-  }
-  return { level, into: rest, needed: xpToNext(level) };
+/** Far beyond any real save (thousands of levels). A damaged or edited save cannot push the math past it. */
+export const MAX_XP = 1e9;
+
+/** Total XP needed to reach `level` from zero: the sum of `xpToNext(1..level - 1)`. */
+export function totalXpForLevel(level: number): number {
+  const steps = Math.max(0, level - 1);
+  return 50 * steps + (25 * steps * (steps + 1)) / 2;
 }
 
-/** Total XP needed to reach `level` from zero. */
-export function totalXpForLevel(level: number): number {
-  let total = 0;
-  for (let l = 1; l < level; l++) total += xpToNext(l);
-  return total;
+/** Constant time: solves `totalXpForLevel(level) <= xp` for the highest level. */
+export function levelForXp(xp: number): { level: number; into: number; needed: number } {
+  const total = Number.isNaN(xp) ? 0 : Math.floor(Math.min(MAX_XP, Math.max(0, xp)));
+  let level = 1 + Math.floor((Math.sqrt(62.5 * 62.5 + 50 * total) - 62.5) / 25);
+  // The square root may land a hair on the wrong side of an exact threshold.
+  if (totalXpForLevel(level) > total) level--;
+  else if (totalXpForLevel(level + 1) <= total) level++;
+  return { level, into: total - totalXpForLevel(level), needed: xpToNext(level) };
 }
 
 export const LEVEL_UP_COINS = 50;

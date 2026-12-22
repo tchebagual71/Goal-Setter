@@ -16,6 +16,7 @@ import { Button, IconButton } from '../core/ui/kit';
 import { useUI } from '../core/ui-store';
 import { availableUnlocks, useProgress } from '../progression';
 import { selectAnytimeTasks, selectTodayTasks, useQuests } from '../quests';
+import { SeasonsWelcomeRow } from '../seasons';
 import { selectTrackedQuests, useVillagers } from '../villagers';
 import { noteExported, useComfort } from './comfort';
 import { pluralize, useToday } from './hooks';
@@ -48,7 +49,9 @@ export function WelcomeBack() {
 }
 
 function WelcomeCard({ today }: { today: string }) {
-  const qs = useQuests();
+  const tasks = useQuests((s) => s.tasks);
+  const questStreak = useQuests((s) => s.streak);
+  const real = useQuests(hasRealContent);
   const quests = useVillagers((s) => s.quests);
   // Re-read the Star Tree whenever the wallet or the claimed set changes.
   useProgress((s) => s.stars);
@@ -58,14 +61,13 @@ function WelcomeCard({ today }: { today: string }) {
   const ref = useRef<HTMLElement>(null);
   const [nudgeHidden, setNudgeHidden] = useState(false);
 
-  const todayTasks = useMemo(() => selectTodayTasks(qs, today), [qs, today]);
-  const anytime = useMemo(() => selectAnytimeTasks(qs, today), [qs, today]);
-  const streak = streakLine(qs.streak, today);
+  const todayTasks = useMemo(() => selectTodayTasks({ tasks }, today), [tasks, today]);
+  const anytime = useMemo(() => selectAnytimeTasks({ tasks }, today), [tasks, today]);
+  const streak = streakLine(questStreak, today);
   const tracked = selectTrackedQuests({ quests }, today);
   const readyQuests = tracked.filter((q) => q.status === 'complete');
   const goingQuests = tracked.filter((q) => q.status !== 'complete');
   const unlocks = availableUnlocks();
-  const real = hasRealContent(qs);
   const nudge = backupNudgeDue({ playDaysSinceBackup: playDays }, real) && !nudgeHidden;
   // The nudge has had its turn once it was on screen, whichever way the card goes away.
   const nudgeShown = useRef(false);
@@ -84,7 +86,14 @@ function WelcomeCard({ today }: { today: string }) {
     };
     place();
     window.addEventListener('resize', place);
-    return () => window.removeEventListener('resize', place);
+    // The chip row can wrap (a claim arrives, the wallet grows) without the window changing size.
+    const hud = document.querySelector('.hud');
+    const watch = typeof ResizeObserver === 'undefined' || !hud ? null : new ResizeObserver(place);
+    if (hud) watch?.observe(hud);
+    return () => {
+      window.removeEventListener('resize', place);
+      watch?.disconnect();
+    };
   }, []);
 
   useEffect(() => {
@@ -163,6 +172,7 @@ function WelcomeCard({ today }: { today: string }) {
           </div>
         </div>
 
+        <SeasonsWelcomeRow onOpen={close} />
         <div className="wb-row" data-testid="welcome-streak" data-mood={streak.mood}>
           <span className={`wb-row__icon wb-row__icon--streak${streak.graceProtecting ? ' is-grace' : ''}`} aria-hidden="true">
             <Icon name={streak.graceProtecting ? 'heart' : 'flame'} size={18} />

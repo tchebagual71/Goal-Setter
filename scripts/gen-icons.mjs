@@ -52,7 +52,6 @@ const C = {
   star: hex('#ffd166'), check: hex('#ffffff')
 };
 
-function sdCircle(px, py, cx, cy, r) { return Math.hypot(px - cx, py - cy) - r; }
 function sdEllipse(px, py, cx, cy, rx, ry) { const k = Math.hypot((px - cx) / rx, (py - cy) / ry); return (k - 1) * Math.min(rx, ry); }
 function sdSegment(px, py, ax, ay, bx, by, r) {
   const pax = px - ax, pay = py - ay, bax = bx - ax, bay = by - ay;

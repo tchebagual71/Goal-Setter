@@ -36,15 +36,12 @@ export async function freezeAtNoon(page: Page, dayOffset = 0, hour = 12): Promis
   );
 }
 
-/** Read a slice of a store's state (the selector is serialized and run in the page). */
+/**
+ * Read a slice of a store's state; `select` is an expression over the state `s`. Sent as source text, which the
+ * browser runs for the test (building a function inside the page would be blocked by the Content-Security-Policy).
+ */
 export async function readStore<T>(page: Page, store: StoreName, select: string): Promise<T> {
-  return page.evaluate(
-    ([s, sel]) => {
-      const st = (window.__tidy as Record<string, { getState: () => unknown }>)[s].getState();
-      return new Function('s', `return (${sel});`)(st) as unknown;
-    },
-    [store, select] as const
-  ) as Promise<T>;
+  return page.evaluate<T>(`((s) => (${select}))(window.__tidy[${JSON.stringify(store)}].getState())`);
 }
 
 export const coins = (page: Page) => readStore<number>(page, 'progress', 's.coins');
@@ -90,6 +87,20 @@ export async function expectCelebration(page: Page, kind: string | RegExp): Prom
   const cel = page.getByTestId('celebration');
   await expect(cel).toBeVisible();
   await expect(cel).toHaveAttribute('data-kind', kind);
+}
+
+/**
+ * Undo from the toast while the celebration is still up, as a player can: a tap on the toast goes through the overlay.
+ * The toast is held for as long as a celebration shows, and leaves 4 s of real time after the last card closes; dismissing
+ * the cards first turns the click into a race that a busy machine loses.
+ */
+export async function undoFromToast(page: Page, toasts: Page | Locator = page): Promise<void> {
+  await expect(page.getByTestId('celebration')).toBeVisible();
+  const undo = toasts.getByTestId('toast-undo').first();
+  await expect(undo).toBeVisible();
+  const box = await undo.boundingBox();
+  if (!box) throw new Error('The undo toast has no box');
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
 }
 
 /** Close whatever panel / sheet is open. */

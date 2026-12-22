@@ -5,7 +5,8 @@ import { bus } from '../core/events';
 import { ISLAND_IDS, type Goal, type IslandId, type LandmarkDef } from '../core/types';
 import { Button, Panel, StarIcon } from '../core/ui/kit';
 import { isIslandUnlocked, isLandmarkUnlocked, useProgress } from '../progression';
-import { goalProgress, isGoalReady, searchGoals, useQuests } from '../quests';
+import { goalHabits, goalProgress, isGoalReady, isHabit, searchGoals, useQuests } from '../quests';
+import { useUI } from '../core/ui-store';
 import { useToday } from './hooks';
 import { Icon } from './icons';
 import { typingHandlers } from './store';
@@ -85,19 +86,41 @@ export function GoalsView({ query = '' }: { query?: string }) {
   );
 }
 
+/** Build the goal; ended habits can be brought back from the toast. */
+function buildGoal(goalId: string, habits: 'keep' | 'end'): void {
+  const q = useQuests.getState();
+  const ended = habits === 'end' ? goalHabits(q, goalId).open : [];
+  if (!q.completeGoal(goalId, { habits }) || ended.length === 0) return;
+  const what = ended.length === 1 ? `“${ended[0].title}” has ended` : `${ended.length} habits have ended`;
+  useUI.getState().toast({
+    text: `${what}. Everything you did still counts.`,
+    tone: 'info',
+    ttlMs: 8000,
+    action: { label: 'Keep going', run: () => useQuests.getState().putBackTasks(ended) }
+  });
+}
+
+const plural = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
+
 function GoalCard({ goal }: { goal: Goal }) {
-  const qs = useQuests();
+  const tasks = useQuests((s) => s.tasks);
+  const goals = useQuests((s) => s.goals);
   const today = useToday();
   const [open, setOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [focusAdder, setFocusAdder] = useState(0);
-  const progress = goalProgress(qs, goal.id);
-  const ready = isGoalReady(qs, goal.id);
+  const [endHabits, setEndHabits] = useState(false);
+  const progress = goalProgress({ tasks }, goal.id);
+  const habits = useMemo(() => goalHabits({ tasks }, goal.id), [tasks, goal.id]);
+  const hasHabits = habits.open.length > 0 || habits.timesDone > 0;
+  const ready = isGoalReady({ tasks, goals }, goal.id);
   const landmark = getLandmark(goal.landmarkId);
-  const steps = useMemo(() => qs.tasks.filter((t) => t.goalId === goal.id), [qs.tasks, goal.id]);
+  const steps = useMemo(() => tasks.filter((t) => t.goalId === goal.id && !isHabit(t)), [tasks, goal.id]);
   const openSteps = steps.filter((t) => t.status === 'open');
   const doneSteps = steps.filter((t) => t.status === 'done');
   const complete = goal.status === 'complete';
+  /** Nothing but habits: there is no last step, so say how the landmark gets built. */
+  const habitsOnly = !complete && hasHabits && progress.total === 0;
   const islandName = getIsland(goal.islandId).name;
 
   return (
@@ -121,9 +144,11 @@ function GoalCard({ goal }: { goal: Goal }) {
               </>
             )}
           </span>
-          <ProgressBar done={progress.done} total={progress.total} label={`${goal.title} progress`} />
-          <span className="gl-card__count">
-            {progress.done}/{progress.total} steps
+          {!habitsOnly && <ProgressBar done={progress.done} total={progress.total} label={`${goal.title} progress`} />}
+          <span className="gl-card__count" data-testid="goal-count">
+            {!habitsOnly && `${progress.done}/${progress.total} steps`}
+            {!habitsOnly && habits.open.length > 0 && ' · '}
+            {habits.open.length > 0 && plural(habits.open.length, 'ongoing habit')}
           </span>
         </span>
         <Icon name={open ? 'up' : 'down'} size={18} />
@@ -133,8 +158,23 @@ function GoalCard({ goal }: { goal: Goal }) {
           <p className="gl-ready__text">
             You finished every step of “{goal.title}”. Is that everything? Then {landmark?.name ?? 'your landmark'} can rise on {islandName}!
           </p>
+          {habits.open.length > 0 && (
+            <div className="gl-ready__habits">
+              <p className="gl-ready__q" id={`gl-habitq-${goal.id}`}>
+                And {habits.open.length === 1 ? `the habit “${habits.open[0].title}”` : `your ${habits.open.length} habits`}?
+              </p>
+              <div className="te-chips" role="radiogroup" aria-labelledby={`gl-habitq-${goal.id}`}>
+                <button type="button" role="radio" aria-checked={!endHabits} className="te-chip" data-testid="goal-habits-keep" onClick={() => setEndHabits(false)}>
+                  <Icon name="repeat" size={14} /> Keep going
+                </button>
+                <button type="button" role="radio" aria-checked={endHabits} className="te-chip" data-testid="goal-habits-end" onClick={() => setEndHabits(true)}>
+                  <Icon name="flag" size={14} /> End with the goal
+                </button>
+              </div>
+            </div>
+          )}
           <div className="gl-ready__actions">
-            <Button data-testid="goal-build" className="gl-ready__build" onClick={() => useQuests.getState().completeGoal(goal.id)}>
+            <Button data-testid="goal-build" className="gl-ready__build" onClick={() => buildGoal(goal.id, endHabits ? 'end' : 'keep')}>
               <Icon name="sparkle" size={18} /> That’s everything — build it!
             </Button>
             <Button
@@ -149,6 +189,23 @@ function GoalCard({ goal }: { goal: Goal }) {
             </Button>
           </div>
         </div>
+      )}
+      {habitsOnly && (
+        <p className="gl-habitnote" data-testid="goal-habits-only">
+          Habits have no finish line, so add a one-time step too (like “Do it 10 times”). When it’s done, {landmark?.name ?? 'your landmark'} can rise.
+          {!open && (
+            <Button
+              variant="secondary"
+              small
+              onClick={() => {
+                setOpen(true);
+                setFocusAdder((n) => n + 1);
+              }}
+            >
+              <Icon name="plus" size={16} /> Add a step
+            </Button>
+          )}
+        </p>
       )}
       {open && (
         <div className="gl-card__body">
@@ -165,8 +222,30 @@ function GoalCard({ goal }: { goal: Goal }) {
               <Icon name="check" size={14} /> Done: {doneSteps.map((t) => t.title).join(', ')}
             </p>
           )}
+          {hasHabits && (
+            <section className="gl-habits" data-testid="goal-habits" aria-label="Ongoing habits">
+              <h4 className="gl-habits__h">
+                <Icon name="repeat" size={16} /> Ongoing habits
+              </h4>
+              <p className="te-hint">
+                {habits.open.length === 0
+                  ? 'Not repeating anymore.'
+                  : complete
+                    ? 'Still going, alongside your landmark.'
+                    : 'These keep repeating, so they don’t count toward finishing.'}
+                {habits.timesDone > 0 && ` Done ${habits.timesDone === 1 ? 'once' : `${habits.timesDone} times`} so far.`}
+              </p>
+              {habits.open.length > 0 && (
+                <ul className="ql-list">
+                  {habits.open.map((t) => (
+                    <TaskRow key={t.id} task={t} today={today} hideGoal />
+                  ))}
+                </ul>
+              )}
+            </section>
+          )}
           {!complete && <StepAdder goalId={goal.id} focusSignal={focusAdder} />}
-          {progress.total === 0 && !complete && <p className="te-hint">Add at least one step to get this goal going.</p>}
+          {progress.total === 0 && !hasHabits && !complete && <p className="te-hint">Add at least one step to get this goal going.</p>}
           <div className="gl-card__actions">
             {confirmDelete ? (
               <span className="te-confirm">

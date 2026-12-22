@@ -14,7 +14,7 @@ export default defineConfig({
   testDir: '.',
   use: { ...base.use, baseURL: `http://localhost:${PORT}` },
   webServer: {
-    command: `npx vite preview --port ${PORT} --strictPort --outDir ${DIST}`,
+    command: `node ../scripts/serve-dist.mjs --port ${PORT} --dir ${DIST}`,
     port: PORT,
     reuseExistingServer: false,
     timeout: 60_000

@@ -17,7 +17,7 @@ import { isValidDayKey, now, todayKey } from '../core/time';
 import type { CompletionRecord, DayKey, Goal, GoalDraft, RewardBundle, Subtask, Task, TaskDraft } from '../core/types';
 import { cleanDueTime } from './dueTime';
 import { nextOccurrenceDue, spawnRecurrence } from './recurrence';
-import { computeReward, emptyBundle, GOAL_COMPLETE_REWARD } from './rewards';
+import { computeReward, emptyBundle, GOAL_COMPLETE_REWARD, isUnpaidRepeat } from './rewards';
 import {
   cleanDue,
   cleanNotes,
@@ -33,7 +33,7 @@ import {
   isSize,
   parseQuestsData
 } from './sanitize';
-import { emptyCategoryCounts, isGoalReady, isOverdue } from './selectors';
+import { emptyCategoryCounts, goalHabits, isGoalReady, isHabit, isOverdue } from './selectors';
 import { deriveStreak, freshStreak, streaksEqual } from './streak';
 import type { GoalPatch, QuestsData, QuestsState, TaskPatch } from './types';
 
@@ -119,6 +119,15 @@ function isUntouchedSpawn(spawned: Task, template: Task | null): boolean {
     spawned.subtasks.length === template.subtasks.length &&
     spawned.subtasks.every((st, i) => !st.done && st.title === template.subtasks[i].title)
   );
+}
+
+/** Completions of `day`, newest first (the log is in order, so this stops at the first older day). */
+function completionsOn(completions: readonly CompletionRecord[], day: DayKey): CompletionRecord[] {
+  const out: CompletionRecord[] = [];
+  for (let i = completions.length - 1; i >= 0 && completions[i].dayKey >= day; i--) {
+    if (completions[i].dayKey === day) out.push(completions[i]);
+  }
+  return out;
 }
 
 function minOpenOrder(tasks: Task[]): number {
@@ -214,15 +223,19 @@ export const useQuests = create<QuestsState>()((set, get) => {
       const at = now();
       const today = todayKey();
       const wasOverdue = isOverdue(task, today);
-      const tasksTodayBefore = s.dailyCounts[today] ?? 0;
+      // An occurrence created by a completion of today is the same recurring task again: it pays once a day.
+      const todays = completionsOn(s.completions, today);
+      const repeatToday = todays.some((r) => r.spawnedTaskId === id);
+      const paidToday = Math.max(0, (s.dailyCounts[today] ?? 0) - todays.filter((r) => isUnpaidRepeat(r.reward)).length);
       const dailyCounts = bumpCount(s.dailyCounts, today, 1);
       const streak = deriveStreak(activeDays(dailyCounts), today);
       const reward = computeReward(
         {
           task,
-          tasksTodayBefore,
+          tasksTodayBefore: paidToday,
+          repeatToday,
           streakDaysAfter: streak.current,
-          isFirstOfDay: tasksTodayBefore === 0,
+          isFirstOfDay: paidToday === 0,
           wasOverdue,
           completedSubtasks: task.subtasks.filter((st) => st.done).length,
           dropTable: dropTableSource()
@@ -303,7 +316,8 @@ export const useQuests = create<QuestsState>()((set, get) => {
       let goals = s.goals;
       let reopenedGoal: Goal | null = null;
       const goal = task.goalId ? s.goals.find((g) => g.id === task.goalId) : undefined;
-      if (goal && goal.status === 'complete') {
+      // Undoing a habit never takes a built goal down: habits were not part of what finished it.
+      if (goal && goal.status === 'complete' && !isHabit(task)) {
         reopenedGoal = { ...goal, status: 'active', completedAt: null };
         const rg = reopenedGoal;
         goals = s.goals.map((g) => (g.id === rg.id ? rg : g));
@@ -415,16 +429,32 @@ export const useQuests = create<QuestsState>()((set, get) => {
       bus.emit('goal:updated', { goal: next });
     },
 
-    completeGoal: (id) => {
+    completeGoal: (id, opts) => {
       const s = get();
       const goal = s.goals.find((g) => g.id === id);
       if (!goal || !isGoalReady(s, id)) return false;
       const pay = !goal.rewardClaimed;
       const updated: Goal = { ...goal, status: 'complete', completedAt: now(), rewardClaimed: true };
       const reward: RewardBundle = pay ? { ...GOAL_COMPLETE_REWARD, items: [...GOAL_COMPLETE_REWARD.items] } : emptyBundle();
-      set({ goals: s.goals.map((g) => (g.id === id ? updated : g)) });
+      const ended = opts?.habits === 'end' ? goalHabits(s, id).open : [];
+      const endedIds = new Set(ended.map((t) => t.id));
+      set({
+        goals: s.goals.map((g) => (g.id === id ? updated : g)),
+        ...(ended.length > 0 ? { tasks: s.tasks.filter((t) => !endedIds.has(t.id)) } : {})
+      });
+      for (const t of ended) bus.emit('task:deleted', { task: t });
       bus.emit('goal:completed', { goal: updated, reward });
       return true;
+    },
+
+    putBackTasks: (snapshots) => {
+      const s = get();
+      const have = new Set(s.tasks.map((t) => t.id));
+      const goalIds = new Set(s.goals.map((g) => g.id));
+      const back = snapshots.filter((t) => !have.has(t.id)).map((t) => (t.goalId && !goalIds.has(t.goalId) ? { ...t, goalId: null } : t));
+      if (back.length === 0) return;
+      set({ tasks: [...s.tasks, ...back] });
+      for (const t of back) bus.emit('task:added', { task: t });
     },
 
     deleteGoal: (id, deleteTasks) => {

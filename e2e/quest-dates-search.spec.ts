@@ -48,10 +48,12 @@ async function expectTouchFriendly(page: Page, scope: Locator, selectors: string
     const n = await els.count();
     expect(n, `${sel} exists`).toBeGreaterThan(0);
     for (let i = 0; i < n; i++) {
-      const box = await els.nth(i).boundingBox();
-      if (!box) continue;
-      expect(Math.round(box.height), `${sel} height`).toBeGreaterThanOrEqual(44);
-      expect(Math.round(box.width), `${sel} width`).toBeGreaterThanOrEqual(44);
+      // Panels scale in: measure once the box has settled, not halfway through the animation.
+      const smallest = async () => {
+        const box = await els.nth(i).boundingBox();
+        return box ? Math.round(Math.min(box.width, box.height)) : 44;
+      };
+      await expect.poll(smallest, { message: `${sel} is at least 44 px`, timeout: 3000 }).toBeGreaterThanOrEqual(44);
     }
   }
   const overflow = await scope.evaluate((el) => {
@@ -75,6 +77,21 @@ test('typed dates: quick-add shows a removable chip; kept → clean title + date
   await page.getByTestId('quickadd-submit').click(); // tap 2
   const kept = await waitForTask(page, 'Call dentist');
   expect(await bits(page, kept)).toMatchObject({ title: 'Call dentist', dueDate: tomorrow, dueTime: '15:00' });
+
+  // Part-of-day words get a gentle time, shown before anything is saved; so does "Standup 10:30". No category = "Other".
+  await expect(page.getByTestId('quickadd-cat-other')).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByTestId('quickadd-cat-other')).toBeInViewport();
+  await input.fill('Stretch tomorrow evening');
+  await expect(chip).toContainText('Tomorrow · 6:00 pm');
+  await shot(page, 'typed-1b-evening-chip');
+  await page.getByTestId('quickadd-submit').click();
+  const evening = await waitForTask(page, 'Stretch');
+  expect(await bits(page, evening)).toMatchObject({ dueDate: tomorrow, dueTime: '18:00' });
+  expect(await readStore<string>(page, 'quests', `s.tasks.find((t) => t.id === ${JSON.stringify(evening)}).category`)).toBe('other');
+  await input.fill('Standup 10:30');
+  await expect(chip).toContainText('10:30 am');
+  await input.fill('Read Luke 10:30');
+  await expect(chip).toHaveCount(0);
 
   // Remove the chip with the keyboard: the words stay in the title and no date is set.
   await input.fill('Email Sam friday');
@@ -346,11 +363,15 @@ test('stats: a 12-week calendar heat-map with a labelled, numbered cell for ever
         const dt = new Date(yy, mm - 1, dd - i, 12);
         counts[`${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`] = (i % 5) + 1;
       }
-      store.setState({ dailyCounts: counts });
+      store.setState((q: { categoryCounts: object }) => ({ dailyCounts: counts, categoryCounts: { ...q.categoryCounts, home: 4, other: 3 } }));
     },
     [today, yesterday] as const
   );
   await openMenuPanel(page, 'stats');
+  const other = page.locator('.sx-cat', { hasText: 'Other' });
+  await other.scrollIntoViewIfNeeded();
+  await expect(other).toContainText('3');
+  await shot(page, 'stats-0-other');
   const map = page.getByTestId('stats-heatmap');
   await map.scrollIntoViewIfNeeded();
   await expect(map.getByTestId('heat-cell')).toHaveCount(84);

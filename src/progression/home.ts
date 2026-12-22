@@ -6,6 +6,7 @@
  * room grows backward (−Z) and sideways, so every placement stays valid when the room gets bigger.
  * All room sizes are even, so the doorway (cells x = −1 and x = 0 of row z = 0) is always centered.
  */
+import { furnishMeta } from '../content/items/furnish';
 import type { HomeStage, IslandLayout, ItemCategory, ItemDef, ItemId, PlaceId, PlacedItem } from '../core/types';
 
 /** Lifetime completed tasks needed for each construction stage. */
@@ -119,15 +120,69 @@ export const HOME_WALLS: readonly HomeWallStyle[] = [
   { id: 'cream', name: 'Buttercream', color: '#fbeed3', trim: '#e9cfa0' },
   { id: 'mint', name: 'Mint', color: '#d9f0de', trim: '#a9d6b6' },
   { id: 'blush', name: 'Blush', color: '#fbdfe2', trim: '#f0b5bf' },
-  { id: 'sky', name: 'Sky', color: '#d8ebf7', trim: '#a8cde6' }
+  { id: 'sky', name: 'Sky', color: '#d8ebf7', trim: '#a8cde6' },
+  // Saved as indexes: only ever append.
+  { id: 'peach', name: 'Peach', color: '#ffe3cf', trim: '#f4b48f' },
+  { id: 'lemon', name: 'Lemon curd', color: '#fdf1bf', trim: '#ecd074' },
+  { id: 'lilac', name: 'Lilac', color: '#e9e0f6', trim: '#c3b0e0' },
+  { id: 'sage', name: 'Sage', color: '#dfe8d3', trim: '#a5ba8b' },
+  { id: 'seaglass', name: 'Sea glass', color: '#d3efec', trim: '#86c8c4' },
+  { id: 'timber', name: 'Cabin timber', color: '#ecd3b2', trim: '#b98b62' },
+  { id: 'terracotta', name: 'Terracotta', color: '#f3c9ae', trim: '#cf8261' },
+  { id: 'festival', name: 'Festival red', color: '#f7d9cd', trim: '#c4615a' },
+  { id: 'midnight', name: 'Midnight', color: '#8f90c4', trim: '#5f5c9c' },
+  { id: 'snow', name: 'Fresh snow', color: '#f7f9fb', trim: '#c4d8e4' }
 ];
 
 export const HOME_FLOORS: readonly HomeFloorStyle[] = [
   { id: 'planks', name: 'Honey planks', kind: 'planks', a: '#e2b784', b: '#d6a870' },
   { id: 'checker', name: 'Cream checker', kind: 'checker', a: '#f6ecd6', b: '#cfe3d2' },
   { id: 'tatami', name: 'Woven mat', kind: 'tatami', a: '#cfd99a', b: '#bccb86' },
-  { id: 'stone', name: 'Soft stone', kind: 'stone', a: '#d9d3ca', b: '#c9c2b8' }
+  { id: 'stone', name: 'Soft stone', kind: 'stone', a: '#d9d3ca', b: '#c9c2b8' },
+  // Saved as indexes: only ever append.
+  { id: 'driftwood', name: 'Driftwood', kind: 'planks', a: '#e6dac6', b: '#d8cab2' },
+  { id: 'walnut', name: 'Walnut', kind: 'planks', a: '#b98a68', b: '#a97a5a' },
+  { id: 'cherry', name: 'Cherry wood', kind: 'planks', a: '#dba28c', b: '#cd907a' },
+  { id: 'rosecheck', name: 'Rose checker', kind: 'checker', a: '#fdf3ee', b: '#f4c6cc' },
+  { id: 'seacheck', name: 'Sea checker', kind: 'checker', a: '#f3faf9', b: '#a9d8dc' },
+  { id: 'nightcheck', name: 'Night checker', kind: 'checker', a: '#a9a6d6', b: '#7f7cb8' },
+  { id: 'straw', name: 'Golden straw', kind: 'tatami', a: '#ead79a', b: '#dcc584' },
+  { id: 'terratile', name: 'Terracotta tile', kind: 'stone', a: '#e0a184', b: '#d18e70' },
+  { id: 'slate', name: 'Blue slate', kind: 'stone', a: '#b4c3cf', b: '#a1b2c0' }
 ];
+
+/* ---------------- cottage exterior ---------------- */
+
+export interface HomeColorStyle {
+  id: string;
+  name: string;
+  color: string;
+}
+
+export const HOME_ROOF_STYLES: readonly HomeColorStyle[] = [
+  { id: 'coral', name: 'Coral', color: '#f2a093' },
+  { id: 'fern', name: 'Fern', color: '#86cdb0' },
+  { id: 'rose', name: 'Rose', color: '#eda2c2' },
+  { id: 'harbor', name: 'Harbor blue', color: '#8dbfe8' },
+  { id: 'honey', name: 'Honey', color: '#f0c069' },
+  { id: 'plum', name: 'Plum', color: '#b39ad8' },
+  { id: 'berry', name: 'Berry', color: '#d9737c' },
+  { id: 'slate', name: 'Slate', color: '#8d9bb0' }
+];
+export const HOME_DOOR_STYLES: readonly HomeColorStyle[] = [
+  { id: 'seafoam', name: 'Seafoam', color: '#7cc4b8' },
+  { id: 'butter', name: 'Butter', color: '#f6c56f' },
+  { id: 'cornflower', name: 'Cornflower', color: '#8fb7e8' },
+  { id: 'apricot', name: 'Apricot', color: '#f3a08c' },
+  { id: 'raspberry', name: 'Raspberry', color: '#d9738f' },
+  { id: 'walnut', name: 'Walnut', color: '#9a6f50' }
+];
+
+/**
+ * The cottage mesh lives in src/world and still derives its roof and door from the interior wall index. Turn this
+ * on once `HomePlot` reads `homeExterior()`; until then the picker stays hidden so no control does nothing.
+ */
+export const HOME_EXTERIOR_READY = true;
 
 export function clampStyleIndex(n: unknown, count: number): number {
   return typeof n === 'number' && Number.isInteger(n) && n >= 0 && n < count ? n : 0;
@@ -150,11 +205,13 @@ const PLACE_KIND: Partial<Record<ItemCategory, PlaceKind>> = {
 
 export const PLACE_KIND_LABEL: Record<PlaceKind, string> = { indoor: 'Indoor', garden: 'Garden', both: 'Anywhere' };
 
-export function placeKindOf(item: Pick<ItemDef, 'category'> | undefined): PlaceKind {
+export function placeKindOf(item: (Pick<ItemDef, 'category'> & { id?: ItemId }) | undefined): PlaceKind {
+  // The furnishing sets' wall pieces need a real wall; older panels can also stand in a garden.
+  if (item?.category === 'wall' && item.id && furnishMeta(item.id)) return 'indoor';
   return (item && PLACE_KIND[item.category]) ?? 'indoor';
 }
 
-export function canPlaceIn(item: Pick<ItemDef, 'category'> | undefined, place: PlaceId): boolean {
+export function canPlaceIn(item: (Pick<ItemDef, 'category'> & { id?: ItemId }) | undefined, place: PlaceId): boolean {
   const kind = placeKindOf(item);
   return kind === 'both' || (place === 'home' ? kind === 'indoor' : kind === 'garden');
 }

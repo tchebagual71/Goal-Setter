@@ -5,7 +5,7 @@ import './ui/theme.css';
 import { attachKeyboard } from './input';
 import { bus } from './events';
 import { startDayWatcher } from './time';
-import { loadGame, SaveLoadError, setExternalSyncListener } from './save';
+import { downloadSave, loadGame, SaveLoadError, setExternalSyncListener, setSaveNoticeListener, type SaveNotice } from './save';
 import { CrashScreen, ErrorBoundary } from './ErrorBoundary';
 import { useUI } from './ui-store';
 import './settings';
@@ -14,6 +14,7 @@ import { initProgression } from '../progression';
 import { initAvatar } from '../avatar';
 import { initVillagers } from '../villagers';
 import { initWorld } from '../world';
+import { initSeasons } from '../seasons';
 import { initJuice } from '../juice';
 import { initUI } from '../ui';
 import { App } from './App';
@@ -32,11 +33,23 @@ function initModules() {
   initAvatar();
   initVillagers();
   initWorld();
+  initSeasons();
   initJuice();
   initUI();
   initIntegration();
   attachKeyboard();
   installTestHooks();
+}
+
+/** Trouble with saving is always told, kindly and once (save.ts decides when). */
+function showSaveNotice({ message, action }: SaveNotice) {
+  useUI.getState().toast({
+    text: message,
+    tone: action ? 'warn' : 'info',
+    ttlMs: action === 'reload' ? 10 * 60_000 : 20_000,
+    ...(action === 'export' ? { action: { label: 'Export a copy', run: downloadSave } } : {}),
+    ...(action === 'reload' ? { action: { label: 'Reload', run: () => window.location.reload() } } : {})
+  });
 }
 
 async function start() {
@@ -51,7 +64,9 @@ async function start() {
         message={
           newer
             ? 'Your progress is safe. Close every Tidy Isles tab and open it again to get the latest version.'
-            : 'Your progress is safe and nothing was changed. This is usually temporary: close other Tidy Isles tabs and try again.'
+            : err instanceof SaveLoadError && err.reason === 'migration-failed'
+              ? 'Your save could not be brought up to date with this version. Nothing in it was changed. You can export your data to keep a copy, and try again after the next update.'
+              : 'Your progress is safe and nothing was changed. This is usually temporary: close other Tidy Isles tabs and try again.'
         }
         onRetry={() => void start()}
       />
@@ -59,6 +74,7 @@ async function start() {
     return;
   }
   startDayWatcher((dayKey) => bus.emit('day:changed', { dayKey }));
+  setSaveNoticeListener(showSaveNotice);
   setExternalSyncListener(() => useUI.getState().toast({ text: 'Caught up with changes from another tab.', tone: 'info' }));
   getRoot().render(
     <StrictMode>
