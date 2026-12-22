@@ -1,4 +1,9 @@
-/** Inline SVG icon set for the UI module. All icons are original, drawn on a 24×24 grid. */
+/**
+ * Inline SVG icon set for the UI module. All icons are original.
+ * One hand: a 24×24 grid, round caps and joins, 2.2 px strokes for pictures (things: a house, a boat) and
+ * 2.8 px for marks (plus, tick, cross, chevrons, menu), which are drawn small and must stay crisp at 14 px.
+ * Small filled dots are the only fills. Colour always comes from `currentColor`.
+ */
 import type { ReactNode } from 'react';
 import type { Season, TaskCategory } from '../core/types';
 
@@ -55,22 +60,25 @@ export type IconName =
   | 'catalog'
   | 'bolt'
   | 'tag'
-  | 'more';
+  | 'more'
+  | 'search'
+  | 'sort'
+  | 'filter';
 
 const S = { fill: 'none', stroke: 'currentColor', strokeWidth: 2.2, strokeLinecap: 'round', strokeLinejoin: 'round' } as const;
+/** Stroke for marks. */
+const MARK = 2.8;
 
 const PATHS: Record<IconName, ReactNode> = {
-  plus: <path {...S} strokeWidth={3} d="M12 5v14M5 12h14" />,
+  plus: <path {...S} strokeWidth={MARK} d="M12 5v14M5 12h14" />,
   list: (
     <g {...S}>
-      <path d="M9 7h11M9 12h11M9 17h11" />
-      <circle cx="4.5" cy="7" r="1.2" fill="currentColor" />
-      <circle cx="4.5" cy="12" r="1.2" fill="currentColor" />
-      <circle cx="4.5" cy="17" r="1.2" fill="currentColor" />
+      <rect x="3.5" y="4.5" width="5" height="5" rx="1.6" />
+      <path d="M12 7h8.5M12 16.5h8.5M3.6 16.4l1.8 1.8 3.2-3.6" />
     </g>
   ),
-  menu: <path {...S} strokeWidth={2.6} d="M4.5 7h15M4.5 12h15M4.5 17h15" />,
-  check: <path {...S} strokeWidth={3} d="M5 12.5l4.5 4.5L19 7.5" />,
+  menu: <path {...S} strokeWidth={MARK} d="M4.5 7h15M4.5 12h15M4.5 17h15" />,
+  check: <path {...S} strokeWidth={MARK} d="M5 12.5l4.5 4.5L19 7.5" />,
   flame: (
     <path
       {...S}
@@ -179,10 +187,10 @@ const PATHS: Record<IconName, ReactNode> = {
       <path d="M9.5 4.5L12 6.5l2.5-2M9.5 19.5L12 17.5l2.5 2M4.5 10.5l3 .5-1 3M19.5 13.5l-3-.5 1-3M4.5 13.5l3-.5-1-3M19.5 10.5l-3 .5 1 3" />
     </g>
   ),
-  close: <path {...S} strokeWidth={2.8} d="M6 6l12 12M18 6L6 18" />,
-  up: <path {...S} strokeWidth={2.8} d="M6 15l6-6 6 6" />,
-  down: <path {...S} strokeWidth={2.8} d="M6 9l6 6 6-6" />,
-  right: <path {...S} strokeWidth={2.8} d="M9 6l6 6-6 6" />,
+  close: <path {...S} strokeWidth={MARK} d="M6 6l12 12M18 6L6 18" />,
+  up: <path {...S} strokeWidth={MARK} d="M6 15l6-6 6 6" />,
+  down: <path {...S} strokeWidth={MARK} d="M6 9l6 6 6-6" />,
+  right: <path {...S} strokeWidth={MARK} d="M9 6l6 6-6 6" />,
   trash: (
     <g {...S}>
       <path d="M4 7h16M9.5 7V4.5h5V7M6 7l1 12.5a1.5 1.5 0 001.5 1.5h7a1.5 1.5 0 001.5-1.5L18 7" />
@@ -289,6 +297,14 @@ const PATHS: Record<IconName, ReactNode> = {
       <circle cx="8.8" cy="8.8" r="1.1" fill="currentColor" />
     </g>
   ),
+  search: (
+    <g {...S}>
+      <circle cx="10.5" cy="10.5" r="6" />
+      <path d="M15.2 15.2L20 20" />
+    </g>
+  ),
+  sort: <path {...S} d="M7.5 5v14M4 15.5L7.5 19l3.5-3.5M16.5 19V5M13 8.5L16.5 5 20 8.5" />,
+  filter: <path {...S} d="M4 7h16M7 12h10M10 17h4" />,
   more: (
     <g fill="currentColor">
       <circle cx="5" cy="12" r="2.1" />

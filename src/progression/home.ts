@@ -6,7 +6,7 @@
  * room grows backward (−Z) and sideways, so every placement stays valid when the room gets bigger.
  * All room sizes are even, so the doorway (cells x = −1 and x = 0 of row z = 0) is always centered.
  */
-import { furnishMeta } from '../content/items/furnish';
+import { furnishMeta } from '../content';
 import type { HomeStage, IslandLayout, ItemCategory, ItemDef, ItemId, PlaceId, PlacedItem } from '../core/types';
 
 /** Lifetime completed tasks needed for each construction stage. */

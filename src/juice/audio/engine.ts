@@ -30,7 +30,12 @@ let unlocked = false;
 let duckLevel = 1;
 let settingsUnsub: (() => void) | null = null;
 let visibilityBound = false;
+/** When the context was last seen leaving 'running' while the page was visible (an iOS interruption), else null. */
+let stalledSince: number | null = null;
 const unlockCallbacks = new Set<() => void>();
+
+/** One-shot sounds asked for while the context has been stalled this long are dropped, not queued up. */
+export const STALL_DROP_MS = 300;
 
 export function getAudioCtor(): AudioCtor | null {
   if (typeof window === 'undefined') return null;
@@ -119,6 +124,7 @@ function create(): AudioEngine | null {
     applySettings(useSettings.getState().settings);
     settingsUnsub = useSettings.subscribe((st) => applySettings(st.settings));
     bindVisibility();
+    bindStateWatch(ctx);
     return engine;
   } catch {
     failed = true;
@@ -133,11 +139,58 @@ function bindVisibility(): void {
   document.addEventListener('visibilitychange', () => {
     if (!engine) return;
     if (document.hidden) {
+      // our own suspend is not a stall
+      stalledSince = null;
       void engine.ctx.suspend().catch(() => undefined);
     } else if (unlocked) {
       void engine.ctx.resume().catch(() => undefined);
     }
   });
+}
+
+function pageHidden(): boolean {
+  return typeof document !== 'undefined' && document.hidden;
+}
+
+function tryResume(): void {
+  if (!engine || !unlocked || pageHidden()) return;
+  if ((engine.ctx.state as string) === 'running' || (engine.ctx.state as string) === 'closed') return;
+  void engine.ctx.resume().catch(() => undefined);
+}
+
+/**
+ * iOS can move a running context to 'suspended' or 'interrupted' on its own (a call, Siri, another app's audio,
+ * the silent first gesture). Watch for it: note when it happened, ask for the sound back right away, and again
+ * whenever the page comes to the front. The gesture listener in init.ts keeps asking on every touch as well.
+ */
+function bindStateWatch(ctx: AudioContext): void {
+  if (typeof ctx.addEventListener !== 'function') return;
+  ctx.addEventListener('statechange', () => {
+    if ((ctx.state as string) === 'running') {
+      stalledSince = null;
+      return;
+    }
+    if (unlocked && !pageHidden()) {
+      if (stalledSince === null) stalledSince = performance.now();
+      tryResume();
+    }
+  });
+  if (typeof window !== 'undefined') {
+    window.addEventListener('pageshow', tryResume);
+    window.addEventListener('focus', tryResume);
+  }
+}
+
+/** iOS: a silent buffer started inside a gesture is what actually opens the output. */
+function nudge(e: AudioEngine): void {
+  try {
+    const src = e.ctx.createBufferSource();
+    src.buffer = e.ctx.createBuffer(1, 1, e.ctx.sampleRate);
+    src.connect(e.ctx.destination);
+    src.start();
+  } catch {
+    /* ignore: purely a best-effort unlock nudge */
+  }
 }
 
 /** Create/resume the AudioContext. Must be called from a user gesture the first time (autoplay policy). */
@@ -146,21 +199,13 @@ export function unlockAudio(): void {
   if (!e) return;
   const firstTime = !unlocked;
   unlocked = true;
-  if (e.ctx.state !== 'running' && !(typeof document !== 'undefined' && document.hidden)) {
+  const wasStalled = stalledSince !== null;
+  if (e.ctx.state !== 'running' && !pageHidden()) {
     void e.ctx.resume().catch(() => undefined);
   }
-  if (firstTime) {
-    // iOS: play a silent buffer inside the gesture to fully unlock output.
-    try {
-      const src = e.ctx.createBufferSource();
-      src.buffer = e.ctx.createBuffer(1, 1, e.ctx.sampleRate);
-      src.connect(e.ctx.destination);
-      src.start();
-    } catch {
-      /* ignore: purely a best-effort unlock nudge */
-    }
-    for (const cb of unlockCallbacks) cb();
-  }
+  // The first gesture, and any gesture that finds the context stalled, repeats the nudge.
+  if (firstTime || wasStalled) nudge(e);
+  if (firstTime) for (const cb of unlockCallbacks) cb();
 }
 
 export function isAudioUnlocked(): boolean {
@@ -180,6 +225,12 @@ export function getEngine(): AudioEngine | null {
   const state = engine.ctx.state as string;
   if (state === 'closed') return null;
   if (state !== 'running' && typeof document !== 'undefined' && document.hidden) return null;
+  // Stalled for a while (an interruption): drop the sound instead of letting a backlog burst out on resume.
+  // A context that is merely starting up after the first gesture is not stalled and plays as soon as it runs.
+  if (state !== 'running' && stalledSince !== null && performance.now() - stalledSince > STALL_DROP_MS) {
+    tryResume();
+    return null;
+  }
   return engine;
 }
 
@@ -204,6 +255,7 @@ export function __resetEngineForTests(): void {
   engine = null;
   failed = false;
   unlocked = false;
+  stalledSince = null;
   duckLevel = 1;
   unlockCallbacks.clear();
 }

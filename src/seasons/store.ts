@@ -106,8 +106,8 @@ export function countingCompletions(from: DayKey, to: DayKey): CompletionRecord[
   return completionsBetween(env.completions(), from, to).filter((c) => !isUnpaidRepeat(c.reward));
 }
 
-export function currentFestival(day: DayKey = todayKey()): FestivalOccurrence | null {
-  return festivalOn(env.festivals(), day, env.hemisphere());
+export function currentFestival(day: DayKey = todayKey(), hemisphere = env.hemisphere()): FestivalOccurrence | null {
+  return festivalOn(env.festivals(), day, hemisphere);
 }
 
 export function nextFestivals(day: DayKey = todayKey(), limit = 8): FestivalOccurrence[] {

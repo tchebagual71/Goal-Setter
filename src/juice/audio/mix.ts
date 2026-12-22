@@ -119,5 +119,22 @@ export const SFX_TRIM: Record<SfxName, number> = {
   whoosh: 4.27
 };
 
+/**
+ * Gain trims for the reward stings (audio/stings.ts). Same tiers as the effects above: the press tick and the
+ * payout ticks sit with the ui sounds, flourishes with the rewards, and the combo sting is a fanfare whose
+ * own rung decides how much of it there is.
+ */
+export const STING_TRIM = {
+  check: 1.5,
+  combo: 2.2,
+  coinTick: 2.75,
+  starTick: 3.2,
+  xpTick: 2.8,
+  firstToday: 2.6,
+  dayClear: 2.6,
+  streak: 2.6,
+  suspense: 2.4
+} as const;
+
 /** Gain trim for villager babble. */
 export const BABBLE_TRIM = 1;

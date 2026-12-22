@@ -34,8 +34,59 @@ export const T = {
   cone: (seg = 8) => template(`cone${seg}`, () => new THREE.ConeGeometry(0.5, 1, seg)),
   torus: () => template('torus', () => new THREE.TorusGeometry(0.5, 0.12, 6, 16)),
   disc: (seg = 20) => template(`disc${seg}`, () => new THREE.CircleGeometry(0.5, seg).rotateX(-Math.PI / 2)),
-  halfBall: () => template('hball', () => new THREE.SphereGeometry(0.5, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2))
+  halfBall: () => template('hball', () => new THREE.SphereGeometry(0.5, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2)),
+  /**
+   * A drooping leaf: runs from the origin along +z (length 1), folded along its midrib, arching down by `droop`.
+   * Both faces are built, so it shows from above and below with a front-side material.
+   */
+  frond: (droop = 0.45, segments = 3) => template(`frond${droop}:${segments}`, () => frondGeometry(droop, segments)),
+  /** A five-pointed star lying flat (radius 0.5), slightly domed: petals of the star flowers. */
+  star: () => template('star', starGeometry)
 };
+
+function frondGeometry(droop: number, segments: number): THREE.BufferGeometry {
+  const pos: number[] = [];
+  const station = (i: number): { z: number; y: number; w: number } => {
+    const t = i / segments;
+    return { z: t, y: -droop * t * t, w: i === segments ? 0 : 0.2 + 0.32 * Math.sin(Math.PI * Math.min(1, t * 1.25 + 0.2)) };
+  };
+  const tri = (a: number[], b: number[], c: number[]) => {
+    // Wind every face to look up; its twin (reversed) looks down.
+    const ny = (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]);
+    const up = ny >= 0 ? [a, b, c] : [a, c, b];
+    pos.push(...up[0], ...up[1], ...up[2], ...up[0], ...up[2], ...up[1]);
+  };
+  for (let i = 0; i < segments; i++) {
+    const s0 = station(i);
+    const s1 = station(i + 1);
+    for (const side of [-1, 1]) {
+      const e0 = [side * s0.w, s0.y, s0.z];
+      const m0 = [0, s0.y + s0.w * 0.28, s0.z];
+      const e1 = [side * s1.w, s1.y, s1.z];
+      const m1 = [0, s1.y + s1.w * 0.28, s1.z];
+      tri(e0, m0, m1);
+      if (s1.w > 0) tri(e0, m1, e1);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
+  g.computeVertexNormals();
+  return g;
+}
+
+function starGeometry(): THREE.BufferGeometry {
+  const pos: number[] = [];
+  const pt = (i: number): number[] => {
+    const a = (i / 10) * Math.PI * 2;
+    const r = i % 2 === 0 ? 0.5 : 0.21;
+    return [Math.sin(a) * r, 0, Math.cos(a) * r];
+  };
+  for (let i = 0; i < 10; i++) pos.push(0, 0.12, 0, ...pt(i), ...pt((i + 1) % 10));
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
+  g.computeVertexNormals();
+  return g;
+}
 
 export type V3 = [number, number, number];
 

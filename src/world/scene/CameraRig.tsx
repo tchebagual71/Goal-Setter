@@ -176,6 +176,7 @@ export function CameraRig() {
       if (Math.abs(goal - dist.current) < 0.01) dist.current = goal;
     }
     // Outdoors the view tilts down toward the horizon as it closes in; the room keeps the overhead angle it was framed for.
+    worldRuntime.camDist = dist.current;
     const off = cameraOffset(dist.current, room ? undefined : pitchForDistance(dist.current));
     const lookY = camY.current + lookHeight(dist.current);
     camera.position.set(worldRuntime.camX + off.x, lookY + off.y, worldRuntime.camZ + off.z);

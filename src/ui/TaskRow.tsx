@@ -1,5 +1,5 @@
-/** A quest-log task row: big round checkbox, title, info chips, inline subtasks. */
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
+/** A quest-log task row: the stamp checkbox, title, quiet info tags, swipe actions, inline subtasks. */
+import { memo, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { bus } from '../core/events';
 import { getSettings } from '../core/settings';
 import type { Task } from '../core/types';
@@ -7,7 +7,14 @@ import { useUI } from '../core/ui-store';
 import { describeRecurrence, dueLabel, hasNextOccurrence, isOverdue, isPinnedToday, snoozePatch, useQuests, type SnoozeAction } from '../quests';
 import { CATEGORY_LABEL, SIZE_LABEL } from './hooks';
 import { CATEGORY_ICON, Icon, type IconName } from './icons';
+import { animate, EASE_IN, EASE_OUT, SPRING_SOFT, swipeAction, swipeIntent, swipeOffset } from './motion';
+import { useUIPrefs } from './store';
+import { tick } from './touchFeel';
 
+/**
+ * From tap to the task being done: the stamp lands and the tick draws (first ~180 ms), the title is struck
+ * through, the row leaves (the rest). Then the list closes up (FLIP, see motion.ts).
+ */
 const CHECK_ANIM_MS = 420;
 /** Touch-and-hold time that opens a row's quick menu. */
 export const LONG_PRESS_MS = 500;
@@ -45,10 +52,16 @@ interface CheckboxProps {
   testId?: string;
   big?: boolean;
   disabled?: boolean;
+  /** The task this box completes: exposed as `data-task-id` so reward effects can start from the right box. */
+  taskId?: string;
 }
 
-/** The chunky round checkbox used everywhere a task can be checked off. */
-export function TaskCheckbox({ checked, label, onCheck, testId, big, disabled }: CheckboxProps) {
+/**
+ * The stamp: the round checkbox used everywhere a task can be checked off. Pressing sinks it, checking inks it:
+ * the tick is drawn as a stroke and a ring of ink spreads from the edge.
+ * Hook for effects: `[data-fx="task-check"][data-task-id]`.
+ */
+export function TaskCheckbox({ checked, label, onCheck, testId, big, disabled, taskId }: CheckboxProps) {
   return (
     <button
       type="button"
@@ -56,6 +69,8 @@ export function TaskCheckbox({ checked, label, onCheck, testId, big, disabled }:
       aria-checked={checked}
       aria-label={label}
       data-testid={testId}
+      data-fx="task-check"
+      data-task-id={taskId}
       disabled={disabled}
       className={`ui-check${checked ? ' is-checked' : ''}${big ? ' ui-check--big' : ''}`}
       onClick={(e) => {
@@ -63,8 +78,11 @@ export function TaskCheckbox({ checked, label, onCheck, testId, big, disabled }:
         if (!checked) onCheck();
       }}
     >
+      <span className="ui-check__burst" aria-hidden="true" />
       <span className="ui-check__ring" aria-hidden="true">
-        <Icon name="check" size={big ? 30 : 22} />
+        <svg className="ui-check__tick" width={big ? 34 : 22} height={big ? 34 : 22} viewBox="0 0 24 24" focusable="false">
+          <path d="M5.5 12.6l4.4 4.4L18.5 7.6" pathLength={1} />
+        </svg>
       </span>
     </button>
   );
@@ -73,22 +91,37 @@ export function TaskCheckbox({ checked, label, onCheck, testId, big, disabled }:
 export interface TaskRowProps {
   task: Task;
   today: string;
-  /** Show manual reorder controls (All tab). */
-  reorder?: { canUp: boolean; canDown: boolean; onUp: () => void; onDown: () => void };
+  /** Position in a manually ordered list (All tab): shows the move up / down buttons. */
+  reorderIndex?: number;
+  /** With `reorderIndex`: how many rows the list has. */
+  reorderCount?: number;
   /** Hide the goal chip (e.g. when listed inside its goal). */
   hideGoal?: boolean;
 }
 
-export function TaskRow({ task, today, reorder, hideGoal }: TaskRowProps) {
+interface SwipeState {
+  id: number;
+  x: number;
+  y: number;
+  width: number;
+  active: boolean;
+  armed: 'done' | 'later' | null;
+}
+
+function TaskRowImpl({ task, today, reorderIndex, reorderCount = 0, hideGoal }: TaskRowProps) {
   const [leaving, setLeaving] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const mounted = useRef(true);
   const moreRef = useRef<HTMLButtonElement>(null);
+  const rowRef = useRef<HTMLLIElement>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
   const press = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number } | null>(null);
-  /** Set when a long-press opened the menu, so the click that ends the press doesn't also open the editor. */
+  const swipe = useRef<SwipeState | null>(null);
+  /** Set when a long-press or a swipe handled the touch, so the click that ends it doesn't also open the editor. */
   const swallowClick = useRef(false);
-  const goal = useQuests((s) => (task.goalId ? s.goals.find((g) => g.id === task.goalId) : undefined));
+  // A string, so the row only re-renders when the goal's name changes.
+  const goalTitle = useQuests((s) => (task.goalId ? (s.goals.find((g) => g.id === task.goalId)?.title ?? null) : null));
   const openPanel = useUI((s) => s.openPanel);
 
   const cancelPress = () => {
@@ -123,7 +156,7 @@ export function TaskRow({ task, today, reorder, hideGoal }: TaskRowProps) {
       y: e.clientY,
       timer: setTimeout(() => {
         press.current = null;
-        if (!mounted.current) return;
+        if (!mounted.current || swipe.current?.active) return;
         swallowClick.current = true;
         openMenu();
       }, LONG_PRESS_MS)
@@ -146,158 +179,257 @@ export function TaskRow({ task, today, reorder, hideGoal }: TaskRowProps) {
     });
   };
 
+  /* ---- swipe: right finishes the task, left moves it to tomorrow (touch and pen; the checkbox and the
+     "more" menu do the same for everyone else) ---- */
+  const setSwipeLook = (dx: number, armed: SwipeState['armed']) => {
+    const row = rowRef.current;
+    const card = cardRef.current;
+    if (!row || !card) return;
+    card.style.transform = dx === 0 ? '' : `translateX(${dx}px)`;
+    if (dx === 0) delete row.dataset.swipe;
+    else row.dataset.swipe = dx > 0 ? 'done' : 'later';
+    if (armed) row.dataset.armed = armed;
+    else delete row.dataset.armed;
+  };
+  const springBack = (from: number) => {
+    setSwipeLook(0, null);
+    if (from !== 0) animate(cardRef.current, [{ transform: `translateX(${from}px)` }, { transform: 'translateX(0)' }], { duration: 280, easing: SPRING_SOFT });
+  };
+  const onSwipeDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'mouse' || !e.isPrimary || done || leaving || menuOpen) return;
+    // The reorder and subtask controls are not places to start a swipe from.
+    if (e.target instanceof Element && e.target.closest('.ql-reorder, .ql-subs, .ql-menu')) return;
+    swipe.current = { id: e.pointerId, x: e.clientX, y: e.clientY, width: e.currentTarget.offsetWidth, active: false, armed: null };
+  };
+  const onSwipeMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const s = swipe.current;
+    if (!s || s.id !== e.pointerId) return;
+    const dx = e.clientX - s.x;
+    if (!s.active) {
+      const intent = swipeIntent(dx, e.clientY - s.y);
+      if (intent === 'scroll') swipe.current = null;
+      if (intent !== 'swipe') return;
+      s.active = true;
+      swallowClick.current = true;
+      cancelPress();
+      try {
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+      } catch {
+        /* the pointer is already gone: the gesture just ends without capture */
+      }
+    }
+    const armed = swipeAction(dx, s.width);
+    if (armed !== s.armed) {
+      s.armed = armed;
+      if (armed) tick();
+    }
+    setSwipeLook(swipeOffset(dx, s.width), armed);
+  };
+  const onSwipeEnd = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const s = swipe.current;
+    if (!s || s.id !== e.pointerId) return;
+    swipe.current = null;
+    if (!s.active) return;
+    const dx = swipeOffset(e.clientX - s.x, s.width);
+    const action = e.type === 'pointercancel' ? null : s.armed;
+    if (!action) {
+      springBack(dx);
+      return;
+    }
+    // The gesture has been found: the hint about it can go.
+    useUIPrefs.getState().dismissHint('swipe-rows');
+    const card = cardRef.current;
+    const out = action === 'done' ? s.width + 24 : -s.width - 24;
+    if (card) card.style.transform = `translateX(${out}px)`;
+    const slide = animate(card, [{ transform: `translateX(${dx}px)` }, { transform: `translateX(${out}px)` }], { duration: 170, easing: EASE_IN });
+    if (action === 'done') {
+      completeWithFlourish(task.id, () => bus.emit('ui:sfx', { name: 'complete' }));
+      return;
+    }
+    const finish = () => {
+      bus.emit('ui:sfx', { name: 'toggle' });
+      snoozeTask(task, 'tomorrow', today);
+      // Still listed (All, Upcoming…): the row comes back into place with its new date.
+      if (mounted.current) {
+        setSwipeLook(0, null);
+        animate(cardRef.current, [{ transform: 'translateX(-28px)', opacity: 0 }, { transform: 'translateX(0)', opacity: 1 }], { duration: 240, easing: EASE_OUT });
+      }
+    };
+    if (slide) slide.onfinish = finish;
+    else finish();
+  };
+
+  const canReorder = reorderIndex !== undefined;
+  const move = (to: number) => {
+    bus.emit('ui:sfx', { name: 'tap' });
+    useQuests.getState().reorderTask(task.id, to);
+  };
+
   return (
     <li
+      ref={rowRef}
       className={`ql-row${leaving ? ' ql-row--leaving' : ''}${overdue ? ' ql-row--overdue' : ''}${done ? ' ql-row--done' : ''}`}
       data-testid="task-row"
       data-task-id={task.id}
+      data-flip-id={task.id}
       onBlur={(e) => {
         // Keyboard focus moved on to another row or control: fold the menu away.
         if (menuOpen && e.relatedTarget instanceof Node && !e.currentTarget.contains(e.relatedTarget)) setMenuOpen(false);
       }}
     >
-      <div className="ql-row__main">
-        <TaskCheckbox
-          checked={done || leaving}
-          label={done ? `${task.title} (done)` : `Complete “${task.title}”`}
-          onCheck={check}
-          testId="task-check"
-          disabled={done}
-        />
-        <button
-          type="button"
-          className="ql-row__body"
-          onClick={() => {
-            if (swallowClick.current) {
-              swallowClick.current = false;
-              return;
-            }
-            openPanel('taskEditor', { taskId: task.id });
-          }}
-          title={`Edit “${task.title}”`}
-          {...(done
-            ? {}
-            : {
-                onPointerDown: onPressStart,
-                onPointerMove: onPressMove,
-                onPointerUp: cancelPress,
-                onPointerCancel: cancelPress,
-                onPointerLeave: cancelPress,
-                // Long-press (Android) and right-click raise a context menu: show ours instead.
-                onContextMenu: (e) => {
-                  e.preventDefault();
-                  cancelPress();
-                  if (!menuOpen) {
-                    swallowClick.current = (e.nativeEvent as Partial<PointerEvent>).pointerType === 'touch';
-                    openMenu();
+      {!done && (
+        <div className="ql-row__under" aria-hidden="true">
+          <span className="ql-row__act ql-row__act--done">
+            <Icon name="check" size={22} />
+            Done
+          </span>
+          <span className="ql-row__act ql-row__act--later">
+            Tomorrow
+            <Icon name="sun" size={22} />
+          </span>
+        </div>
+      )}
+      <div ref={cardRef} className="ql-row__card" onPointerDown={onSwipeDown} onPointerMove={onSwipeMove} onPointerUp={onSwipeEnd} onPointerCancel={onSwipeEnd}>
+        <div className="ql-row__main">
+          <TaskCheckbox
+            checked={done || leaving}
+            label={done ? `${task.title} (done)` : `Complete “${task.title}”`}
+            onCheck={check}
+            testId="task-check"
+            taskId={task.id}
+            disabled={done}
+          />
+          <button
+            type="button"
+            className="ql-row__body"
+            onClick={() => {
+              if (swallowClick.current) {
+                swallowClick.current = false;
+                return;
+              }
+              openPanel('taskEditor', { taskId: task.id });
+            }}
+            title={`Edit “${task.title}”`}
+            {...(done
+              ? {}
+              : {
+                  onPointerDown: onPressStart,
+                  onPointerMove: onPressMove,
+                  onPointerUp: cancelPress,
+                  onPointerCancel: cancelPress,
+                  onPointerLeave: cancelPress,
+                  // Long-press (Android) and right-click raise a context menu: show ours instead.
+                  onContextMenu: (e) => {
+                    e.preventDefault();
+                    cancelPress();
+                    if (!menuOpen && !swipe.current?.active) {
+                      swallowClick.current = (e.nativeEvent as Partial<PointerEvent>).pointerType === 'touch';
+                      openMenu();
+                    }
                   }
-                }
-              })}
-        >
-          <span className="ql-row__title">
-            <span className="sr-only">Edit: </span>
-            {!done && isPinnedToday(task, today) && <Icon name="pin" size={15} className="ql-row__pin" title={task.pinned ? 'Pinned' : 'Pinned for today'} />}
-            {task.title}
-          </span>
-          <span className="ql-row__chips">
-            <span className={`ql-chip ql-chip--size ql-chip--size-${task.size}`} title={SIZE_LABEL[task.size]}>
-              <span className="sr-only">Size </span>
-              {task.size}
-            </span>
-            {task.dueDate && (
-              <span className={`ql-chip${overdue ? ' ql-chip--overdue' : ''}`} data-testid="task-due">
-                <Icon name={overdue ? 'clock' : 'calendar'} size={14} />
-                {overdue ? 'Ready when you are' : dueLabel(task.dueDate, task.dueTime, today)}
-              </span>
-            )}
-            <span className="ql-chip ql-chip--cat" style={{ ['--cat' as string]: `var(--cat-${task.category})` }}>
-              <span className="ql-dot" aria-hidden="true" />
-              <Icon name={CATEGORY_ICON[task.category]} size={14} />
-              {CATEGORY_LABEL[task.category]}
-            </span>
-            {task.recurrence && (
-              <span className="ql-chip">
-                <Icon name="repeat" size={14} />
-                {describeRecurrence(task.recurrence)}
-              </span>
-            )}
-            {goal && !hideGoal && (
-              <span className="ql-chip ql-chip--goal">
-                <Icon name="flag" size={14} />
-                <span className="sr-only">Goal: </span>
-                {goal.title}
-              </span>
-            )}
-          </span>
-        </button>
-        {subTotal > 0 && (
-          <button
-            type="button"
-            className="ql-subtoggle"
-            aria-expanded={expanded}
-            title={`${expanded ? 'Hide' : 'Show'} subtasks`}
-            onClick={() => setExpanded((x) => !x)}
+                })}
           >
-            <Icon name="subtasks" size={16} />
-            <span className="sr-only">Subtasks: </span>
-            {subDone}/{subTotal}
-            <span className="sr-only"> done</span>
+            <span className="ql-row__title">
+              <span className="sr-only">Edit: </span>
+              {!done && isPinnedToday(task, today) && <Icon name="pin" size={15} className="ql-row__pin" title={task.pinned ? 'Pinned' : 'Pinned for today'} />}
+              <span className="ql-row__name">{task.title}</span>
+            </span>
+            <span className="ql-row__chips">
+              <span className={`ql-chip ql-chip--size ql-chip--size-${task.size}`} title={SIZE_LABEL[task.size]}>
+                <span className="sr-only">Size </span>
+                {task.size}
+              </span>
+              {task.dueDate && (
+                <span className={`ql-chip${overdue ? ' ql-chip--overdue' : ' ql-chip--due'}`} data-testid="task-due">
+                  <Icon name={overdue ? 'clock' : 'calendar'} size={14} />
+                  {overdue ? 'Ready when you are' : dueLabel(task.dueDate, task.dueTime, today)}
+                </span>
+              )}
+              <span className="ql-chip ql-chip--cat" style={{ ['--cat' as string]: `var(--cat-${task.category})` }}>
+                <Icon name={CATEGORY_ICON[task.category]} size={14} />
+                {CATEGORY_LABEL[task.category]}
+              </span>
+              {task.recurrence && (
+                <span className="ql-chip">
+                  <Icon name="repeat" size={14} />
+                  {describeRecurrence(task.recurrence)}
+                </span>
+              )}
+              {goalTitle && !hideGoal && (
+                <span className="ql-chip ql-chip--goal">
+                  <Icon name="flag" size={14} />
+                  <span className="sr-only">Goal: </span>
+                  {goalTitle}
+                </span>
+              )}
+            </span>
           </button>
-        )}
-        {!done && (
-          <button
-            ref={moreRef}
-            type="button"
-            className="ql-more"
-            data-testid="task-more"
-            aria-haspopup="menu"
-            aria-expanded={menuOpen}
-            aria-label={`More options for “${task.title}”`}
-            title="Snooze, pin or edit"
-            onClick={() => (menuOpen ? closeMenu(false) : openMenu())}
-          >
-            <Icon name="more" size={20} />
-          </button>
-        )}
-        {reorder && (
-          <span className="ql-reorder">
-            <button type="button" className="ql-reorder__btn" aria-label={`Move “${task.title}” up`} disabled={!reorder.canUp} onClick={reorder.onUp}>
-              <Icon name="up" size={16} />
+          {subTotal > 0 && (
+            <button type="button" className="ql-subtoggle" aria-expanded={expanded} title={`${expanded ? 'Hide' : 'Show'} subtasks`} onClick={() => setExpanded((x) => !x)}>
+              <Icon name="subtasks" size={16} />
+              <span className="sr-only">Subtasks: </span>
+              {subDone}/{subTotal}
+              <span className="sr-only"> done</span>
             </button>
-            <button type="button" className="ql-reorder__btn" aria-label={`Move “${task.title}” down`} disabled={!reorder.canDown} onClick={reorder.onDown}>
-              <Icon name="down" size={16} />
+          )}
+          {!done && (
+            <button
+              ref={moreRef}
+              type="button"
+              className="ql-more"
+              data-testid="task-more"
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              aria-label={`More options for “${task.title}”`}
+              title="Snooze, pin or edit"
+              onClick={() => (menuOpen ? closeMenu(false) : openMenu())}
+            >
+              <Icon name="more" size={20} />
             </button>
-          </span>
+          )}
+          {canReorder && (
+            <span className="ql-reorder">
+              <button type="button" className="ql-reorder__btn" aria-label={`Move “${task.title}” up`} disabled={reorderIndex <= 0} onClick={() => move(reorderIndex - 1)}>
+                <Icon name="up" size={16} />
+              </button>
+              <button type="button" className="ql-reorder__btn" aria-label={`Move “${task.title}” down`} disabled={reorderIndex >= reorderCount - 1} onClick={() => move(reorderIndex + 1)}>
+                <Icon name="down" size={16} />
+              </button>
+            </span>
+          )}
+        </div>
+        {menuOpen && !done && <TaskRowMenu task={task} today={today} onClose={closeMenu} />}
+        {expanded && subTotal > 0 && (
+          <ul className="ql-subs" aria-label={`Subtasks of ${task.title}`}>
+            {task.subtasks.map((s) => (
+              <li key={s.id}>
+                <button
+                  type="button"
+                  role="checkbox"
+                  aria-checked={s.done}
+                  className={`ql-sub${s.done ? ' is-done' : ''}`}
+                  disabled={done}
+                  onClick={() => {
+                    bus.emit('ui:sfx', { name: 'toggle' });
+                    useQuests.getState().toggleSubtask(task.id, s.id);
+                  }}
+                >
+                  <span className="ql-sub__box" aria-hidden="true">
+                    {s.done && <Icon name="check" size={14} />}
+                  </span>
+                  <span>{s.title}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
         )}
       </div>
-      {menuOpen && !done && <TaskRowMenu task={task} today={today} onClose={closeMenu} />}
-      {expanded && subTotal > 0 && (
-        <ul className="ql-subs" aria-label={`Subtasks of ${task.title}`}>
-          {task.subtasks.map((s) => (
-            <li key={s.id}>
-              <button
-                type="button"
-                role="checkbox"
-                aria-checked={s.done}
-                className={`ql-sub${s.done ? ' is-done' : ''}`}
-                disabled={done}
-                onClick={() => {
-                  bus.emit('ui:sfx', { name: 'toggle' });
-                  useQuests.getState().toggleSubtask(task.id, s.id);
-                }}
-              >
-                <span className="ql-sub__box" aria-hidden="true">
-                  {s.done && <Icon name="check" size={14} />}
-                </span>
-                <span>{s.title}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
     </li>
   );
 }
+
+/** Memoized: a row re-renders when its own task (or its place in a manual order) changes, not when the list does. */
+export const TaskRow = memo(TaskRowImpl);
 
 type MenuItemId = 'today' | 'tomorrow' | 'nextweek' | 'clear' | 'skip' | 'edit';
 

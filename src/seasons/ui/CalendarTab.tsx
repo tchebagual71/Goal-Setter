@@ -28,13 +28,14 @@ export function CalendarTab({ day: today }: { day: DayKey }) {
   const weekStart = useSeasons((s) => s.weekStart);
   const visits = useSeasons((s) => s.visits);
   const tasks = useQuests((s) => s.tasks);
-  const unlocked = useProgress((s) => s.claimedUnlocks);
+  // Ids of the neighbours who have moved in, so the list follows unlocks.
+  const neighborIds = useProgress(() => env.neighbors().map((v) => v.id).join(','));
 
   const weeks = useMemo(() => monthGrid(at.year, at.month, weekStart), [at, weekStart]);
   const first = weeks[0][0];
   const last = weeks[weeks.length - 1][6];
   const festivals = useMemo(() => occurrencesBetween(env.festivals(), first, last, env.hemisphere()), [first, last]);
-  const neighbors = useMemo(() => env.neighbors(), [unlocked]);
+  const neighbors = useMemo(() => env.neighbors().filter((v) => neighborIds.split(',').includes(v.id)), [neighborIds]);
   const due = useMemo(() => {
     const m = new Map<DayKey, Task[]>();
     for (const t of tasks) if (t.status === 'open' && t.dueDate) m.set(t.dueDate, [...(m.get(t.dueDate) ?? []), t]);

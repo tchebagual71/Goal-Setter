@@ -1,6 +1,11 @@
-// Generates the PWA icons procedurally (no external assets).
-// Draws a pastel island with a checkmark star using signed-distance shapes,
-// then encodes PNG with node's zlib.
+// Generates the app icons procedurally (no external assets): signed-distance shapes, PNG encoded with node's zlib.
+//
+// The mark, in the app's cut-paper language (GDD "UI design system"): a lemon "done" stamp rising like a sun
+// behind a little island. Both are paper stickers: a white die-cut edge and a hard shadow cut straight down.
+// The ink tick is the same tick the quest log's checkbox draws.
+//
+//   node scripts/gen-icons.mjs                 public/icon-192.png, icon-512.png (maskable), apple-touch-icon.png, icon.svg
+//   node scripts/gen-icons.mjs --store <dir>   also <dir>/icon-1024.png: full bleed, opaque, for the App Store listing
 import { deflateSync } from 'node:zlib';
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -47,66 +52,66 @@ function encodePng(w, h, rgba) {
 
 const hex = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
 const C = {
-  sky: hex('#8fd3c7'), sea: hex('#6cc3d5'), foam: hex('#e9fbff'), sand: hex('#f7e2b0'),
-  grass: hex('#9bd77a'), grassDark: hex('#7cc265'), trunk: hex('#b98a5e'), leaf: hex('#5fb86a'),
-  star: hex('#ffd166'), check: hex('#ffffff')
+  sky: hex('#8fd3c7'), sea: hex('#74c2b6'), cut: hex('#4f9d91'), edge: hex('#ffffff'),
+  sand: hex('#f9e4b7'), grass: hex('#9bd77a'), grassDark: hex('#7cc265'),
+  stamp: hex('#ffd166'), stampDark: hex('#f2b93b'), ink: hex('#3f3329')
 };
 
 function sdEllipse(px, py, cx, cy, rx, ry) { const k = Math.hypot((px - cx) / rx, (py - cy) / ry); return (k - 1) * Math.min(rx, ry); }
+function sdCircle(px, py, cx, cy, r) { return Math.hypot(px - cx, py - cy) - r; }
 function sdSegment(px, py, ax, ay, bx, by, r) {
   const pax = px - ax, pay = py - ay, bax = bx - ax, bay = by - ay;
   const h = Math.max(0, Math.min(1, (pax * bax + pay * bay) / (bax * bax + bay * bay)));
   return Math.hypot(pax - bax * h, pay - bay * h) - r;
 }
-function sdStar(px, py, cx, cy, r) {
-  // Exact signed distance to a 5-pointed star polygon.
-  const pts = [];
-  for (let i = 0; i < 10; i++) {
-    const a = (i * Math.PI) / 5 - Math.PI / 2;
-    const rr = i % 2 === 0 ? r : r * 0.45;
-    pts.push([cx + Math.cos(a) * rr, cy + Math.sin(a) * rr]);
-  }
-  let d = Infinity;
-  let inside = false;
-  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
-    const [xi, yi] = pts[i];
-    const [xj, yj] = pts[j];
-    d = Math.min(d, sdSegment(px, py, xi, yi, xj, yj, 0));
-    if (yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) inside = !inside;
-  }
-  return inside ? -d : d;
+
+const EDGE = 0.026; // the white die-cut edge
+const DROP = 0.034; // how far the hard shadow is cut below a sticker
+
+const SX = 0.615, SY = 0.37, SR = 0.215; // the stamp sits off-centre, like a sun coming up behind the hill
+const stamp = (u, v) => sdCircle(u, v, SX, SY, SR);
+const sand = (u, v) => sdEllipse(u, v, 0.5, 0.775, 0.37, 0.068);
+/** A round hill, cut flat where it meets the sand. */
+const hillAt = (u, v, cy) => Math.max(sdEllipse(u, v, 0.385, cy, 0.25, 0.22), v - 0.782);
+const hill = (u, v) => hillAt(u, v, 0.79);
+const island = (u, v) => Math.min(sand(u, v), hill(u, v));
+const tick = (u, v) => Math.min(sdSegment(u, v, SX - 0.095, SY - 0.002, SX - 0.032, SY + 0.064, 0.033), sdSegment(u, v, SX - 0.032, SY + 0.064, SX + 0.098, SY - 0.08, 0.033));
+
+/** Back to front: [distance, colour]. */
+function layers(u, v) {
+  return [
+    [sdEllipse(u, v, 0.5, 1.06, 0.85, 0.3), C.sea],
+    // the stamp: shadow, edge, paper with a darker lower lip, ink
+    [stamp(u, v - DROP) - EDGE, C.cut],
+    [stamp(u, v) - EDGE, C.edge],
+    [stamp(u, v), C.stampDark],
+    [Math.max(stamp(u, v), sdCircle(u, v, SX, SY - 0.015, SR)), C.stamp],
+    [tick(u, v), C.ink],
+    // the island, in front of the stamp's lower rim
+    [island(u, v - DROP) - EDGE, C.cut],
+    [island(u, v) - EDGE, C.edge],
+    [sand(u, v), C.sand],
+    [hill(u, v), C.grassDark],
+    [Math.max(hill(u, v), hillAt(u, v, 0.772)), C.grass]
+  ];
 }
 
-function render(size, maskable) {
+/** `pad`: the share of the canvas left empty on every side (maskable icons keep the art inside the safe zone). */
+function render(size, { pad = 0, rounded = false } = {}) {
   const buf = Buffer.alloc(size * size * 4);
-  const pad = maskable ? 0.12 : 0;
+  const aa = 1.5 / size / (1 - 2 * pad);
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
-      // normalized coords 0..1 with safe-area padding for maskable
       const u = ((x + 0.5) / size - pad) / (1 - 2 * pad);
       const v = ((y + 0.5) / size - pad) / (1 - 2 * pad);
-      const aa = 1.5 / size;
       let col = C.sky;
       let alpha = 1;
-      // rounded square background (non maskable gets rounded corners)
-      if (!maskable) {
-        const qx = Math.abs(u - 0.5) - 0.5 + 0.2, qy = Math.abs(v - 0.5) - 0.5 + 0.2;
-        const d = Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - 0.2;
+      if (rounded) {
+        const qx = Math.abs(u - 0.5) - 0.5 + 0.22, qy = Math.abs(v - 0.5) - 0.5 + 0.22;
+        const d = Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - 0.22;
         alpha = Math.max(0, Math.min(1, 0.5 - d / aa));
       }
-      const layers = [
-        [sdEllipse(u, v, 0.5, 0.72, 0.46, 0.2), C.sea],
-        [sdEllipse(u, v, 0.5, 0.68, 0.36, 0.13), C.foam],
-        [sdEllipse(u, v, 0.5, 0.66, 0.33, 0.115), C.sand],
-        [sdEllipse(u, v, 0.5, 0.62, 0.27, 0.1), C.grass],
-        [sdEllipse(u, v, 0.43, 0.64, 0.08, 0.035), C.grassDark],
-        [sdSegment(u, v, 0.6, 0.6, 0.64, 0.38, 0.022), C.trunk],
-        [sdEllipse(u, v, 0.58, 0.36, 0.1, 0.045), C.leaf],
-        [sdEllipse(u, v, 0.69, 0.37, 0.08, 0.04), C.leaf],
-        [sdStar(u, v, 0.36, 0.33, 0.17), C.star],
-        [Math.min(sdSegment(u, v, 0.29, 0.335, 0.345, 0.385, 0.022), sdSegment(u, v, 0.345, 0.385, 0.43, 0.285, 0.022)), C.check]
-      ];
-      for (const [d, c] of layers) {
+      for (const [d, c] of layers(u, v)) {
         const k = Math.max(0, Math.min(1, 0.5 - d / aa));
         if (k > 0) col = col.map((ch, i) => ch * (1 - k) + c[i] * k);
       }
@@ -117,11 +122,16 @@ function render(size, maskable) {
   return encodePng(size, size, buf);
 }
 
-writeFileSync(join(outDir, 'icon-192.png'), render(192, false));
-writeFileSync(join(outDir, 'icon-512.png'), render(512, true));
-writeFileSync(join(outDir, 'apple-touch-icon.png'), render(180, true));
+writeFileSync(join(outDir, 'icon-192.png'), render(192, { rounded: true }));
+writeFileSync(join(outDir, 'icon-512.png'), render(512, { pad: 0.1 })); // maskable: art inside the 80% safe circle
+writeFileSync(join(outDir, 'apple-touch-icon.png'), render(180)); // iOS rounds the corners itself; no transparency
 writeFileSync(
   join(outDir, 'icon.svg'),
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" rx="20" fill="#8fd3c7"/><ellipse cx="50" cy="72" rx="46" ry="20" fill="#6cc3d5"/><ellipse cx="50" cy="66" rx="33" ry="11.5" fill="#f7e2b0"/><ellipse cx="50" cy="62" rx="27" ry="10" fill="#9bd77a"/><path d="M60 60 L64 38" stroke="#b98a5e" stroke-width="4.4" stroke-linecap="round"/><ellipse cx="58" cy="36" rx="10" ry="4.5" fill="#5fb86a"/><ellipse cx="69" cy="37" rx="8" ry="4" fill="#5fb86a"/><path d="M36 17 l4.7 9.6 10.6 1.5 -7.7 7.5 1.8 10.5 -9.4 -5 -9.4 5 1.8 -10.5 -7.7 -7.5 10.6 -1.5z" fill="#ffd166"/><path d="M29 33.5 l5.5 5 8.5 -10" stroke="#fff" stroke-width="4.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>\n`
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><defs><clipPath id="a"><rect width="100" height="100" rx="22"/></clipPath><clipPath id="b"><rect width="100" height="78.2"/></clipPath><clipPath id="c"><rect width="100" height="84.2"/></clipPath></defs><g clip-path="url(#a)"><rect width="100" height="100" fill="#8fd3c7"/><ellipse cx="50" cy="106" rx="85" ry="30" fill="#74c2b6"/><circle cx="61.500" cy="40.400" r="24.100" fill="#4f9d91"/><circle cx="61.500" cy="37" r="24.100" fill="#fff"/><circle cx="61.500" cy="37" r="21.500" fill="#f2b93b"/><circle cx="61.500" cy="36" r="20.900" fill="#ffd166"/><path d="M52 36.800l6.300 6.600 13-14.400" fill="none" stroke="#3f3329" stroke-width="6.600" stroke-linecap="round" stroke-linejoin="round"/><g fill="#4f9d91"><ellipse cx="50" cy="80.900" rx="39.600" ry="9.400"/><ellipse cx="38.500" cy="82.400" rx="27.600" ry="24.600" clip-path="url(#c)"/></g><g fill="#fff"><ellipse cx="50" cy="77.500" rx="39.600" ry="9.400"/><ellipse cx="38.500" cy="79" rx="27.600" ry="24.600" clip-path="url(#c)"/></g><ellipse cx="50" cy="77.500" rx="37" ry="6.800" fill="#f9e4b7"/><ellipse cx="38.500" cy="79" rx="25" ry="22" fill="#7cc265" clip-path="url(#b)"/><ellipse cx="38.500" cy="77.200" rx="24.700" ry="21.200" fill="#9bd77a" clip-path="url(#b)"/></g></svg>\n`.replace(/(\.\d)00/g, '$1')
 );
+const storeAt = process.argv.indexOf('--store');
+if (storeAt > 0 && process.argv[storeAt + 1]) {
+  mkdirSync(process.argv[storeAt + 1], { recursive: true });
+  writeFileSync(join(process.argv[storeAt + 1], 'icon-1024.png'), render(1024));
+}
 console.log('icons written to', outDir);

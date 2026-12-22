@@ -10,7 +10,7 @@ import * as THREE from 'three';
 import { CHARACTER_PATCH, toonGradient } from '../core/three/toon';
 import type { AvatarLook, EquippedOutfit, WearSlot } from '../core/types';
 import { getItem } from '../content';
-import { getWearableModel } from '../content/items';
+import { getWearableModel } from '../content';
 import type { Pose } from './anim';
 import { armGeo, earGeo, facePatchGeo, facePoint, handGeo, headGeo, legGeo, neckGeo, noseGeo, thumbGeo } from './body';
 import {

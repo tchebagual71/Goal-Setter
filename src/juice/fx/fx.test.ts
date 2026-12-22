@@ -31,7 +31,9 @@ describe('screen pop & confetti', () => {
     const k = popKeyframes(1);
     expect(k[0].transform).toBe('scale(1)');
     expect(k[k.length - 1].transform).toBe('scale(1)');
-    expect(k[1].transform).toBe('scale(1.0400)');
+    // a tiny squeeze first (the held beat), then the spring
+    expect(k[1].transform).toBe('scale(0.9880)');
+    expect(k[2].transform).toBe('scale(1.0400)');
   });
 
   it('skips the pop under reduced motion', () => {

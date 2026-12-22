@@ -30,6 +30,12 @@ function isQuestsLike(x: unknown): x is QuestsLike {
   return !!d && typeof d === 'object' && Array.isArray(d.tasks) && Array.isArray(d.goals) && Array.isArray(d.completions);
 }
 
+/**
+ * A record without its fingerprint, the same object every time it is asked for: the save worker is sent only what is
+ * new since the last save (save-delta.ts compares by identity), and a fresh copy per save would look new every time.
+ */
+const slimmed = new WeakMap<CompletionRecord, CompletionRecord>();
+
 export function compactQuests(data: unknown): unknown {
   if (!isQuestsLike(data)) return data;
   const recorded = new Set(data.completions.map((c) => c.taskId));
@@ -42,8 +48,12 @@ export function compactQuests(data: unknown): unknown {
   const completions = data.completions.map((c, i) => {
     if (c.spawnedFingerprint === undefined || i >= recentFrom) return c;
     if (c.spawnedTaskId !== null && openIds.has(c.spawnedTaskId)) return c;
-    const slim = { ...c };
-    delete slim.spawnedFingerprint;
+    let slim = slimmed.get(c);
+    if (!slim) {
+      slim = { ...c };
+      delete slim.spawnedFingerprint;
+      slimmed.set(c, slim);
+    }
     return slim;
   });
   return { ...data, tasks, completions };

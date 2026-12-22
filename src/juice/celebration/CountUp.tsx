@@ -6,7 +6,7 @@ import { semi } from '../audio/synth';
 
 export interface CountUpProps {
   value: number;
-  /** Tick sound while counting. */
+  /** Tick sound while counting. (The reward cards count silently: the pieces landing on the HUD are the sound of a payout.) */
   tick?: 'coin' | 'star';
   prefix?: string;
   className?: string;
@@ -41,7 +41,8 @@ export function CountUp({ value, tick, prefix = '', className }: CountUpProps) {
     let lastTick = 0;
     let ticks = 0;
     const step = (t: number) => {
-      const k = Math.min(1, (t - start) / dur);
+      // a frame's timestamp can be a hair earlier than the moment the count was started
+      const k = Math.min(1, Math.max(0, (t - start) / dur));
       const eased = 1 - Math.pow(1 - k, 3);
       const v = Math.round(from + (to - from) * eased);
       if (v !== shown.current) {

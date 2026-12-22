@@ -13,7 +13,10 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "e2e": "playwright test",
-    "icons": "node scripts/gen-icons.mjs"
+    "perf": "playwright test -c e2e/perf.config.ts --trace off",
+    "icons": "node scripts/gen-icons.mjs",
+    "cycles": "node scripts/check-cycles.mjs",
+    "bundle-report": "node scripts/bundle-report.mjs"
   },
   "dependencies": {
     "@react-three/drei": "^10.7.9",
@@ -43,5 +46,8 @@
     "vite": "^8.4.4",
     "vite-plugin-pwa": "^2.0.0",
     "vitest": "^5.1.2"
+  },
+  "overrides": {
+    "glob": "^15.0.9"
   }
 }

@@ -301,6 +301,7 @@ function StepComplete({ onNext }: { onNext: () => void }) {
         <div className="onb-task" key={t.id}>
           <TaskCheckbox
             big
+            taskId={t.id}
             checked={checking === t.id}
             label={`Complete “${t.title}”`}
             testId="onboarding-check"

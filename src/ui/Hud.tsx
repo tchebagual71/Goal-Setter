@@ -1,13 +1,14 @@
 /** Heads-up display: wallet, level, clock, streak, combo and the Next-up chip. */
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { bus } from '../core/events';
+import { useHudCounter } from '../juice';
 import { CoinIcon, StarIcon } from '../core/ui/kit';
 import { useUI } from '../core/ui-store';
 import { availableUnlocks, homeHintText, homeProgress, homeProgressText, levelForXp, useProgress } from '../progression';
 import { comboMultiplier, selectNextUp, tasksCompletedOn, useQuests } from '../quests';
 import { SeasonsHudChip } from '../seasons';
 import { useGameClock } from '../world';
-import { formatHour, useAnimatedNumber, useToday } from './hooks';
+import { formatHour, useToday } from './hooks';
 import { formatCompact, formatExact } from './hudFormat';
 import { Icon, SEASON_ICON } from './icons';
 import { useMenuBadges } from './Menu';
@@ -36,44 +37,36 @@ function MenuButton() {
   );
 }
 
+/*
+ * Counters. Each is a stable target for reward effects (see hudFx.ts): `data-fx` names it, `data-fx-icon` is
+ * where a flying piece lands, `data-fx-number` holds the number, `data-value` is always the true value.
+ * The number's text is written by the celebrations module (`useHudCounter`): it holds while reward pieces are
+ * in the air, climbs as they land, and falls straight back on a purchase or an undo, with no React commits.
+ */
 function Coins() {
   const coins = useProgress((s) => s.coins);
-  const shown = useAnimatedNumber(coins);
+  const num = useHudCounter('coins', coins, formatCompact);
   const exact = formatExact(coins);
   return (
-    <div
-      className={`hud-pill hud-pill--coins${shown !== coins ? ' is-counting' : ''}`}
-      data-testid="hud-coins"
-      data-value={coins}
-      role="status"
-      aria-label={`${exact} coins`}
-      title={`${exact} coins`}
-    >
-      <CoinIcon size={20} />
-      <span className="hud-pill__n" aria-hidden="true">
-        {formatCompact(shown)}
+    <div className="hud-pill hud-pill--coins" data-testid="hud-coins" data-fx="coins" data-value={coins} role="status" aria-label={`${exact} coins`} title={`${exact} coins`}>
+      <span className="hud-pill__icon" data-fx-icon="" aria-hidden="true">
+        <CoinIcon size={20} />
       </span>
+      <span ref={num} className="hud-pill__n" data-fx-number="" aria-hidden="true" />
     </div>
   );
 }
 
 function Stars() {
   const stars = useProgress((s) => s.stars);
-  const shown = useAnimatedNumber(stars, 500);
+  const num = useHudCounter('stars', stars, formatCompact);
   const exact = formatExact(stars);
   return (
-    <div
-      className={`hud-pill hud-pill--stars${shown !== stars ? ' is-counting' : ''}`}
-      data-testid="hud-stars"
-      data-value={stars}
-      role="status"
-      aria-label={`${exact} lifetime stars`}
-      title={`${exact} lifetime stars`}
-    >
-      <StarIcon size={20} />
-      <span className="hud-pill__n" aria-hidden="true">
-        {formatCompact(shown)}
+    <div className="hud-pill hud-pill--stars" data-testid="hud-stars" data-fx="stars" data-value={stars} role="status" aria-label={`${exact} lifetime stars`} title={`${exact} lifetime stars`}>
+      <span className="hud-pill__icon" data-fx-icon="" aria-hidden="true">
+        <StarIcon size={20} />
       </span>
+      <span ref={num} className="hud-pill__n" data-fx-number="" aria-hidden="true" />
     </div>
   );
 }
@@ -89,12 +82,14 @@ function LevelRing() {
       type="button"
       className="hud-btn hud-level"
       data-testid="hud-level"
+      data-fx="level"
       data-level={level}
+      data-value={level}
       aria-label={`Level ${level}, ${into} of ${needed} XP to next level. Open stats`}
       onClick={() => useUI.getState().openPanel('stats')}
     >
-      <svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true">
-        <circle cx="20" cy="20" r={r} fill="#fff" stroke="var(--c-panel-2)" strokeWidth="5" />
+      <svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true" data-fx-icon="">
+        <circle cx="20" cy="20" r={r} fill="var(--c-card)" stroke="var(--c-panel-2)" strokeWidth="5" />
         <circle
           cx="20"
           cy="20"
@@ -107,7 +102,7 @@ function LevelRing() {
           transform="rotate(-90 20 20)"
           className="hud-level__arc"
         />
-        <text x="20" y="25" textAnchor="middle" className="hud-level__n">
+        <text x="20" y="25" textAnchor="middle" className="hud-level__n" data-fx-number="">
           {level}
         </text>
       </svg>
@@ -136,9 +131,13 @@ function StreakChip() {
   const grace = streak.graceAvailable > 0;
   const label = `${streak.current}-day streak${grace ? ', grace day ready' : ''}${streak.usedGraceToday ? ', grace day used today' : ''}`;
   return (
-    <div className={`hud-chip hud-streak${streak.current > 0 ? ' is-on' : ''}`} data-testid="hud-streak" data-value={streak.current} role="status" aria-label={label} title={label}>
-      <Icon name="flame" size={18} />
-      <span aria-hidden="true">{formatCompact(streak.current)}</span>
+    <div className={`hud-chip hud-streak${streak.current > 0 ? ' is-on' : ''}`} data-testid="hud-streak" data-fx="streak" data-value={streak.current} role="status" aria-label={label} title={label}>
+      <span className="hud-chip__icon" data-fx-icon="" aria-hidden="true">
+        <Icon name="flame" size={18} />
+      </span>
+      <span aria-hidden="true" data-fx-number="">
+        {formatCompact(streak.current)}
+      </span>
       <span className={`hud-grace${grace ? ' is-full' : ''}`} aria-hidden="true" title={grace ? 'Grace day ready' : 'Grace day used'} />
     </div>
   );
@@ -235,7 +234,7 @@ function NextUp() {
 
   if (!next) {
     return (
-      <button type="button" className="hud-nextup hud-nextup--clear" onClick={() => setQuickAdd(true)}>
+      <button type="button" className="hud-nextup hud-nextup--clear" data-fx="next-up" onClick={() => setQuickAdd(true)}>
         <Icon name="sparkle" size={18} />
         <span>All clear! Add something?</span>
       </button>
@@ -243,11 +242,12 @@ function NextUp() {
   }
 
   return (
-    <div className={`hud-nextup${checking === next.id ? ' is-checking' : ''}`} role="group" aria-label="Next up">
+    <div className={`hud-nextup${checking === next.id ? ' is-checking' : ''}`} role="group" aria-label="Next up" data-fx="next-up">
       <TaskCheckbox
         checked={checking === next.id}
         label={`Complete “${next.title}”`}
         testId="next-up-check"
+        taskId={next.id}
         onCheck={() =>
           completeWithFlourish(next.id, () => {
             bus.emit('ui:sfx', { name: 'complete' });
@@ -261,6 +261,20 @@ function NextUp() {
       </button>
     </div>
   );
+}
+
+const THEME_COLOR: Record<string, string> = { dawn: '#f6cdb4', day: '#8fd3c7', dusk: '#eeb49a', night: '#59618f' };
+
+/**
+ * The paper follows the island's light: the game clock's phase goes on <html data-phase> (theme.css shifts
+ * paper, thread and shadow a little; ink never changes) and into the browser's theme colour.
+ */
+export function useIslandLight(): void {
+  const phase = useGameClock().phase;
+  useEffect(() => {
+    document.documentElement.dataset.phase = phase;
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', THEME_COLOR[phase] ?? THEME_COLOR.day);
+  }, [phase]);
 }
 
 export function Hud() {

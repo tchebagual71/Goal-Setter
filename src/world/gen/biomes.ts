@@ -24,18 +24,27 @@ export type PropType =
   | 'shell'
   | 'reed'
   | 'succulent'
-  | 'shard';
+  | 'shard'
+  | 'cypress'
+  | 'willow'
+  | 'fern'
+  | 'parasol'
+  | 'dandelion'
+  | 'starbloom';
 
 export const PROP_TYPES: readonly PropType[] = [
   'puff', 'pine', 'palm', 'blossom', 'fruit', 'mushroom', 'cactus', 'crystal', 'lantern', 'bush', 'berrybush', 'rock',
-  'hoodoo', 'haybale', 'snowman', 'stump', 'log', 'flower', 'tuft', 'shell', 'reed', 'succulent', 'shard'
+  'hoodoo', 'haybale', 'snowman', 'stump', 'log', 'flower', 'tuft', 'shell', 'reed', 'succulent', 'shard', 'cypress', 'willow',
+  'fern', 'parasol', 'dandelion', 'starbloom'
 ];
 
 /** Collision radius at scale 1 (0 = decorative, walk-through). */
 export const PROP_RADIUS: Record<PropType, number> = {
   puff: 0.5, pine: 0.45, palm: 0.35, blossom: 0.5, fruit: 0.5, mushroom: 0.55, cactus: 0.4, crystal: 0.5, lantern: 0.2,
   bush: 0.55, berrybush: 0.5, rock: 0.6, hoodoo: 0.85, haybale: 0.6, snowman: 0.45, stump: 0.4, log: 0.5,
-  flower: 0, tuft: 0, shell: 0, reed: 0, succulent: 0, shard: 0
+  flower: 0, tuft: 0, shell: 0, reed: 0, succulent: 0, shard: 0,
+  // Cypress and willow stand in for the cloud tree on their islands and keep its footprint, so nothing else moved.
+  cypress: 0.5, willow: 0.5, fern: 0, parasol: 0, dandelion: 0, starbloom: 0
 };
 
 export type PropZone = 'inner' | 'rim' | 'any' | 'pond';
@@ -87,7 +96,8 @@ export const BIOMES: Record<Biome, BiomeRules> = {
       { type: 'rock', count: 12, zone: 'any', scale: [0.6, 1.2] },
       { type: 'reed', count: 14, zone: 'pond', scale: S },
       { type: 'flower', count: 170, zone: 'inner', scale: [0.8, 1.3], clustered: true },
-      { type: 'tuft', count: 170, zone: 'any', scale: [0.7, 1.3], clustered: true }
+      { type: 'tuft', count: 170, zone: 'any', scale: [0.7, 1.3], clustered: true },
+      { type: 'dandelion', count: 46, zone: 'inner', scale: [0.8, 1.35], clustered: true }
     ],
     spots: [['bug', 3], ['flower', 3], ['dig', 2], ['fish', 2]],
     flowers: ['#ff8fab', '#ffd166', '#ffffff', '#b5a8ff', '#ff9f68']
@@ -121,7 +131,8 @@ export const BIOMES: Record<Biome, BiomeRules> = {
       { type: 'lantern', count: 2, zone: 'inner', scale: [1, 1] },
       { type: 'shell', count: 50, zone: 'rim', scale: [0.8, 1.4] },
       { type: 'flower', count: 60, zone: 'inner', scale: [0.8, 1.2], clustered: true },
-      { type: 'tuft', count: 80, zone: 'inner', scale: [0.7, 1.2], clustered: true }
+      { type: 'tuft', count: 80, zone: 'inner', scale: [0.7, 1.2], clustered: true },
+      { type: 'parasol', count: 5, zone: 'rim', scale: [0.95, 1.15] }
     ],
     spots: [['fish', 4], ['dig', 3], ['bug', 1]],
     flowers: ['#ff9f68', '#ffd166', '#ffffff', '#ff6f91']
@@ -140,7 +151,8 @@ export const BIOMES: Record<Biome, BiomeRules> = {
       { type: 'lantern', count: 3, zone: 'inner', scale: [1, 1] },
       { type: 'reed', count: 14, zone: 'pond', scale: S },
       { type: 'tuft', count: 190, zone: 'any', scale: [0.7, 1.4], clustered: true },
-      { type: 'flower', count: 80, zone: 'inner', scale: [0.7, 1.1], clustered: true }
+      { type: 'flower', count: 80, zone: 'inner', scale: [0.7, 1.1], clustered: true },
+      { type: 'fern', count: 60, zone: 'any', scale: [0.8, 1.5], clustered: true }
     ],
     spots: [['bug', 4], ['flower', 2], ['dig', 2], ['fish', 1]],
     flowers: ['#ffffff', '#b5a8ff', '#ffd166', '#9fd8f0']
@@ -150,7 +162,7 @@ export const BIOMES: Record<Biome, BiomeRules> = {
     hut: { wall: '#fdf0d5', roof: '#4f8fc0', trim: '#c9875a', door: '#7a4e36', style: 'pyramid' },
     props: [
       { type: 'lantern', count: 8, zone: 'inner', scale: [1, 1] },
-      { type: 'puff', count: 12, zone: 'inner', scale: S },
+      { type: 'cypress', count: 12, zone: 'inner', scale: S },
       { type: 'pine', count: 4, zone: 'inner', scale: S },
       { type: 'bush', count: 16, zone: 'any', scale: [0.7, 1.1] },
       { type: 'rock', count: 10, zone: 'rim', scale: [0.6, 1.2] },
@@ -200,7 +212,7 @@ export const BIOMES: Record<Biome, BiomeRules> = {
     hut: { wall: '#f1ecff', roof: '#9a8fd0', trim: '#c3b1e1', door: '#6a5fa8', style: 'dome' },
     props: [
       { type: 'crystal', count: 20, zone: 'any', scale: [0.7, 1.4] },
-      { type: 'puff', count: 10, zone: 'inner', scale: S },
+      { type: 'willow', count: 10, zone: 'inner', scale: S },
       { type: 'mushroom', count: 6, zone: 'inner', scale: [0.7, 1.1] },
       { type: 'rock', count: 12, zone: 'any', scale: [0.6, 1.2] },
       { type: 'lantern', count: 3, zone: 'inner', scale: [1, 1] },

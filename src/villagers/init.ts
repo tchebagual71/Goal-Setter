@@ -9,7 +9,7 @@ import { confettiRain, sparkleAt } from '../juice';
 import { playerRuntime } from '../world';
 import { env, findVillager } from './env';
 import { fillLine, reactionContext } from './logic/lines';
-import { cheer, excite, nearestVillager, startPartyHops, useBubbles, useEmotes, villagerRuntime, villagersNear } from './reactions';
+import { cheer, excite, nearestVillager, react, startPartyHops, useBubbles, useEmotes, villagerRuntime, villagersNear } from './reactions';
 import { baseTokens, catchUpMilestones, handleCompleted, handleUncompleted, lineFor, offerFromNewVillager, useVillagers, type MilestoneGift } from './store';
 
 /** Distance within which a villager is considered "in view" for reactions. */
@@ -50,6 +50,12 @@ function reactToCompletion(record: CompletionRecord): void {
     count: String(Math.max(1, record.reward.tasksToday)),
     streak: String(Math.max(1, record.reward.streakDays))
   });
+  // Body language to go with it: the speaker throws their arms up, friends within sight wave along.
+  react(id, 'cheer');
+  pickCrowd()
+    .filter((other) => other !== id)
+    .slice(0, 3)
+    .forEach((other, i) => react(other, i % 2 === 0 ? 'wave' : 'laugh'));
 }
 
 /* ---------------- a goal was built ---------------- */
@@ -203,6 +209,7 @@ export function initVillagers(): void {
     const rt = villagerRuntime.get(fromVillagerId);
     if (def.islandId === env.currentIsland() && rt?.present) {
       villagerSays(fromVillagerId, 'gift', { item });
+      react(fromVillagerId, 'gift');
     } else {
       useUI.getState().toast({ text: `${def.name} sent you a gift: ${item}!`, tone: 'reward' });
     }
@@ -214,7 +221,7 @@ export function initVillagers(): void {
       // Built for a goal that was just confirmed: the goal cheer covers it (a second villager admires the landmark).
       if (cheeredGoals.has(landmark.goalId) || useVillagers.getState().talkingTo) return;
       const id = pickReactor();
-      if (id) villagerSays(id, 'landmark');
+      if (id && villagerSays(id, 'landmark') !== null) react(id, 'admire');
     }, 400);
   });
 
@@ -223,7 +230,7 @@ export function initVillagers(): void {
     setTimeout(() => {
       if (useVillagers.getState().talkingTo) return;
       const id = pickReactor();
-      if (id) villagerSays(id, 'home', { stage: HOME_STAGE_WORDS[stage] });
+      if (id && villagerSays(id, 'home', { stage: HOME_STAGE_WORDS[stage] }) !== null) react(id, 'admire');
     }, 900);
   });
 

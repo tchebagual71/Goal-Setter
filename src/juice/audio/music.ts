@@ -70,7 +70,8 @@ let started = false;
 let interior = false;
 let visibilityBound = false;
 let phaseProvider: () => DayPhase = () => 'day';
-const duckReasons = new Set<string>();
+const duckReasons = new Map<string, number>();
+const duckTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const signatures = new Map<MusicMood, Signature>();
 /** How many times each island's music has started: every visit opens with the tune, one form cycle further on. */
 const visits = new Map<MusicMood, number>();
@@ -439,11 +440,48 @@ export function isMusicInterior(): boolean {
   return interior;
 }
 
-/** Duck the music. Multiple systems may duck at once; music returns when all release. */
-export function duckMusic(on: boolean, reason = 'default'): void {
-  if (on) duckReasons.add(reason);
+const duckEnds = new Map<string, number>();
+
+function applyDuck(): void {
+  let level = 1;
+  for (const l of duckReasons.values()) if (l < level) level = l;
+  setMusicDuck(level);
+}
+
+/**
+ * Duck the music. Multiple systems may duck at once; the deepest wins and music returns when all release.
+ * `level` is the music level while ducked (default: the full duck used under dialogue and big cards).
+ */
+export function duckMusic(on: boolean, reason = 'default', level: number = MUSIC_MIX.duck): void {
+  const t = duckTimers.get(reason);
+  if (t) {
+    clearTimeout(t);
+    duckTimers.delete(reason);
+  }
+  if (on) duckReasons.set(reason, Math.min(1, Math.max(0, level)));
   else duckReasons.delete(reason);
-  setMusicDuck(duckReasons.size > 0 ? MUSIC_MIX.duck : 1);
+  applyDuck();
+}
+
+/** Duck for a moment that has no end of its own (a quick task pop): down to `level`, back after `seconds`. */
+export function duckMusicFor(level: number, seconds: number, reason = 'moment'): void {
+  if (level >= 1 || seconds <= 0) return;
+  // a deeper duck already running under this reason keeps its depth
+  const current = duckReasons.get(reason);
+  // ...and a longer one keeps its length
+  const now = Date.now();
+  const until = Math.max(duckTimers.has(reason) ? (duckEnds.get(reason) ?? 0) : 0, now + seconds * 1000);
+  duckMusic(true, reason, current === undefined ? level : Math.min(current, level));
+  duckEnds.set(reason, until);
+  duckTimers.set(
+    reason,
+    setTimeout(() => {
+      duckTimers.delete(reason);
+      duckEnds.delete(reason);
+      duckReasons.delete(reason);
+      applyDuck();
+    }, until - now)
+  );
 }
 
 /** Test/inspection helper: what each live layer is playing. */

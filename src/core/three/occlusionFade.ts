@@ -87,6 +87,10 @@ export class OcclusionFader {
       let clone = old.find((c) => c.userData.fadeOf === src);
       if (!clone) {
         clone = src.clone();
+        // A clone does not inherit shader patches: carry the grade (and any variant) over, or the faded object
+        // would drop out of the world's look.
+        clone.onBeforeCompile = src.onBeforeCompile;
+        clone.customProgramCacheKey = src.customProgramCacheKey;
         clone.transparent = true;
         clone.userData.fadeOf = src;
       }

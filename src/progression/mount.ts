@@ -2,7 +2,7 @@
  * How a piece sits in a place: standing on the floor, lying flat as a rug (or path), hanging on a wall, or
  * small enough to stand on a table. Derived once per item from its metadata, category and model size.
  */
-import { furnishMeta, hungWithout, isStandingWall, surfaceTopOf, type FurnishKind, type FurnishMount } from '../content/items/furnish';
+import { furnishMeta, hungWithout, isStandingWall, surfaceTopOf, type FurnishKind, type FurnishMount } from '../content';
 import type { ItemDef, ModelSpec, PlaceId, Primitive } from '../core/types';
 
 export type Mount = FurnishMount;

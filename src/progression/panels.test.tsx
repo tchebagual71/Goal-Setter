@@ -5,8 +5,8 @@ vi.mock('../world', () => import('./test-fixtures').then((m) => m.worldMock));
 vi.mock('../avatar', () => import('./test-fixtures').then((m) => m.avatarMock));
 vi.mock('../villagers', () => import('./test-fixtures').then((m) => m.villagersMock));
 vi.mock('../content', async () => {
-  const [{ contentMock }, { WARDROBE_SETS, wardrobeSetOf }, { eventItemHint }] = await Promise.all([import('./test-fixtures'), import('../content/items'), import('../content/seasons')]);
-  return { ...contentMock, WARDROBE_SETS, wardrobeSetOf, eventItemHint };
+  const [{ contentMockWithFurnishings }, { WARDROBE_SETS, wardrobeSetOf }, { eventItemHint }] = await Promise.all([import('./test-fixtures'), import('../content/items'), import('../content/seasons')]);
+  return { ...(await contentMockWithFurnishings()), WARDROBE_SETS, wardrobeSetOf, eventItemHint };
 });
 
 import { setFrozenTime } from '../core/time';

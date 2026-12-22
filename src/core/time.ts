@@ -2,6 +2,7 @@
  * Real-time clock utilities: local day keys, seasons, day/night. OWNER: lead (src/core).
  * Everything that needs "now" must call `now()` so tests and the debug panel can override time.
  */
+import { isAppActive, onAppPause, onAppResume } from './platform';
 import type { DayKey, GameClock, Season } from './types';
 
 let offsetMs = 0;
@@ -80,9 +81,14 @@ export function clockAt(ms: number, hemisphere: 'north' | 'south' = 'north'): Ga
 }
 
 let dayWatcher: ReturnType<typeof setInterval> | null = null;
-/** Emits `day:changed` via the provided callback when the local day rolls over (checked every 30 s and on focus). */
+let dayWatcherStarted = false;
+/**
+ * Emits `day:changed` via the provided callback when the local day rolls over: checked every 30 s while the game is
+ * on screen, and the moment it comes back. Nothing ticks while it is hidden.
+ */
 export function startDayWatcher(onChange: (dayKey: DayKey) => void): void {
-  if (dayWatcher || typeof window === 'undefined') return;
+  if (dayWatcherStarted || typeof window === 'undefined') return;
+  dayWatcherStarted = true;
   let last = todayKey();
   const check = () => {
     const k = todayKey();
@@ -91,9 +97,19 @@ export function startDayWatcher(onChange: (dayKey: DayKey) => void): void {
       onChange(k);
     }
   };
-  dayWatcher = setInterval(check, 30_000);
+  const sync = () => {
+    const visible = isAppActive();
+    if (visible) check();
+    if (visible && !dayWatcher) dayWatcher = setInterval(check, 30_000);
+    else if (!visible && dayWatcher) {
+      clearInterval(dayWatcher);
+      dayWatcher = null;
+    }
+  };
+  sync();
   window.addEventListener('focus', check);
-  document.addEventListener('visibilitychange', check);
+  onAppPause(sync);
+  onAppResume(sync);
 }
 
 export function timeOfDayContext(hour: number): 'morning' | 'afternoon' | 'evening' | 'night' {

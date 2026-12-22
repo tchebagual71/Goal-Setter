@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CompletionRecord, RewardBreakdown, TaskSize, UnlockNode, VillagerQuest } from '../../core/types';
-import { advance, cardDuration, EMPTY_QUEUE, enqueueBatch, priorityOf, taskTotals, type CelebrationInput, type QueueState } from './queue';
+import { advance, cardDuration, EMPTY_QUEUE, enqueueBatch, priorityOf, removeRecord, taskTotals, type CelebrationInput, type QueueState } from './queue';
 
 function reward(over: Partial<RewardBreakdown> = {}): RewardBreakdown {
   return {
@@ -144,7 +144,9 @@ describe('celebration queue', () => {
     const plain = enqueueBatch(EMPTY_QUEUE, [{ type: 'task', record: rec() }]).current;
     const withDrop = enqueueBatch(EMPTY_QUEUE, [{ type: 'task', record: rec('M', { drop: { itemId: 'x', rarity: 'rare' } }) }]).current;
     if (!plain || !withDrop) throw new Error('cards');
-    expect(cardDuration(plain, 0)).toBeGreaterThanOrEqual(2200);
+    // a plain task card is a glance, not a pause: long enough to read, short enough to be gone by the next tap
+    expect(cardDuration(plain, 0)).toBeGreaterThanOrEqual(1600);
+    expect(cardDuration(plain, 0)).toBeLessThanOrEqual(2400);
     expect(cardDuration(withDrop, 0)).toBeGreaterThan(cardDuration(plain, 0));
     expect(cardDuration(plain, 3)).toBeLessThan(cardDuration(plain, 0));
   });
@@ -152,5 +154,43 @@ describe('celebration queue', () => {
   it('a Star Blossom coin bundle becomes a gift card carrying its coins', () => {
     const q = enqueueBatch(EMPTY_QUEUE, [{ type: 'blossomCoins', index: 3, coins: 180 }]);
     expect(q.current).toMatchObject({ kind: 'gift', itemId: null, coins: 180, blossomIndex: 3, fromVillagerId: null });
+  });
+
+  it('undo takes exactly one completion out of its card', () => {
+    const a = rec('M');
+    const b = rec('L');
+    let s = enqueueBatch(EMPTY_QUEUE, [
+      { type: 'task', record: a },
+      { type: 'task', record: b, moments: [{ kind: 'dayClear', value: 2, label: 'That was the last one for today!' }] }
+    ]);
+    if (s.current?.kind !== 'bigTask') throw new Error('expected one merged big card');
+    expect(s.current.records).toHaveLength(2);
+    expect(s.current.moments).toHaveLength(1);
+    const key = s.current.key;
+    // undoing the latest one takes its moment and its size with it; the card itself stays
+    s = removeRecord(s, b.id);
+    if (s.current?.kind !== 'task') throw new Error('expected a plain task card');
+    expect(s.current.key).toBe(key);
+    expect(s.current.records.map((r) => r.id)).toEqual([a.id]);
+    expect(s.current.moments).toEqual([]);
+    expect(taskTotals(s.current)).toEqual({ coins: a.reward.coins, stars: a.reward.stars, xp: a.reward.xp });
+    // undoing the last completion of a card closes it and moves the next card up
+    s = enqueueBatch(s, [{ type: 'levelUp', level: 2, reward: zero }]);
+    s = removeRecord(s, a.id);
+    expect(s.current?.kind).toBe('levelUp');
+    expect(s.queue).toHaveLength(0);
+  });
+
+  it('undoing a completion that has no card changes nothing', () => {
+    const s = enqueueBatch(EMPTY_QUEUE, [{ type: 'task', record: rec() }]);
+    expect(removeRecord(s, 'nope')).toBe(s);
+    expect(removeRecord(EMPTY_QUEUE, 'nope')).toBe(EMPTY_QUEUE);
+  });
+
+  it('moments make a card stay a little longer', () => {
+    const plain = enqueueBatch(EMPTY_QUEUE, [{ type: 'task', record: rec() }]).current;
+    const clear = enqueueBatch(EMPTY_QUEUE, [{ type: 'task', record: rec(), moments: [{ kind: 'dayClear', value: 1, label: 'x' }] }]).current;
+    if (!plain || !clear) throw new Error('cards');
+    expect(cardDuration(clear, 0)).toBeGreaterThan(cardDuration(plain, 0));
   });
 });

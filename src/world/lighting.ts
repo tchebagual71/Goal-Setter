@@ -70,15 +70,17 @@ export function lightingAt(hour: number): LightingState {
   const b = KEYS[i + 1];
   const t = b.h === a.h ? 0 : (h - a.h) / (b.h - a.h);
   const s = t * t * (3 - 2 * t);
-  // Sun arcs east → west during the day; the moon sits high in the south-west at night.
+  // The sun arcs east → west, but always as a three-quarter light: never straight overhead and never from
+  // behind the camera, so every form shows a lit side, a half-tone and an inked shade side. The moon sits high
+  // to the left.
   let dir: [number, number, number];
   if (h >= 5 && h <= 19.5) {
     const p = (h - 5) / 14.5; // 0..1
     const az = Math.PI * p;
-    const el = 0.35 + Math.sin(Math.PI * p) * 0.9;
-    dir = [Math.cos(az) * 0.9, el, 0.65];
+    const el = 0.42 + Math.sin(Math.PI * p) * 0.62;
+    dir = [Math.cos(az) * 0.78 - Math.sin(az) * 0.34, el, 0.36];
   } else {
-    dir = [-0.35, 1.1, 0.55];
+    dir = [-0.5, 0.95, 0.34];
   }
   const len = Math.hypot(dir[0], dir[1], dir[2]);
   return {

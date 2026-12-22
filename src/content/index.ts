@@ -499,3 +499,9 @@ export function validateContent(pack: ContentPack = CONTENT, social: SocialConte
 }
 
 export { getWearableModel, WARDROBE_SETS, wardrobeSetOf, wearableKind, type WardrobeSet, type WearableModel, type WearablePart } from './items';
+
+// Furnishing data (kinds, mounts, sets) for the modules that place and browse it.
+export { FURNISH_KINDS, FURNISH_SETS, furnishMeta, hungWithout, isStandingWall, setPieces, surfaceTopOf, type FurnishKind, type FurnishMeta, type FurnishMount, type FurnishSetDef } from './items/furnish';
+
+// What moves and glows on a finished landmark (sails, smoke, flags, night lights).
+export { LANDMARK_LIFE, landmarkLife, type LandmarkLife } from './landmarks';

@@ -35,6 +35,28 @@ export function glowMaterial(): THREE.MeshBasicMaterial {
   return glowMat;
 }
 
+let haloMat: THREE.MeshBasicMaterial | null = null;
+/**
+ * Soft glow around a light: an additive shell (any convex mesh with normals, vertex-coloured) that is brightest
+ * where it faces the camera and fades to nothing at its silhouette, so a small sphere reads as a halo from every
+ * angle. No post-processing. Its owner animates `opacity` with the night level (shared: one writer).
+ */
+export function haloMaterial(): THREE.MeshBasicMaterial {
+  if (!haloMat) {
+    haloMat = new THREE.MeshBasicMaterial({ color: '#ffffff', vertexColors: true, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
+    haloMat.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying float vHalo;')
+        .replace('#include <project_vertex>', '#include <project_vertex>\nvHalo = max(dot(normalize(normalMatrix * normal), normalize(-mvPosition.xyz)), 0.0);');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying float vHalo;')
+        .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.a *= vHalo * vHalo * vHalo;');
+    };
+    haloMat.customProgramCacheKey = () => 'halo';
+  }
+  return haloMat;
+}
+
 export const SHADOW_COLOR = '#22304a';
 export const SHADOW_ALPHA = 0.34;
 

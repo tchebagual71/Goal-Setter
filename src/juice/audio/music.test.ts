@@ -71,6 +71,27 @@ describe('generative music scheduler', () => {
       expect(musicGain.value).toBeLessThan(full);
       music.duckMusic(false, 'celebration');
       expect(musicGain.value).toBeCloseTo(full);
+      // graded ducking: the deepest request wins, and a timed duck lifts by itself
+      music.duckMusic(true, 'a', 0.8);
+      const light = musicGain.value;
+      music.duckMusic(true, 'b', 0.3);
+      expect(musicGain.value).toBeLessThan(light);
+      music.duckMusic(false, 'b');
+      expect(musicGain.value).toBeCloseTo(light);
+      music.duckMusic(false, 'a');
+      expect(musicGain.value).toBeCloseTo(full);
+      vi.useFakeTimers();
+      music.duckMusicFor(0.5, 1.2, 'impact');
+      expect(musicGain.value).toBeLessThan(full);
+      // a lighter, shorter request in the meantime neither lifts it early nor makes it shallower
+      const deep = musicGain.value;
+      music.duckMusicFor(0.9, 0.4, 'impact');
+      expect(musicGain.value).toBeCloseTo(deep);
+      vi.advanceTimersByTime(600);
+      expect(musicGain.value).toBeCloseTo(deep);
+      vi.advanceTimersByTime(700);
+      expect(musicGain.value).toBeCloseTo(full);
+      vi.useRealTimers();
     } finally {
       uninstall();
     }

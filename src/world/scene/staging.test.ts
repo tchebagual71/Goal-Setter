@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest';
+// Load the world the way the app does (barrel first): the world, progression, avatar and villager modules import
+// each other, and only this order initialises them all.
+import '../index';
 import { CONTENT } from '../../content';
 import { DecalBuilder } from '../../core/three/decals';
 import { occludes } from '../../core/three/occlusionFade';

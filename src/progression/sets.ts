@@ -1,6 +1,6 @@
 /** Matching sets, for the home and to wear: progress and the one-time thank-you for finding every piece. */
 import { WARDROBE_SETS, wardrobeSetOf } from '../content';
-import { FURNISH_SETS, furnishMeta, setPieces } from '../content/items/furnish';
+import { FURNISH_SETS, furnishMeta, setPieces } from '../content';
 import type { ItemDef, ItemId, Season } from '../core/types';
 import { itemById } from './content-source';
 

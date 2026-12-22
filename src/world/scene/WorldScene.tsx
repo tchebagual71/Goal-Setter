@@ -7,8 +7,8 @@ import { useWorld, worldRuntime } from '../store';
 import { handleWorldTap } from '../tap';
 import { CameraRig } from './CameraRig';
 import { Critters } from './Critters';
-import { Fireflies, Lights, SeasonParticles, WaterSparkles } from './Environment';
-import { AdaptiveQuality, TapMarker } from './Helpers';
+import { Fireflies, Lights, MoodParticles } from './Environment';
+import { AdaptiveQuality, ShaderWarmup, TapMarker } from './Helpers';
 import { HomeInterior } from './HomeInterior';
 import { IslandView } from './IslandView';
 import { PlayerController } from './PlayerController';
@@ -42,10 +42,11 @@ export function WorldScene({ children, player }: { children?: ReactNode; player?
       </group>
       <PlayerController>{player}</PlayerController>
       <TapMarker />
-      {!indoors && <WaterSparkles />}
       {!indoors && <Fireflies key={islandId} islandId={islandId} />}
       {!indoors && <Critters islandId={islandId} />}
-      {!indoors && <SeasonParticles islandId={islandId} />}
+      {!indoors && <MoodParticles islandId={islandId} />}
+      {/* Last, so its effect runs once everything above is mounted. */}
+      <ShaderWarmup place={indoors ? 'home' : islandId} />
     </>
   );
 }

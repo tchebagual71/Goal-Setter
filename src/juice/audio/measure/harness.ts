@@ -8,12 +8,13 @@
 import type { SfxName } from '../../../core/events';
 import type { Settings } from '../../../core/types';
 import type { MusicMood } from '../moods';
+import type { StingName, StingOpts } from '../stings';
 import type { DayPhase, Instrument, Voice } from '../theory';
 import { analyse, countSpikes, type Metrics } from './analysis';
 
 export interface Step {
   t: number;
-  do: 'inst' | 'sfx' | 'mood' | 'phase' | 'home' | 'babble' | 'duck' | 'settings' | 'hide' | 'show';
+  do: 'inst' | 'sfx' | 'sting' | 'duckFor' | 'mood' | 'phase' | 'home' | 'babble' | 'duck' | 'settings' | 'hide' | 'show';
   name?: string;
   opts?: { pitch?: number; volume?: number; delay?: number };
   value?: unknown;
@@ -160,6 +161,7 @@ async function run(sc: Scenario): Promise<Result> {
   const music = await import('../music');
   const sfx = await import('../sfx');
   const babble = await import('../babble');
+  const stings = await import('../stings');
   const { useSettings } = await import('../../../core/settings');
   if (sc.solo) {
     const mix = await import('../mix');
@@ -179,6 +181,8 @@ async function run(sc: Scenario): Promise<Result> {
     while (si < steps.length && steps[si].t <= t + 1e-6) {
       const s = steps[si++];
       if (s.do === 'sfx') sfx.playSfx(s.name as SfxName, s.opts);
+      else if (s.do === 'sting') stings.playSting(s.name as StingName, s.opts as StingOpts);
+      else if (s.do === 'duckFor') music.duckMusicFor(Number(s.value), 1.5, 'impact');
       else if (s.do === 'inst') {
         const e = engine.getEngine();
         if (e) music.playInstrument(e, e.music, s.name as Instrument, e.ctx.currentTime + 0.01, Number(s.value ?? 660), 0.5, 1);

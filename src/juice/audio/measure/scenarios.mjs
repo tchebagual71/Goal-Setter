@@ -100,6 +100,41 @@ const sets = {
   })
 };
 
+/* ---------- reward ladder (stings.ts) ---------- */
+const stingNames = ['check', 'combo', 'coinTick', 'starTick', 'xpTick', 'firstToday', 'dayClear', 'streak', 'suspense'];
+const rungs = ['tick', 'pop', 'burst', 'big'];
+/** What one completion plays: the press, the combo figure, then coins and stars landing. */
+const completion = (t, step, rung, coins = 6, stars = 2) => [
+  { t, do: 'sting', name: 'check' },
+  { t: t + 0.25, do: 'sting', name: 'combo', opts: { step, rung } },
+  ...Array.from({ length: coins }, (_, i) => ({ t: t + 0.95 + i * 0.045, do: 'sting', name: 'coinTick', opts: { step: i, volume: 0.7 } })),
+  ...Array.from({ length: stars }, (_, i) => ({ t: t + 1.1 + i * 0.08, do: 'sting', name: 'starTick', opts: { step: i, volume: 0.75 } }))
+];
+sets.stings = () => ({
+  ...Object.fromEntries(stingNames.filter((n) => n !== 'combo').map((n) => [`sting_${n}`, { dur: 3.5, music: false, steps: [{ t: 0.1, do: 'sting', name: n, opts: { step: 3 } }] }])),
+  ...Object.fromEntries(rungs.flatMap((r) => [0, 7, 15].map((st) => [`combo_${r}_${st}`, { dur: 3.5, music: false, steps: [{ t: 0.1, do: 'sting', name: 'combo', opts: { step: st, rung: r } }] }]))),
+  ...Object.fromEntries(rungs.map((r) => [`complete_${r}`, { dur: 4, music: false, steps: completion(0.1, 4, r, r === 'big' ? 12 : 6, r === 'big' ? 4 : 2) }])),
+  /** Eight quick completions over the busiest music: the day's tune climbing, 1.2 s apart. */
+  chain_over_music: { dur: 34, mood: 'festive', settings: maxVolume, from: 19, to: 32, steps: Array.from({ length: 8 }, (_, i) => completion(20 + i * 1.2, i, i % 3 === 2 ? 'burst' : 'pop')).flat() },
+  /** Worst case: five completions in the same instant (a pile), then a big task with a level-up, a day-clear and a drop reveal. */
+  pile_over_music: {
+    dur: 34,
+    mood: 'festive',
+    settings: maxVolume,
+    from: 19,
+    to: 32,
+    steps: [
+      ...Array.from({ length: 5 }, (_, i) => completion(20, i, 'burst')).flat(),
+      ...completion(23, 6, 'big', 12, 4),
+      { t: 23.7, do: 'sting', name: 'dayClear' },
+      { t: 24.2, do: 'sfx', name: 'levelUp' },
+      { t: 25.5, do: 'sting', name: 'suspense' },
+      { t: 26.45, do: 'sfx', name: 'rareDrop' }
+    ]
+  },
+  pile_nolimiter: { dur: 26, mood: 'festive', settings: maxVolume, from: 19, to: 25, bypassDynamics: 'limiter', steps: Array.from({ length: 5 }, (_, i) => completion(20, i, 'burst')).flat() }
+});
+
 const set = process.argv[2];
 if (!sets[set]) {
   console.error(`usage: node scenarios.mjs <${Object.keys(sets).join('|')}>`);

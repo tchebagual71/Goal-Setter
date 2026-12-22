@@ -206,8 +206,20 @@ describe('quest log', () => {
     const { uncompleteTask } = stubQuests([open, other, done]);
     useQuests.setState({ completions: [makeRecord(done)] });
     render(<QuestLogPanel />);
+    // The category chips are folded away until asked for, so the tasks start higher up.
+    expect(screen.queryByRole('radio', { name: /Health/ })).toBeNull();
+    const toggle = screen.getByTestId('questlog-filter-toggle');
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
     fireEvent.click(screen.getByRole('radio', { name: /Health/ }));
     expect(screen.getAllByTestId('task-row')).toHaveLength(1);
+    expect(toggle.getAttribute('aria-label')).toContain('Health');
+    // Folding them away again takes the filter off: nothing stays filtered out of sight.
+    fireEvent.click(toggle);
+    expect(screen.queryByRole('radio', { name: /Health/ })).toBeNull();
+    expect(screen.getAllByTestId('task-row')).toHaveLength(2);
+    expect(useUIPrefs.getState().categoryFilter).toBe('all');
     fireEvent.click(screen.getByTestId('questlog-tab-done'));
     fireEvent.click(screen.getByTestId('task-undo'));
     expect(uncompleteTask).toHaveBeenCalledWith(done.id);
@@ -301,7 +313,7 @@ describe('quest log', () => {
     expect(screen.getByTestId('pick-today-card')).toBeTruthy();
   });
 
-  it('today\'s bonus quests sit at the top of the Today tab only, above the pick card and the rows', () => {
+  it('today\'s bonus quests sit on the Today tab only, after the player\'s own tasks (which always come first)', () => {
     const quest: VillagerQuest = {
       id: 'vq1',
       templateId: 'q_test',
@@ -326,8 +338,8 @@ describe('quest log', () => {
       const summary = screen.getByTestId('vquest-summary');
       const card = screen.getByTestId('pick-today-card');
       const row = screen.getByTestId('task-row');
-      expect(summary.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(card.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(row.compareDocumentPosition(summary) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(within(summary).getByTestId('vquest-summary-item').textContent).toContain('1/3');
       fireEvent.click(screen.getByTestId('questlog-tab-anytime'));
       expect(screen.queryByTestId('vquest-summary')).toBeNull();

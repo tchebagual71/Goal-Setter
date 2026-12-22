@@ -12,14 +12,19 @@
  *  - Rotating backups before every import/reset/restore plus one automatic backup per day, gzipped and capped.
  *  - Data from a newer version of the game (file or slice) is refused, and nothing is written.
  *  - A failed write is retried, backups make room for the live save if storage is full, and the player is told once.
+ *  - While the game is on screen the live save is written by a worker that is sent only what changed (see "the save
+ *    worker" below): same record, same revision check, without the copy of the whole save on the main thread.
  *
  * Each module registers its slice once at import time via `registerSlice` and calls `markDirty()`
  * (or uses `persistStore` which subscribes a zustand store) whenever its persisted state changes.
  */
 import { COMPACTORS } from './compact';
-import { scoped } from './e2e';
+import { E2E_SELF_CHECKS, scoped } from './e2e';
 import { bus } from './events';
+import { canMirrorSave, exportTextFile, mirrorSave, onAppPause, onAppResume, requestPersistentStorage, storageEstimate } from './platform';
 import { gunzip, gzip, isPacked, pack, unpack } from './save-codec';
+import { canonicalJson, diff } from './save-delta';
+import type { WriteReply, WriteRequest } from './save-worker';
 import { SAVE_VERSION, type SaveFile } from './types';
 
 /** One step of a slice's migration path: turns data stored by version `from` into the shape of version `from + 1`. */
@@ -51,6 +56,8 @@ export interface SliceDef<T> {
 
 const slices = new Map<string, SliceDef<unknown>>();
 let dirty = false;
+/** Changed since the native shell was last handed a copy (see the pause handler at the end of this file). */
+let mirrorStale = true;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let loaded = false;
 let suspend = 0;
@@ -99,6 +106,7 @@ export function getRegisteredSliceKeys(): string[] {
 export function markDirty(): void {
   if (!loaded || frozen || suspend > 0) return;
   dirty = true;
+  mirrorStale = true;
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     saveTimer = null;
@@ -416,7 +424,9 @@ async function putMainChecked(file: SaveFile): Promise<WriteResult> {
       const rev = Math.max(knownRev, curRev) + 1;
       const next: StoredSave = { ...file, rev, writer: TAB_ID };
       try {
+        const t0 = clock();
         store.put(next, KEY);
+        costMs += clock() - t0;
         done({ ok: true, rev });
       } catch (err) {
         fail(err);
@@ -426,6 +436,132 @@ async function putMainChecked(file: SaveFile): Promise<WriteResult> {
   // Only once the transaction has committed: an aborted write must not count as a revision we have seen.
   if (res.ok) knownRev = res.rev;
   return res;
+}
+
+/**
+ * What saving costs the main thread, for the performance harness (e2e/perf) and for anyone profiling. Only the
+ * synchronous work is counted: building the snapshot, and copying it (or the patch) to IndexedDB or the worker.
+ */
+export const saveStats = { writes: 0, viaWorker: 0, lastMainThreadMs: 0, maxMainThreadMs: 0 };
+let costMs = 0;
+const clock = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+
+/* ---------------- the save worker ---------------- */
+
+/**
+ * `store.put` copies the whole save on the thread that calls it: 60 ms for two years of history on a fast machine,
+ * a quarter of a second on a slow phone, 150 ms after every completed task. So while the game is visible the write
+ * is done by src/core/save-worker.ts, which keeps the previous snapshot and is sent a patch (save-delta.ts).
+ *
+ * The patch relies on stores never changing an object in place. Three things keep that from ever costing data:
+ *  - a write made while the page is hidden (every pagehide / tab switch / app switch) goes the long way, whole;
+ *  - in test mode (`?e2e`, so in the whole Playwright suite) and in development every patch is proven: the worker's copy must equal the snapshot, or the
+ *    write falls back and the mismatch is logged as an error (which fails the e2e suite);
+ *  - any failure or doubt (no Worker, a timeout, an error) falls back to the direct write for that save.
+ */
+const VERIFY_PATCHES = E2E_SELF_CHECKS || import.meta.env.DEV;
+const WORKER_TIMEOUT_MS = 15_000;
+let worker: Worker | null = null;
+/** Set when workers are missing or have failed twice: every write is direct from then on. */
+let workerOff = false;
+let workerFailures = 0;
+/** The snapshot the worker's copy equals; null when it has none (or may be out of step). */
+let sent: SaveFile | null = null;
+let requestId = 0;
+const waiting = new Map<number, (reply: WriteReply | null) => void>();
+
+function dropWorker(): void {
+  sent = null;
+  try {
+    worker?.terminate();
+  } catch {
+    /* already gone */
+  }
+  worker = null;
+  for (const settle of [...waiting.values()]) settle(null);
+  waiting.clear();
+}
+
+function getWorker(): Worker | null {
+  if (worker || workerOff) return worker;
+  if (typeof Worker === 'undefined' || typeof window === 'undefined') {
+    workerOff = true;
+    return null;
+  }
+  try {
+    const w = new Worker(new URL('./save-worker.ts', import.meta.url), { type: 'module' });
+    w.onmessage = (e: MessageEvent<WriteReply>) => {
+      const settle = waiting.get(e.data.id);
+      waiting.delete(e.data.id);
+      settle?.(e.data);
+    };
+    w.onerror = () => {
+      if (worker === w) dropWorker();
+    };
+    worker = w;
+  } catch {
+    workerOff = true;
+  }
+  return worker;
+}
+
+/** Null when the worker did not take the write: the caller then writes directly. Throws only for full storage. */
+async function putMainInWorker(file: SaveFile): Promise<WriteResult | null> {
+  // Hidden: the journal has just been written whole, and the page may be killed. Write the plain, proven way.
+  if (typeof document === 'undefined' || document.visibilityState !== 'visible') return null;
+  const w = getWorker();
+  if (!w) return null;
+  const id = ++requestId;
+  const base = sent;
+  const t0 = clock();
+  const request: WriteRequest = { id, db: DB_NAME, store: STORE, key: KEY, tab: TAB_ID, knownRev, ...(base ? { patch: diff(base, file) } : { full: file }) };
+  if (VERIFY_PATCHES) request.check = canonicalJson(file);
+  let reply: WriteReply | null;
+  try {
+    reply = await new Promise<WriteReply | null>((resolve) => {
+      const timer = setTimeout(() => {
+        waiting.delete(id);
+        resolve(null);
+      }, WORKER_TIMEOUT_MS);
+      waiting.set(id, (r) => {
+        clearTimeout(timer);
+        resolve(r);
+      });
+      w.postMessage(request);
+      sent = file;
+      costMs += clock() - t0;
+    });
+  } catch {
+    // Something in the snapshot cannot be copied. The direct write reports it the way it always has.
+    waiting.delete(id);
+    sent = null;
+    return null;
+  }
+  if (reply?.kind === 'written') {
+    saveStats.viaWorker++;
+    workerFailures = 0;
+    knownRev = reply.rev;
+    return { ok: true, rev: reply.rev };
+  }
+  if (reply?.kind === 'behind' && isSaveFile(reply.current)) return { ok: false, current: reply.current as StoredSave };
+  sent = null;
+  if (reply?.kind === 'failed' && reply.name === 'QuotaExceededError') throw new DOMException(reply.message, 'QuotaExceededError');
+  if (reply?.kind === 'mismatch') {
+    console.error('[save] a store changed saved data in place: the patched copy differs from the snapshot. Written whole instead.');
+    return null;
+  }
+  console.warn('[save] the save worker did not write', reply ?? 'in time');
+  if (!reply) dropWorker();
+  if (++workerFailures >= 2) {
+    workerOff = true;
+    dropWorker();
+  }
+  return null;
+}
+
+/** The live save, through the worker when that is possible, otherwise directly. */
+async function putMain(file: SaveFile): Promise<WriteResult> {
+  return (await putMainInWorker(file)) ?? putMainChecked(file);
 }
 
 function notifyOtherTabs(): void {
@@ -569,18 +705,23 @@ function isQuotaError(err: unknown): boolean {
 
 async function writeMain(): Promise<void> {
   if (frozen) return;
+  const t0 = clock();
   const file = buildSaveFile();
+  costMs = clock() - t0;
   let res: WriteResult;
   try {
-    res = await putMainChecked(file);
+    res = await putMain(file);
   } catch (err) {
     if (!isQuotaError(err)) throw err;
     // The live save matters more than old copies of it.
     await makeRoom();
-    res = await putMainChecked(file);
+    res = await putMain(file);
   }
   failedWrites = 0;
   toldAboutFailure = false;
+  saveStats.writes++;
+  saveStats.lastMainThreadMs = costMs;
+  saveStats.maxMainThreadMs = Math.max(saveStats.maxMainThreadMs, costMs);
   if (res.ok) {
     if (!dirty) clearJournal();
     notifyOtherTabs();
@@ -677,14 +818,6 @@ async function quarantine(raw: unknown): Promise<boolean> {
     return true;
   } catch {
     return false;
-  }
-}
-
-function requestPersistentStorage(): void {
-  try {
-    void navigator.storage?.persist?.().catch(() => undefined);
-  } catch {
-    /* unsupported */
   }
 }
 
@@ -791,7 +924,7 @@ export async function loadGame(): Promise<{ fresh: boolean }> {
   }
   loaded = true;
   attachChannel();
-  requestPersistentStorage();
+  void requestPersistentStorage();
   const fresh = !source;
   bus.emit('save:loaded', { fresh });
   if (source?.from !== 'main') await saveNow();
@@ -829,17 +962,10 @@ export async function downloadStoredSave(): Promise<boolean> {
 }
 
 function downloadJson(json: string): void {
-  const blob = new Blob([json], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
   const d = new Date();
   const stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  a.href = url;
-  a.download = `tidy-isles-save-${stamp}.json`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  // A download in a browser, the share sheet in the native app (src/core/platform.ts).
+  void exportTextFile(`tidy-isles-save-${stamp}.json`, json, 'application/json');
 }
 
 /* ---------------- backups ---------------- */
@@ -1008,8 +1134,9 @@ const LOW_SPACE_BYTES = 25 * 1024 * 1024;
 /** How much room the browser gives this site, or null where it does not say. */
 export async function getStorageStatus(): Promise<StorageStatus | null> {
   try {
-    const { usage, quota } = await navigator.storage.estimate();
-    if (usage === undefined || !quota) return null;
+    const est = await storageEstimate();
+    if (!est || !est.quota) return null;
+    const { usage, quota } = est;
     return { usage, quota, nearFull: quota - usage < LOW_SPACE_BYTES || usage / quota > 0.95 };
   } catch {
     return null;
@@ -1125,6 +1252,9 @@ export function __resetSaveSystemForTests(): void {
   }
   channel = null;
   closeDb();
+  dropWorker();
+  workerOff = false;
+  workerFailures = 0;
 }
 
 if (typeof window !== 'undefined') {
@@ -1136,11 +1266,16 @@ if (typeof window !== 'undefined') {
       void saveNow();
     }
   };
-  window.addEventListener('pagehide', flush);
-  window.addEventListener('beforeunload', flush);
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') flush();
-    else void syncFromDisk();
+  // Leaving the screen in any way (tab hidden, phone locked, app switched, page closed): src/core/platform.ts.
+  onAppPause(() => {
+    flush();
+    // The native app keeps a second copy outside the web view's storage (docs/IOS.md). Nothing to do on the web.
+    if (loaded && !frozen && mirrorStale && canMirrorSave()) {
+      mirrorStale = false;
+      void mirrorSave(exportSaveJson());
+    }
   });
+  window.addEventListener('beforeunload', flush);
+  onAppResume(() => void syncFromDisk());
   window.addEventListener('focus', () => void syncFromDisk());
 }

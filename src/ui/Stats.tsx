@@ -4,7 +4,7 @@ import { addDays, weekdayOf } from '../core/time';
 import { TASK_CATEGORIES } from '../core/types';
 import { CoinIcon, Panel, StarIcon } from '../core/ui/kit';
 import { levelForXp, useProgress } from '../progression';
-import { buildHeatMap, GOAL_COMPLETE_REWARD, HEATMAP_WEEKS, selectStats, tasksCompletedOn, useQuests, type HeatCell, type QuestsData } from '../quests';
+import { buildHeatMap, GOAL_COMPLETE_REWARD, HEATMAP_WEEKS, selectStats, useQuests, type HeatCell, type QuestsData } from '../quests';
 import { CATEGORY_LABEL, WEEKDAY_LONG, WEEKDAY_SHORT, pluralize, useToday } from './hooks';
 import { CATEGORY_ICON, Icon } from './icons';
 
@@ -26,22 +26,27 @@ export function lifetimeCoinsEarned(qs: Pick<QuestsData, 'completions' | 'goals'
 }
 
 export function StatsPanel() {
-  const qs = useQuests();
+  // Slices, not the whole store: Stats re-renders when a count changes, not when a task is renamed or re-sorted.
+  const dailyCounts = useQuests((s) => s.dailyCounts);
+  const categoryCounts = useQuests((s) => s.categoryCounts);
+  const goals = useQuests((s) => s.goals);
+  const streak = useQuests((s) => s.streak);
+  const completions = useQuests((s) => s.completions);
   const today = useToday();
   const xp = useProgress((s) => s.xp);
   const stars = useProgress((s) => s.stars);
-  const stats = useMemo(() => selectStats(qs), [qs]);
+  const stats = useMemo(() => selectStats({ dailyCounts, categoryCounts, goals, streak }), [dailyCounts, categoryCounts, goals, streak]);
   const coins = useProgress((s) => s.coins);
   const levelRewardedUpTo = useProgress((s) => s.levelRewardedUpTo);
   const coinsSpent = useProgress((s) => s.coinsSpent);
-  const lifetimeCoins = useMemo(() => lifetimeCoinsEarned(qs, { coins, levelRewardedUpTo, coinsSpent }), [qs, coins, levelRewardedUpTo, coinsSpent]);
+  const lifetimeCoins = useMemo(() => lifetimeCoinsEarned({ completions, goals }, { coins, levelRewardedUpTo, coinsSpent }), [completions, goals, coins, levelRewardedUpTo, coinsSpent]);
   const week = useMemo(
     () =>
       Array.from({ length: 7 }, (_, i) => {
         const day = addDays(today, i - 6);
-        return { day, count: tasksCompletedOn(qs, day), wd: WEEKDAY_SHORT[weekdayOf(day)] };
+        return { day, count: dailyCounts[day] ?? 0, wd: WEEKDAY_SHORT[weekdayOf(day)] };
       }),
-    [qs, today]
+    [dailyCounts, today]
   );
   const maxWeek = Math.max(1, ...week.map((d) => d.count));
   const maxCat = Math.max(1, ...TASK_CATEGORIES.map((c) => stats.byCategory[c]));
@@ -104,7 +109,7 @@ export function StatsPanel() {
         </svg>
       </figure>
 
-      <CompletionHeatMap dailyCounts={qs.dailyCounts} today={today} />
+      <CompletionHeatMap dailyCounts={dailyCounts} today={today} />
 
       <h3 className="ql-section">By category</h3>
       <ul className="sx-cats">

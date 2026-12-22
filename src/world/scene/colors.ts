@@ -47,6 +47,7 @@ export function propTint(type: PropType, def: IslandDef, flowers: readonly strin
   const jitter = (t - 0.5) * 0.08;
   switch (type) {
     case 'puff':
+    case 'willow':
     case 'bush':
     case 'berrybush':
     case 'fruit': {
@@ -54,8 +55,17 @@ export function propTint(type: PropType, def: IslandDef, flowers: readonly strin
       return seasonal(out, s, t, false).offsetHSL(0, 0, jitter);
     }
     case 'pine':
+    case 'cypress':
       out.set(pickIn(greens(def), t)).offsetHSL(0, 0, -0.06 + jitter);
       return seasonal(out, s, t, true);
+    case 'fern':
+      out.set(pickIn(greens(def), t)).offsetHSL(0.02, 0.04, -0.03 + jitter);
+      return seasonal(out, s, t, true);
+    case 'parasol':
+      return out.set(pickIn([def.palette.accent, '#ff8fab', '#ffd166', def.palette.accent], t));
+    case 'starbloom':
+      // Tints above 1 mark the golden blooms Star Blossoms plant around the plaza.
+      return t > 1 ? out.set('#ffcf3f') : out.set(pickIn([def.palette.accent, ...flowers, def.palette.accent], t)).offsetHSL(0, 0.08, 0.02);
     case 'palm':
       out.set(pickIn(greens(def), t)).offsetHSL(0, 0.05, jitter);
       return seasonal(out, s, t, true);

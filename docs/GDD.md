@@ -365,11 +365,96 @@ up. It never compares weeks and never mentions what was not done; an empty week 
   the stick's side, with a resting ring as a hint; ~11 % dead zone and an eased response), tap-to-walk on
   ground, WASD/arrows (+Shift run).
   Collisions with props, buildings, placed decor, landmarks, water edge.
-- **Day/night:** real local time drives sky color, sun direction/intensity, ambient light, lamps & window
-  glow at night, fireflies at dusk, stars at night.
+- **Day/night:** real local time drives the sun's direction and colour, the ambient light, the grade (§8.1),
+  lamps, window glow, light pools and halos at night, fireflies at dusk, and the stars and moon path reflected
+  in the sea.
 - **Seasons:** real date (hemisphere setting) drives foliage tint, petals (spring), lush (summer), falling
   leaves (autumn), snow cover + flakes (winter).
 - **Travel:** tap the dock → travel panel (map of unlocked islands) → short boat/fade transition.
+- **Growth:** every island blooms with the stars earned since it was charted (§8.2).
+- **The archipelago:** the player's other islands stand as small silhouettes across the water, in the
+  directions the travel map shows them; the next island still to chart is a pale blank shape in the haze.
+
+### 8.1 Art direction: the Living Chart
+
+**The one idea.** The world is a hand-painted sea chart that has been folded up into a paper diorama. The
+fiction already says new islands are *charted*; the picture says the same thing. Every finished task adds to
+the chart, so the look and the point of the game are one: the more of your real life you tidy, the more of
+the map is inked in, coloured and alive. Everything below follows from "painted chart + cut paper".
+
+**Shape language.**
+- *Cut paper layers.* Ground materials (sea bed, sand, grass, path, plaza, rock) meet at a crisp edge: a thin
+  ink line, a soft shadow on the lower layer, a lit lip on the upper one. Never a blended gradient.
+- *Chart symbols as texture.* Flat colour carries the image; detail is drawn the way a cartographer would:
+  tick marks for grass, stipple for sand, strata lines on rock, ring lines on the plaza, depth bands and
+  contour lines in the sea, small wave glyphs on open water.
+- *Stacked, rounded, top-heavy silhouettes.* Trees are stacks of flattened puffs or tiered skirts; palms bow
+  and droop; nothing is a single primitive. Each island owns a silhouette nobody else has (see the table).
+- *Hard light, few steps.* Light falls in bands (shade, half-light, light, plus a low step for bounce), with
+  the sun three-quarters from the side so every form shows a lit and a shaded face.
+
+**Line and edge.** No outline pass and no inverted hulls. Edges come from three cheap things: the layer edges
+drawn in the ground shader, a soft ink rim in the toon materials (surfaces that turn away from the camera
+lean toward the island's ink), and blob contact shadows that pin every object to the ground. Characters do
+not get the world rim: they keep the character lift and rim of the shading contract, so they always read.
+
+**Colour: every island has an ink.** Shadows are never grey or black. Each island has one *ink* hue; shade,
+rims, contact shadows and the deep sea all lean toward it, at a fixed brightness so nothing is crushed. The
+ink is the complement or neighbour of the island's main colour, so the palette stays two-tone and readable:
+
+| Island | Main | Ink (shade) | Haze | In the air | Signature shapes |
+|---|---|---|---|---|---|
+| Sprout Cove (meadow) | fresh green | harbour blue | mint white | dandelion seeds | cloud trees, fruit trees, dandelion clocks |
+| Blossom Key (orchard) | blossom pink | plum | blush | petals | wind-shaped blossom trees, fallen petals |
+| Pebble Shoals (beach) | sand and aqua | teal | sea-glass | sea spray | bowing palms, striped parasols |
+| Mossy Hollow (forest) | deep green | blue-green | moss mist (thickest) | glowing spores | tiered firs, giant mushrooms, ferns |
+| Lantern Bay (harbour) | cream and navy | navy | pale blue | paper-lantern motes | cypress flames, lantern strings |
+| Frostberry Isle (snow) | white and ice | cobalt | frost | snow | snow-capped firs, snowmen |
+| Ember Mesa (mesa) | terracotta | wine | apricot | embers | hoodoos, cacti, strata |
+| Starfall Atoll (crystal) | lilac | indigo | lavender | rising stardust | star willows, crystals |
+
+**Time of day.** One grade, four moods, all from real local time:
+- *Dawn:* long peach light, the thickest haze of the day, ink at its softest.
+- *Noon:* clear and saturated; cloud shadows drift over land and sea; the least haze.
+- *Dusk:* amber key light against the island's ink; haze warms; windows begin to glow.
+- *Night:* the ink takes over the shade and the haze turns deep blue, but the ground stays readable; lanterns,
+  windows, fires and crystals carry the picture with warm pools on the ground and soft halos in the air, and
+  the sea shows the stars and a broken moon path.
+
+**The sky is in the sea.** The camera looks down, so the sky is never on screen. We paint it where the player
+looks: sun glitter and the moon path on the water, stars reflected in the night sea, cloud shadows crossing
+the ground, haze gathering toward the top of the frame, a soft vignette that keeps the eye on the player.
+
+**Weather moods** are part of an island's identity, not random weather: one drifting particle field per
+island (table above), which the season can override (snow in winter, falling leaves in autumn on the leafy
+islands, petals in spring).
+
+**What we never do.** Pure black or grey shadows. Smooth photo-real gradients or noise that swims. Bloom, lens
+flare, depth of field or any other full-screen pass. Outline hulls. Textures or asset files. A night so dark
+the player cannot see where they are going. Effects that move when "reduce motion" is on (clouds and wind hold
+still). Anything that imitates another game's look.
+
+**How it is built** (so it stays cheap): the grade is a small patch applied to every toon material
+(`src/core/three/toon.ts`), driven by a handful of shared uniforms that `world/scene/Environment.tsx` eases
+once per frame from pure data (`world/atmosphere.ts`). The sea, the ground and the weather are one draw call
+each. The low quality tier keeps the ink and the banded light and drops the extras (cloud shadows, vignette,
+mist, sea glyphs and glitter, ground ticks, halos, neighbour islands, most particles).
+
+### 8.2 Growth: the island keeps score
+
+Each island has a growth level, **Quiet → Sprouting → Budding → Blooming → Flourishing → Radiant**, from the
+stars earned since it was charted (6, 16, 32, 56 and 90 stars past its star cost). Growth is what the world
+gives back for real work, so it is always visible and never taken away:
+
+- **Star blooms** open in drifts along the paths the player walks: 16, 34, 54, 76, then 100. They sway by
+  day and glow softly at night.
+- **Path lanterns** are lit along the way from the third level (2, 4, 6, 8), each with its pool and halo.
+- **Life:** the share of butterflies and fireflies that are out rises with every level.
+- **Golden blooms** ring the plaza: two for every Star Blossom claimed (up to 24).
+
+The level is derived, not stored: it reads the lifetime star high-water mark that Star Blossoms keep, so
+undoing a task never removes a flower, and the places come from the island's seed, so an island always grows
+the same way (`src/world/growth.ts`, pure and unit-tested).
 
 ## 9. Avatar
 
@@ -410,8 +495,9 @@ cheer (on completion), wave (on talk), sit. Reduced motion keeps only the small 
   so adding a task stays two taps. It never covers the joystick, the zoom button or the dock, down to 320 × 568.
   Once per day.
 - **Contextual action button** (Talk / Shop / Travel / Use tool) when near something.
-- **Menu** (top-left button): Wardrobe, Shop, Catalog, Decorate, Star Tree, Travel, Bonus Quests, Stats,
-  Settings. Badges for available unlocks / claimable quests.
+- **Menu** (top-left button), a tidy sheet of two shelves: *Your quests* (Quest Log, Goals, Bonus Quests, Stats)
+  and *Your island* (Star Tree, Shop, Wardrobe, Decorate, Catalog, Travel, Seasons, Settings). Badges for
+  available unlocks / claimable quests.
 - **Toasts** for rewards and undo.
 - **Onboarding** (6 short steps, skippable at every one, replayable from Settings): welcome → name + look → meet the
   guide villager → **brain-dump**: jot down up to three real things, typed dates included, or nothing right now → check
@@ -441,6 +527,90 @@ Accessibility: every control is a real button with a label; focus rings; panels 
 Escape; color is never the only signal (icons + text); reduced motion disables screen shake/confetti bursts
 (replaced by a gentle fade + sparkle); text ≥ 14 px; tap targets ≥ 44 px; respects safe areas.
 
+### 10.1 UI design system: cut paper, stitched seams, ink stamps
+
+The interface is a desk of **cut-paper stickers** laid over the island. Three ideas, used everywhere and nowhere
+else, are the signature:
+
+1. **Die-cut pieces.** Anything that floats (HUD pieces, sheets, toasts, the dock) is paper with a white cut edge
+   (`--edge`) and a **hard shadow cut straight down** (`--e-1..3`: 2 / 3 / 5 px, no blur for small pieces).
+   **Pressing a piece pushes it down onto its shadow** (`translateY(cut)`, shadow to 0): the one press feel of
+   the whole game.
+2. **Stitched seams.** Every divider and section heading is a dashed thread (`--seam`), never a solid rule.
+   A busy button "sews" (walking stitches) instead of spinning; the boot splash sews too.
+3. **Ink stamps.** Whatever marks progress is stamped, slightly crooked: the check-off lands at −7°, its tick is
+   drawn by the stroke, an ink ring spreads out. The app icon is the same stamp rising like a sun behind an island.
+
+**Voice.** No font is downloaded: the stack starts at `ui-rounded` (SF Pro Rounded on iPhone, free and already
+there), then common rounded faces, then the system face. A webfont would cost 30–60 kB per weight plus an offline
+precache entry, for a face iOS already ships. Character comes from weight and setting instead: 900-weight
+display type with tight tracking, uppercase kickers with open tracking (`--track-kicker`), tabular numerals on
+every counter.
+
+**Tokens** (`src/core/ui/theme.css`; every panel uses these, never raw values):
+
+| Group | Tokens |
+|---|---|
+| Colour roles | `--c-bg`, `--c-panel` (paper), `--c-panel-2` (paper in shade), `--c-card` (top sheet), `--c-edge`, `--c-ink`, `--c-ink-soft`, `--c-line` (thread), `--c-cut` / `--c-cut-soft` (shadows), `--c-scrim`, `--c-hud` |
+| Accents | `--c-mint` (primary) with `--c-on-mint`, `--c-mint-deep`, `--c-mint-ink`, `--c-mint-wash`; `--c-peach` / `--c-on-peach`; `--c-lemon` / `--c-on-lemon` / `--c-lemon-wash`; `--c-overdue` / `-wash` / `-ink`; `--cat-*`, `--rarity-*` |
+| Space | `--sp-1..8` = 4 · 8 · 12 · 16 · 20 · 24 · 32 px |
+| Radius | `--r-xs` 8, `--r-sm` 14, `--r-md` 18, `--r-lg` 22, `--r-pill` |
+| Elevation | `--cut-1..3`, `--e-1` (chips), `--e-2` (buttons, tiles, rows), `--e-3` (floating cards, toasts), `--e-sheet` |
+| Type | `--t-display` 26, `--t-title` 22, `--t-head` 18, `--t-body` 16, `--t-label` 14, `--t-micro` 12; inputs are never below 16 px (iOS would zoom) |
+| Motion | `--d-1..5` = 90 (press) · 160 (small moves) · 240 (sheets, list moves) · 380 (stamps) · 560 ms (counters); `--ease-out`, `--ease-in`, `--ease-in-out`; `--spring`, `--spring-soft` (CSS `linear()` springs where supported, cubic-bezier otherwise) |
+| Layout | `--tap` 44 px, `--safe-top/right/bottom/left`, `--kb-inset` (on-screen keyboard) |
+
+**Light.** The paper follows the island's clock, subtly: `<html data-phase="dawn|day|dusk|night">` (set by the UI
+from `useGameClock`) re-tints paper, thread, shadow and scrim only: warmer at dawn and dusk, cooler and deeper
+at night. **Ink never changes**, so contrast holds in every phase; the browser `theme-color` follows the phase.
+
+**States.** Every control has all of: rest; hover (only where a pointer can hover); press (sinks onto its
+shadow); keyboard focus (3 px ink ring, 2 px offset); disabled (50 %, no shadow); busy (`<Button busy>`:
+`aria-busy`, walking stitches, ignores presses). Selected chips are a wash + rim of their colour with ink text,
+never white text on a pastel.
+
+**Motion rules.** Only `transform` and `opacity` animate. List changes use FLIP (rows glide to their new place);
+a checked row stamps, strikes through, then leaves while the list closes up; undo brings it back into place.
+Reduced motion (setting or system) keeps every state change and removes travel: fades instead of slides, no
+springs, no stamp rotation.
+
+**Icons.** One family, drawn for the game (`src/ui/icons.tsx`): 24 px grid, round caps and joins, 2.2 px stroke
+for pictures and 2.8 px for the marks that are pressed most (plus, check, close, menu, chevrons), corners never
+sharper than the stroke. Nothing is borrowed from another product.
+
+**Sheets.** Every panel is the same sheet: bottom-anchored on phones (grab handle, `100dvh`-bounded, safe-area
+padded on all four sides including a landscape notch), a centred dialog from 760 px. The body alone scrolls
+(`overscroll-behavior: contain`, so nothing behind rubber-bands). On phones the header can be **pulled down to
+close**: it follows the finger after 6 px, closes past 30 % of the sheet's height (at most 180 px) or on a flick
+(≥ 0.6 px/ms after 28 px), and springs back otherwise. Close button, Escape and the scrim always do the same.
+With the keyboard up the sheet sits on the keyboard (`--kb-inset` from `visualViewport`; on iPhone the last
+measured keyboard height is applied at focus so the sheet does not jump when the keyboard animates in).
+
+**Quest log.** Tasks start as high as possible: one row of search · sort · filter, the tabs, then the list.
+Category chips are folded behind the filter button (folding them away also clears the filter). On Today the
+player's own tasks come first; bonus quests follow. Sections ("TODAY 4 · Tue, Dec 22", "ANYTIME 6 · no date,
+no rush", done days) are kickers on a seam. Rows are white cards; the checkbox is the stamp. On touch a row
+**swipes right to finish, left to tomorrow** (commits past a third of the row, direction is decided once after
+12 px so vertical scrolling is never hijacked); a one-line hint introduces it once, and the checkbox and the
+"more" menu do the same things for everyone else. Reordering stays on the up/down buttons (accessible, robust
+with long lists), animated by FLIP. Long lists render 30 rows, then 60 more each time the end comes near, and
+rows off screen are skipped by the browser (`content-visibility`), so 1,000 tasks open as fast as 10.
+
+**Quick add.** The field, then one-tap rails that scroll sideways: when (a date read from the words wins, then
+Today / Tomorrow), size, category. A category the words point at ("buy…", "email…") steps to the front with a
+sparkle and a dashed rim; it is offered, never applied. Pressing a chip or Add never takes focus from the field,
+so the keyboard stays up for the next task.
+
+**HUD hierarchy** (loudest first): the wallet (one sticker, coins | stars, split by a seam) and the Next-up card;
+the menu button and the level ring; then status tags (clock, streak, combo, home…) as small quiet paper.
+Only a tag that asks for a tap ("Claim!") is filled.
+
+**Hooks for reward effects** (stable DOM contract; also in CONTRACTS §7): `[data-fx="coins|stars|level|streak"]`
+on the HUD counters (each with `data-value`, a `[data-fx-icon]` to land on and a `[data-fx-number]`),
+`[data-fx="task-check"][data-task-id]` on every check-off control (rows, Next up, onboarding), and
+`[data-fx="next-up"]` on the Next-up card. `src/ui` exports `hudCounterEl`, `hudCounterPoint`, `taskCheckEl`
+and `bumpHudCounter` for code that prefers functions.
+
 ## 11. Juice
 
 - **Task celebration sequence** (~2.2 s, skippable by tap): screen pop (scale 1.04 + spring), confetti burst
@@ -457,6 +627,72 @@ Escape; color is never the only signal (icons + text); reduced motion disables s
 - **Haptics:** `navigator.vibrate` patterns (light tick, success, big success), respecting settings. Light
   ticks on adding a task, ticking a checkbox, the action button and each zoom step.
 
+### 11.1 The reward ladder
+
+Ticking off a real task is the best-feeling thing in the game, and it scales with what was done. Six rungs:
+`tick < pop < burst < big < milestone < spectacle` (`src/juice/ladder/ladder.ts` is the whole table; the
+numbers below are standard intensity, full motion).
+
+| Rung | When | Impact | Payout | Afterglow | Sound and touch |
+| --- | --- | --- | --- | --- | --- |
+| **tick** | a completion that pays nothing | small ring, 4 sparkles | none | faint world sparkle | melody note alone, `tick` |
+| **pop** | small task | 40 ms held beat, screen pop 0.45, ring, local glow, 26 confetti | up to 6 pieces per counter | world burst 0.7, 0.8 s island sparkle | grace note + melody note + soft thump, `success`, music to 75 % for 1.1 s |
+| **burst** | medium task | 60 ms beat, pop 0.8, 48 confetti | up to 9 pieces | burst 1.0, 1.2 s | adds a harmony note, an echo and an airy tail, music to 60 % |
+| **big** | large task | 90 ms beat, pop 1.25, 84 confetti + two corner cannons + rain, warm screen bloom | up to 14 pieces | burst 1.4, 2.2 s | full figure with bass and shimmer, `big`, music to 40 % |
+| **milestone** | level up, bonus quest, gift, Star Tree unlock, home stage | 60 confetti, bloom, card with hero art | reward pieces fly from the card | 1.6 s | fanfare moved into the island's key, music held down while the card shows |
+| **spectacle** | goal built, island charted, home finished | 100 confetti + cannons + 130 rain, bloom | up to 16 pieces | burst 1.5, 3.5 s | fanfare, `big`, music to 30 % |
+
+**The four layers of a completion, in order**
+
+1. **Anticipation** (finger down, before anything is committed): the checkbox sinks to 88 %, a soft "tok"
+   plays, the lightest haptic fires and a few motes are drawn in under the finger; it springs back on release.
+   The sound is scheduled inside the pointer-down handler (target: under 30 ms from touch).
+2. **Impact** (the instant the task is done): a tiny squeeze of the whole screen (the held beat), then the
+   burst from the spot that was pressed: ring, glow, confetti. The sound comes first and is never delayed.
+3. **Payout**: coins, stars and XP fly from that spot to their HUD counters. The counter holds the old
+   number while pieces are in the air, climbs as each lands (a soft climbing tick, the glyph hops), and ends
+   on the exact total. The card counts silently: the pieces landing are the sound of being paid.
+4. **Afterglow**: the avatar cheers, the nearest villager reacts, confetti and coins rise around the
+   avatar in the world, and slow motes drift up across the island for a second or three.
+
+**The day's tune.** Each completion plays the next note of a rising 16-note melody in the pentatonic of the
+key the island's music is in, so combos build a phrase instead of repeating a jingle. Past sixteen it
+riffs on its last bar. The card draws the tune so far as a row of dots at note height, newest popping in.
+Level-up, unlock, gift and drop fanfares are transposed into the same key.
+
+**Variable rewards open with suspense.** A drop, a villager's gift or a Star Blossom keepsake arrives as a
+wrapped box in neutral colours that wobbles faster and faster under a rising trill for about a second,
+then opens in its rarity colour with its own sting. The rarity is never shown before the box opens.
+
+**Rhythm moments** (all read from the completion itself, so undo takes them back; none can be missed):
+*first one today* (a sunrise flourish), *streak milestones* at 3, 7, 14, 21, 30, 50, 75, 100, 150, 200, 250,
+300, 365 days, then every 100 and every year (on the task that grew the streak), and *that was the last
+one for today* when the last due / overdue / pinned task is done: a resolving cadence, a long soft island
+sparkle and a line on the card. Nothing marks a day without tasks, a streak that restarted or a list left open.
+
+**Rules the ladder keeps**
+
+- **Never in the way.** A task card is not modal: it takes no taps (except its small Continue chip) and no
+  focus, leaves after about two seconds, and merges with the next completion. Big cards dim the world and
+  continue on any tap; a tap that lands on the + button, the quest-log button, a checkbox or a toast button
+  under them also does what it was for. Adding and completing stay two taps at every moment.
+- **Undo is exact and quiet.** Pieces in the air stop and fade, the counter drops back to the true number,
+  the completion leaves its card (the card closes if it was the only one), world sparkles settle, and a soft
+  falling note plays. Nothing lands late.
+- **Stacking.** Completions in the same instant share one burst; each still plays its note and pays out.
+  Sounds are voice limited and sit behind a limiter.
+- **Celebration intensity** (Settings): *Calm* (no held beat, bloom, cannons or rain; under half the
+  confetti; still sparkles), *Standard*, *Party* (half as much again, and medium tasks rain a little).
+- **Reduced motion** is a still celebration that is still a reward: no pop, burst, flight or bloom; a soft
+  glow where the task was, a few sparkles that fade in place, the full sound and haptics, and the counters
+  count up on their own.
+- **Photosensitivity.** No effect flashes more than three times a second however fast tasks are ticked
+  (`src/juice/fx/flashGuard.ts`): screen-wide blooms are at least 0.8 s apart, never brighter than 14 %
+  warm white, and fade in and out rather than switching; local glows are at least 0.34 s apart and small.
+- **Budget.** One canvas and one fixed pool of 360 particles for everything on screen (one sprite atlas,
+  no allocation while running, no React commits per frame, the loop stops when the pool is empty); in the
+  world, three instanced meshes that draw nothing when idle. A celebration asks for at most 300 pieces.
+
 ## 12. Tech
 
 TypeScript, Vite, React 19, react-three-fiber 9 (MeshToonMaterial, shared gradient), drei (sparingly),
@@ -464,7 +700,8 @@ Zustand 5, IndexedDB saves (+ localStorage fallback) with JSON export/import and
 installable offline PWA (vite-plugin-pwa), mobile-first touch + keyboard/mouse. No backend.
 
 **Performance budget (mid-range phone, 60 fps):** < 150 draw calls (instancing for vegetation), no real-time
-shadows (blob shadows), DPR capped at 1.75 (auto quality drops to 1 if frame time > 20 ms), toon materials
+shadows (blob shadows), no full-screen post passes (the grade lives in the materials, §8.1), shaders compiled
+when a place is mounted (behind the travel transition) rather than on first sight, DPR capped at 1.75 (auto quality drops to 1 if frame time > 20 ms), toon materials
 cached, no per-frame React state updates (mutable refs + `useFrame`), geometry cached and shared.
 
 ## 13. Content targets

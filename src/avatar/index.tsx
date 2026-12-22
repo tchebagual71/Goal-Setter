@@ -16,3 +16,8 @@ export const WardrobePanel = lazyComponent(() => import('./WardrobePanel').then(
 export const ItemThumb = lazyComponent(() => import('./thumbs').then((m) => m.ItemThumb));
 export { patternMaterial } from './patterns';
 export { SKIN_TONES, HAIR_COLORS, EYE_COLORS, HAIR_LABELS, DEFAULT_LOOK } from './looks';
+// Modelling helpers (lofts, swept tubes, smooth blobs, cached primitives) for the other character modules.
+export * as sculpt from './sculpt';
+export { G as primitives, alignY } from './geo';
+export { canUseWebGL } from './webgl';
+export { studioLights } from './studio';

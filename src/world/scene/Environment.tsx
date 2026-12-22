@@ -1,17 +1,22 @@
-/** Lighting, sky tint, water glints & stars, fireflies and seasonal particles. All driven by the game clock. */
+/** Lighting and the world grade, fireflies and the weather mood. All driven by the game clock. */
 import { useFrame, useThree } from '@react-three/fiber';
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { mulberry32 } from '../../core/rng';
 import { getSettings } from '../../core/settings';
-import { toonMaterial, toonUniforms } from '../../core/three/toon';
-import type { IslandId, Season } from '../../core/types';
+import { noRaycast } from '../../core/three/decals';
+import { gradeUniforms, toonMaterial, toonUniforms, type ToonShaderPatch } from '../../core/three/toon';
+import type { IslandId } from '../../core/types';
+import { ATMOSPHERES, gradeFor, moodFor, twilight } from '../atmosphere';
 import { dampFactor } from '../camera';
 import { getClock, useGameClock } from '../clock';
 import { getIslandData } from '../gen/island';
 import { terrainHeight } from '../gen/shape';
 import { lerpHex, lightingAt, type LightingState } from '../lighting';
 import { useWorld, worldRuntime } from '../store';
+import { lifeShare } from '../growth';
+import { useGrowthLevel } from './growthHooks';
+import { groundUniforms, waterUniforms } from './materials';
 
 /* ---------------- lights ---------------- */
 
@@ -36,6 +41,9 @@ function indoorLighting(out: LightingState): LightingState {
 /** Ambient floor added to characters at deep night, as a fraction of their own colour. */
 const CHARACTER_NIGHT_LIFT = 0.24;
 
+/** Drift of the cloud shadows, in pattern units per second. */
+const CLOUD_WIND = [0.021, 0.012] as const;
+
 export function Lights() {
   const hemi = useRef<THREE.HemisphereLight>(null);
   const sun = useRef<THREE.DirectionalLight>(null);
@@ -52,45 +60,85 @@ export function Lights() {
       gSky: new THREE.Color(),
       gGround: new THREE.Color(),
       gSun: new THREE.Color(),
-      gBg: new THREE.Color()
+      gBg: new THREE.Color(),
+      gHaze: new THREE.Color(),
+      gGlint: new THREE.Color()
     }),
     []
   );
+  /** The grade the shaders are easing toward (plain numbers: ink rgb, levels, haze, mist, cloud, vignette). */
+  const grade = useRef({ ink: [1, 1, 1], lo: 0.5, hi: 0.9, amount: 0, rim: 0, haze: 0, mist: 0, cloud: 0, vignette: 0, glitter: 0, stars: 0, path: 0 });
   const timer = useRef(0);
   const first = useRef(true);
   const indoors = useRef(false);
+  const island = useRef('');
 
   useEffect(() => {
     scene.add(target);
     scene.background = cols.bg;
+    // The grade belongs to this scene only: other renderers that share the toon materials stay ungraded.
+    const before = scene.onBeforeRender;
+    const after = scene.onAfterRender;
+    scene.onBeforeRender = () => {
+      gradeUniforms.uTdOn.value = 1;
+    };
+    scene.onAfterRender = () => {
+      gradeUniforms.uTdOn.value = 0;
+    };
     return () => {
       scene.remove(target);
       if (scene.background === cols.bg) scene.background = null;
+      scene.onBeforeRender = before;
+      scene.onAfterRender = after;
+      gradeUniforms.uTdOn.value = 0;
     };
   }, [scene, target, cols]);
 
   useFrame((state, dt) => {
     timer.current -= dt;
-    const inside = useWorld.getState().location === 'home';
+    const world = useWorld.getState();
+    const inside = world.location === 'home';
+    const settings = getSettings();
+    const reduced = settings.reducedMotion;
     // Shared shader clock and levels (foliage sway, critters, character night floor): one write per frame.
     toonUniforms.uTime.value = state.clock.elapsedTime;
-    toonUniforms.uSway.value = getSettings().reducedMotion ? 0 : 1;
+    toonUniforms.uSway.value = reduced ? 0 : 1;
     toonUniforms.uCharLift.value = worldRuntime.night * (inside ? 0.06 : CHARACTER_NIGHT_LIFT);
-    if (inside !== indoors.current) {
-      // Stepping through the door: switch the light at once (the door fade covers it).
+    if (inside !== indoors.current || world.currentIsland !== island.current) {
+      // Stepping through the door or landing on another island: switch at once (the fade covers it).
       indoors.current = inside;
+      island.current = world.currentIsland;
       timer.current = 0;
       first.current = true;
     }
     if (timer.current <= 0) {
       timer.current = 1;
-      const next = lightingAt(getClock().hour);
+      const hour = getClock().hour;
+      const next = lightingAt(hour);
       goal.current = inside ? indoorLighting(next) : next;
       const g2 = goal.current;
       cols.gSky.set(g2.hemiSky);
       cols.gGround.set(g2.hemiGround);
       cols.gSun.set(g2.sunColor);
       cols.gBg.set(g2.sky);
+      const detail = settings.quality === 'low' ? 0 : 1;
+      const gr = gradeFor(ATMOSPHERES[getIslandData(world.currentIsland).def.biome], g2, { dusk: hour >= 12, indoors: inside, detail });
+      const t = grade.current;
+      t.ink = gr.ink;
+      t.lo = gr.inkLo;
+      t.hi = gr.inkHi;
+      t.amount = gr.inkAmount;
+      t.rim = gr.rim;
+      t.haze = gr.haze;
+      t.mist = gr.mist;
+      t.cloud = gr.cloud;
+      t.vignette = gr.vignette;
+      cols.gHaze.set(gr.hazeColor);
+      // The glitter path lies under the sun (to the east in the morning) or the moon; none indoors or on low.
+      t.glitter = detail * (0.55 + 0.45 * twilight(g2.night));
+      t.stars = detail * Math.max(0, (g2.night - 0.5) / 0.5);
+      t.path = g2.sunDir[0] * 11;
+      cols.gGlint.set(lerpHex('#fff2c4', '#dfe8ff', Math.min(1, g2.night * 1.4)));
     }
     const g = goal.current;
     const k = first.current ? 1 : dampFactor(1.2, dt);
@@ -113,6 +161,47 @@ export function Lights() {
       target.position.set(worldRuntime.camX, 0, worldRuntime.camZ);
       s.position.set(worldRuntime.camX + g.sunDir[0] * 40, g.sunDir[1] * 40, worldRuntime.camZ + g.sunDir[2] * 40);
     }
+    // The grade: eased like the lights, written straight into the shared uniforms (no allocation).
+    const t = grade.current;
+    const ink = gradeUniforms.uTdInk.value;
+    ink.x += (t.ink[0] - ink.x) * k;
+    ink.y += (t.ink[1] - ink.y) * k;
+    ink.z += (t.ink[2] - ink.z) * k;
+    const lv = gradeUniforms.uTdInkLevels.value;
+    lv.x += (t.lo - lv.x) * k;
+    lv.y += (t.hi - lv.y) * k;
+    lv.z += (t.amount - lv.z) * k;
+    lv.w += (t.rim - lv.w) * k;
+    const hz = gradeUniforms.uTdHaze.value;
+    // Haze starts just beyond the point the camera looks at and is complete one more camera distance out, so
+    // the close view melts into the distance while the far view stays crisp as a map.
+    const d = worldRuntime.camDist;
+    hz.x = d * 1.05 + 2;
+    hz.y = 1 / (d * 0.9 + 6);
+    hz.z += (t.haze - hz.z) * k;
+    hz.w += (t.mist - hz.w) * k;
+    gradeUniforms.uTdHazeColor.value.lerp(cols.gHaze, k);
+    const cl = gradeUniforms.uTdCloud.value;
+    if (!reduced) {
+      const step = Math.min(dt, 0.1);
+      cl.x += CLOUD_WIND[0] * step;
+      cl.y += CLOUD_WIND[1] * step;
+    }
+    cl.z += (t.cloud - cl.z) * k;
+    cl.w = 0.19;
+    const vg = gradeUniforms.uTdVig.value;
+    vg.x += (t.vignette - vg.x) * k;
+    const view = waterUniforms.uSeaView.value;
+    view.x = worldRuntime.camX;
+    view.y = worldRuntime.camZ;
+    view.z += (t.path - view.z) * k;
+    view.w = worldRuntime.night;
+    const fx = waterUniforms.uSeaFx.value;
+    fx.x = settings.quality === 'low' ? 0 : 1;
+    fx.y += (t.glitter - fx.y) * k;
+    fx.z += (t.stars - fx.z) * k;
+    waterUniforms.uSeaGlint.value.lerp(cols.gGlint, k);
+    groundUniforms.uGround.value.x = fx.x;
   });
 
   return (
@@ -123,78 +212,15 @@ export function Lights() {
   );
 }
 
-/* ---------------- water glints & stars ---------------- */
-
-const starGeo = new THREE.OctahedronGeometry(0.09, 0).scale(1, 0.4, 1);
-const glintGeo = new THREE.CircleGeometry(0.5, 12).rotateX(-Math.PI / 2);
 const _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
 const _p = new THREE.Vector3();
 const _s = new THREE.Vector3();
 
-export function WaterSparkles() {
-  const stars = useRef<THREE.InstancedMesh>(null);
-  const glints = useRef<THREE.InstancedMesh>(null);
-  const starPos = useMemo(() => {
-    const rng = mulberry32(77);
-    const out: { x: number; z: number; ph: number }[] = [];
-    for (let i = 0; i < 70; i++) {
-      const a = rng() * Math.PI * 2;
-      const r = 24 + rng() * 40;
-      out.push({ x: Math.cos(a) * r, z: Math.sin(a) * r, ph: rng() * 10 });
-    }
-    return out;
-  }, []);
-  const moonMode = useRef<boolean | null>(null);
-  useFrame((state) => {
-    const t = state.clock.elapsedTime;
-    const night = worldRuntime.night;
-    const st = stars.current;
-    if (st) {
-      const vis = Math.max(0, (night - 0.4) / 0.6);
-      st.visible = vis > 0.01;
-      if (st.visible) {
-        starPos.forEach((p, i) => {
-          const tw = 0.6 + 0.4 * Math.sin(t * 2.2 + p.ph);
-          _p.set(p.x, 0.09, p.z);
-          _s.setScalar(vis * tw * 1.6);
-          _m.compose(_p, _q.identity(), _s);
-          st.setMatrixAt(i, _m);
-        });
-        st.instanceMatrix.needsUpdate = true;
-      }
-    }
-    const gl = glints.current;
-    if (gl) {
-      const moon = night > 0.5;
-      if (moon !== moonMode.current) {
-        moonMode.current = moon;
-        gl.material = moon
-          ? toonMaterial('#dfe8ff', { emissive: '#dfe8ff', emissiveIntensity: 0.9, opacity: 0.75 })
-          : toonMaterial('#fff4cf', { emissive: '#fff1c0', emissiveIntensity: 0.8, opacity: 0.7 });
-      }
-      for (let i = 0; i < 7; i++) {
-        const shimmer = 0.6 + 0.4 * Math.sin(t * 1.8 + i * 1.7);
-        _p.set(worldRuntime.camX + Math.sin(t * 0.7 + i) * 0.4 + (i % 2 ? 0.6 : -0.6), 0.08, worldRuntime.camZ - 17 - i * 1.3);
-        _s.set((2.4 - i * 0.22) * shimmer, 1, 0.22);
-        _m.compose(_p, _q.identity(), _s);
-        gl.setMatrixAt(i, _m);
-      }
-      gl.instanceMatrix.needsUpdate = true;
-    }
-  });
-  return (
-    <>
-      <instancedMesh ref={stars} args={[starGeo, toonMaterial('#ffffff', { emissive: '#fffbe0', emissiveIntensity: 1.1 }), starPos.length]} frustumCulled={false} />
-      <instancedMesh ref={glints} args={[glintGeo, toonMaterial('#fff4cf', { opacity: 0.7 }), 7]} frustumCulled={false} renderOrder={3} />
-    </>
-  );
-}
-
 /* ---------------- fireflies ---------------- */
 
 const flyGeo = new THREE.IcosahedronGeometry(0.07, 0);
-const MAX_FLIES = 36;
+const MAX_FLIES = 44;
 
 export function Fireflies({ islandId }: { islandId: IslandId }) {
   const ref = useRef<THREE.InstancedMesh>(null);
@@ -211,6 +237,7 @@ export function Fireflies({ islandId }: { islandId: IslandId }) {
     });
   }, [data]);
   const allowed = !data.rules.alwaysSnow && season !== 'winter';
+  const life = lifeShare(useGrowthLevel(islandId));
   useFrame((state) => {
     const m = ref.current;
     if (!m) return;
@@ -220,7 +247,7 @@ export function Fireflies({ islandId }: { islandId: IslandId }) {
     // Reduced motion: the fireflies hang almost still and glow steadily instead of drifting and blinking.
     const reduced = getSettings().reducedMotion;
     const t = state.clock.elapsedTime * (reduced ? 0.12 : 1);
-    const count = Math.max(6, Math.round(MAX_FLIES * worldRuntime.particleScale * (reduced ? 0.5 : 1)));
+    const count = Math.max(6, Math.round(MAX_FLIES * life * worldRuntime.particleScale * (reduced ? 0.5 : 1)));
     m.count = count;
     for (let i = 0; i < count; i++) {
       const f = flies[i];
@@ -236,78 +263,121 @@ export function Fireflies({ islandId }: { islandId: IslandId }) {
   return <instancedMesh ref={ref} args={[flyGeo, toonMaterial('#f6ff9e', { emissive: '#e8ff6a', emissiveIntensity: 1.2 }), MAX_FLIES]} frustumCulled={false} />;
 }
 
-/* ---------------- seasonal particles ---------------- */
+/* ---------------- weather mood ---------------- */
 
-type ParticleKind = 'petal' | 'leaf' | 'snow' | 'pollen';
-const PARTICLE_GEO: Record<ParticleKind, THREE.BufferGeometry> = {
-  petal: new THREE.BoxGeometry(0.16, 0.02, 0.11),
-  leaf: new THREE.BoxGeometry(0.2, 0.02, 0.13),
-  snow: new THREE.IcosahedronGeometry(0.06, 0),
-  pollen: new THREE.IcosahedronGeometry(0.035, 0)
-};
-const PARTICLE_COLORS: Record<ParticleKind, string[]> = {
-  petal: ['#ffc2d6', '#ffd6e4', '#ffffff', '#f9a8c8'],
-  leaf: ['#e9a23b', '#e2703a', '#d9534f', '#f2c14e'],
-  snow: ['#ffffff', '#f2f7ff'],
-  pollen: ['#fffbe0', '#ffffff']
-};
-const MAX_PARTICLES = 110;
+const MAX_MOTES = 120;
+/** The box of air (metres) the motes live in; it wraps around the camera so the air is never empty. */
+const MOOD_BOX = [34, 11, 28] as const;
 
-function particleKind(season: Season, alwaysSnow: boolean): ParticleKind {
-  if (alwaysSnow) return 'snow';
-  return season === 'spring' ? 'petal' : season === 'autumn' ? 'leaf' : season === 'winter' ? 'snow' : 'pollen';
+/**
+ * uMoodA = (fall m/s, drift m/s, wobble m, spin), uMoodB = (size, glow, flatness 0..1, visibility),
+ * uMoodView = (camera x, camera z, mood clock, 0).
+ */
+const moodUniforms = {
+  uMoodA: { value: new THREE.Vector4(0.4, 0.4, 0.8, 0) },
+  uMoodB: { value: new THREE.Vector4(1, 0, 0, 1) },
+  uMoodView: { value: new THREE.Vector4(0, 0, 0, 0) }
+};
+
+/**
+ * Every mote is placed by the vertex shader from one per-instance seed: it falls (or rises), drifts with the
+ * wind, wobbles and tumbles inside a box that follows the camera, and shrinks to nothing at the top and bottom
+ * so nothing pops. No per-frame CPU work at all.
+ */
+const MOOD_PATCH: ToonShaderPatch = {
+  key: 'mood',
+  apply(shader) {
+    for (const [name, u] of Object.entries(moodUniforms)) shader.uniforms[name] = u;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform vec4 uMoodA;
+        uniform vec4 uMoodB;
+        uniform vec4 uMoodView;
+        attribute vec4 aSeed;
+        vec3 moodCenter() {
+          vec3 box = vec3(${MOOD_BOX[0].toFixed(1)}, ${MOOD_BOX[1].toFixed(1)}, ${MOOD_BOX[2].toFixed(1)});
+          float t = uMoodView.z;
+          float y = mod(aSeed.y * box.y - uMoodA.x * t * (0.6 + 0.8 * aSeed.w), box.y);
+          vec2 xz = aSeed.xz * box.xz + uMoodA.y * t * vec2(1.0, 0.35);
+          vec2 rel = mod(xz - uMoodView.xy, box.xz) - box.xz * 0.5;
+          float ph = aSeed.w * 40.0;
+          return vec3(uMoodView.x + rel.x + sin(t * 0.6 + ph) * uMoodA.z, y, uMoodView.y + rel.y - 3.0 + cos(t * 0.5 + ph) * uMoodA.z * 0.5);
+        }`
+      )
+      .replace(
+        '#include <beginnormal_vertex>',
+        `float mAng = uMoodView.z * uMoodA.w * (aSeed.w - 0.5) * 2.0 + aSeed.w * 30.0;
+        float mC = cos(mAng);
+        float mS = sin(mAng);
+        float mC2 = cos(mAng * 0.7 + 1.0);
+        float mS2 = sin(mAng * 0.7 + 1.0);
+        vec3 objectNormal = vec3(normal.x * mC + normal.z * mS, normal.y, normal.z * mC - normal.x * mS);
+        objectNormal = vec3(objectNormal.x, objectNormal.y * mC2 - objectNormal.z * mS2, objectNormal.z * mC2 + objectNormal.y * mS2);`
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `vec3 mCenter = moodCenter();
+        float mFade = smoothstep(0.0, 0.9, mCenter.y) * (1.0 - smoothstep(${(MOOD_BOX[1] - 1.5).toFixed(1)}, ${MOOD_BOX[1].toFixed(1)}, mCenter.y));
+        vec3 mLocal = position * vec3(1.0, mix(1.0, 0.14, uMoodB.z), mix(1.0, 0.72, uMoodB.z)) * uMoodB.x * uMoodB.w * mFade * (0.7 + 0.6 * aSeed.x);
+        mLocal = vec3(mLocal.x * mC + mLocal.z * mS, mLocal.y, mLocal.z * mC - mLocal.x * mS);
+        mLocal = vec3(mLocal.x, mLocal.y * mC2 - mLocal.z * mS2, mLocal.z * mC2 + mLocal.y * mS2);
+        vec3 transformed = mCenter + mLocal;`
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform vec4 uMoodB;')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * uMoodB.y;');
+  }
+};
+
+let moteGeo: THREE.InstancedBufferGeometry | null = null;
+/** An octahedron mote (flattened into a petal by the shader) with a random seed per instance. */
+function moteGeometry(): THREE.InstancedBufferGeometry {
+  if (moteGeo) return moteGeo;
+  const base = new THREE.OctahedronGeometry(0.085, 0);
+  const g = new THREE.InstancedBufferGeometry();
+  g.setAttribute('position', base.getAttribute('position'));
+  g.setAttribute('normal', base.getAttribute('normal'));
+  const rng = mulberry32(4242);
+  const seeds = new Float32Array(MAX_MOTES * 4);
+  for (let i = 0; i < seeds.length; i++) seeds[i] = rng();
+  g.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds, 4));
+  moteGeo = g;
+  return g;
 }
 
-export function SeasonParticles({ islandId }: { islandId: IslandId }) {
+const moodMat = () => toonMaterial('#ffffff', { shader: MOOD_PATCH });
+
+/**
+ * What drifts in the island's air: seeds, petals, sea spray, spores, floating lantern lights, snow, embers,
+ * stardust, or the season's leaves and snow (see `moodFor`). One instanced draw call.
+ */
+export function MoodParticles({ islandId }: { islandId: IslandId }) {
   const season = useGameClock().season;
-  const data = getIslandData(islandId);
-  const kind = particleKind(season, data.rules.alwaysSnow);
+  const biome = getIslandData(islandId).def.biome;
+  const mood = moodFor(biome, season);
   const ref = useRef<THREE.InstancedMesh>(null);
-  const parts = useMemo(() => {
-    const rng = mulberry32(4242);
-    return Array.from({ length: MAX_PARTICLES }, () => ({
-      x: (rng() - 0.5) * 34,
-      y: rng() * 11,
-      z: (rng() - 0.6) * 28,
-      ph: rng() * 10,
-      fall: 0.4 + rng() * 0.5,
-      spin: (rng() - 0.5) * 4
-    }));
-  }, []);
+  const clock = useRef(0);
   useLayoutEffect(() => {
     const m = ref.current;
     if (!m) return;
-    const cols = PARTICLE_COLORS[kind];
     const c = new THREE.Color();
-    for (let i = 0; i < MAX_PARTICLES; i++) m.setColorAt(i, c.set(cols[i % cols.length]));
+    for (let i = 0; i < MAX_MOTES; i++) m.setColorAt(i, c.set(mood.colors[i % mood.colors.length]));
     if (m.instanceColor) m.instanceColor.needsUpdate = true;
-  }, [kind]);
-  const euler = useMemo(() => new THREE.Euler(), []);
-  useFrame((state, dt) => {
+    moodUniforms.uMoodA.value.set(mood.fall, mood.drift, mood.wobble, mood.spin);
+    moodUniforms.uMoodB.value.set(mood.size, mood.glow, mood.shape === 'flake' ? 1 : 0, 1);
+  }, [mood]);
+  useFrame((_, dt) => {
     const m = ref.current;
     if (!m) return;
-    const t = state.clock.elapsedTime;
     const reduced = getSettings().reducedMotion;
-    const base = kind === 'pollen' ? 0.3 : kind === 'snow' ? 1 : 0.6;
-    const count = Math.round(MAX_PARTICLES * base * worldRuntime.particleScale * (reduced ? 0.35 : 1));
-    m.count = count;
-    const fallMul = kind === 'snow' ? 1 : kind === 'pollen' ? 0.15 : 0.7;
-    const step = Math.min(dt, 0.1);
-    for (let i = 0; i < count; i++) {
-      const p = parts[i];
-      p.y -= p.fall * fallMul * step;
-      if (p.y < 0) p.y += 11;
-      const x = worldRuntime.camX + p.x + Math.sin(t * 0.6 + p.ph) * 0.8;
-      const z = worldRuntime.camZ + p.z + Math.cos(t * 0.5 + p.ph) * 0.4;
-      _p.set(x, p.y, z);
-      euler.set(t * p.spin * 0.6, t * p.spin, t * p.spin * 0.4);
-      _q.setFromEuler(euler);
-      _s.setScalar(1);
-      _m.compose(_p, _q, _s);
-      m.setMatrixAt(i, _m);
-    }
-    m.instanceMatrix.needsUpdate = true;
+    // Reduced motion: far fewer motes, almost hanging in the air.
+    clock.current += Math.min(dt, 0.1) * (reduced ? 0.12 : 1);
+    const vis = mood.nightOnly > 0 ? Math.min(1, Math.max(0, (worldRuntime.night - 0.3) / 0.4)) : 1;
+    m.count = vis > 0.01 ? Math.round(MAX_MOTES * mood.density * worldRuntime.particleScale * (reduced ? 0.35 : 1)) : 0;
+    moodUniforms.uMoodB.value.w = vis;
+    moodUniforms.uMoodView.value.set(worldRuntime.camX, worldRuntime.camZ, clock.current, 0);
   });
-  const mat = kind === 'snow' || kind === 'pollen' ? toonMaterial('#ffffff', { emissive: '#ffffff', emissiveIntensity: 0.35 }) : toonMaterial('#ffffff');
-  return <instancedMesh key={kind} ref={ref} args={[PARTICLE_GEO[kind], mat, MAX_PARTICLES]} frustumCulled={false} />;
+  return <instancedMesh ref={ref} args={[moteGeometry(), moodMat(), MAX_MOTES]} frustumCulled={false} raycast={noRaycast} name="mood" />;
 }

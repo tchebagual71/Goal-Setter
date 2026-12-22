@@ -51,12 +51,10 @@ function KeeperFace() {
 
 function ShopCard({ item, isNew = false }: { item: ItemDef; isNew?: boolean }) {
   const buy = useProgress((s) => s.buy);
-  const coins = useProgress((s) => s.coins);
-  const stars = useProgress((s) => s.stars);
-  const claimed = useProgress((s) => s.claimedUnlocks);
   const count = useProgress((s) => s.inventory[item.id] ?? 0);
   const placedCount = useProgress((s) => s.placed.filter((p) => p.itemId === item.id).length);
-  const blocker = useMemo(() => buyBlocker(item.id), [item.id, coins, stars, claimed, count]);
+  // Selected from the store, so the card follows coins, stars, unlocks and how many are owned.
+  const blocker = useProgress(() => buyBlocker(item.id));
   const owned = count + placedCount;
   const rarityCls = item.rarity === 'rare' || item.rarity === 'epic' || item.rarity === 'legendary' ? ` pg-card--${item.rarity}` : '';
   return (

@@ -39,3 +39,14 @@ export { WorldEffects } from './world/WorldEffects';
 export { triggerWorldBurst } from './world/fxRuntime';
 export { useCelebration, dismissCelebration } from './celebration/store';
 export { initJuice } from './init';
+
+/* Reward ladder (GDD §11.1): what other modules can hook into. */
+/** HUD counters that juice counts for you (holds the number while pieces fly, climbs as they land). */
+export { useHudCounter } from './fx/hudCounter';
+/** Press feel for a check-off control, if the ui wants to drive it itself (juice already listens by test id). */
+export { pressFeel, releaseFeel } from './fx/press';
+/** Celebration intensity: the setting, a ready-made settings control, and the pieces to build another. */
+export { CelebrationIntensityControl, CELEBRATION_INTENSITY_OPTIONS, useCelebrationIntensity } from './celebration/IntensityControl';
+export { setCelebrationIntensity } from './prefs';
+export type { CelebrationIntensity, Rung } from './ladder/ladder';
+export { STREAK_MILESTONES, isStreakMilestone } from './ladder/moments';

@@ -1,21 +1,40 @@
-/** Low-poly faceted terrain mesh + water/foam geometry for an island. */
+/** Low-poly faceted terrain mesh + sea geometry for an island. */
 import * as THREE from 'three';
 import type { IslandData } from '../gen/island';
 import { smoothstep } from '../gen/noise';
-import { baseHeight, innerAt, SEA_FLOOR, segDist, terrainHeight, waterlineAt } from '../gen/shape';
+import { baseHeight, innerAt, SEA_FLOOR, segDist, waterlineAt } from '../gen/shape';
 import { splitByField, type Field, type Tri } from './edgeSplit';
 
 const STEP = 1.15;
 const PATH_HALF_WIDTH = 0.78;
 /** Sand reaches up the shore slope to this height. */
 const BEACH_TOP = 0.75;
-const PLAZA_R = 4.3;
+export const PLAZA_R = 4.3;
 const PLAZA_RING_STEP = 1.3;
 /** Radii where the plaza paving changes tone. */
 const PLAZA_RINGS = [1.3, 2.6, 3.9];
 
+/** Face kinds written to the `aMat` attribute (read by the ground shader, materials.ts). */
+export const GROUND_GRASS = 0;
+export const GROUND_SAND = 1;
+export const GROUND_PATH = 2;
+export const GROUND_PLAZA = 3;
+export const GROUND_ROCK = 4;
+export const GROUND_SEABED = 5;
+/** `aField` distances are clamped to ± this many metres. */
+const FIELD_REACH = 3;
+
 const c = new THREE.Color();
 const tmp = new THREE.Color();
+
+/** The island's three sea tones (shallow, mid, deep) and its wet-sand / sea-bed tones, from its palette. */
+export function seaTones(data: IslandData): { shallow: THREE.Color; mid: THREE.Color; deep: THREE.Color; sand: THREE.Color; bed: THREE.Color } {
+  const pal = data.def.palette;
+  const mid = new THREE.Color(pal.water);
+  const shallow = new THREE.Color(pal.water).lerp(tmp.set('#e2fff6'), 0.62);
+  const deep = new THREE.Color(pal.water).offsetHSL(0.04, 0.08, -0.2);
+  return { shallow, mid, deep, sand: new THREE.Color(pal.sand), bed: new THREE.Color(pal.water).offsetHSL(0.01, 0, -0.1) };
+}
 
 export function buildTerrain(data: IslandData, snowy: boolean): THREE.BufferGeometry {
   const pal = data.def.palette;
@@ -41,8 +60,9 @@ export function buildTerrain(data: IslandData, snowy: boolean): THREE.BufferGeom
     }
   }
 
-  const grass = new THREE.Color(pal.grass);
-  const grassAlt = new THREE.Color(pal.grassAlt);
+  // Ground tones are the palette's, a touch deeper and richer, so props, flowers and characters stand out on them.
+  const grass = new THREE.Color(pal.grass).offsetHSL(0, 0.06, -0.035);
+  const grassAlt = new THREE.Color(pal.grassAlt).offsetHSL(0, 0.06, -0.045);
   const sand = new THREE.Color(pal.sand);
   const rock = new THREE.Color(pal.rock);
   const deep = new THREE.Color(pal.water).multiplyScalar(0.55);
@@ -54,6 +74,9 @@ export function buildTerrain(data: IslandData, snowy: boolean): THREE.BufferGeom
 
   const pos: number[] = [];
   const col: number[] = [];
+  /** Per vertex: what the face is (GROUND_*), and signed metres to the sand line, path edge and plaza rim. */
+  const mat: number[] = [];
+  const field: number[] = [];
   const deepLimit = SEA_FLOOR + 0.05;
   const plaza = data.layout.plaza;
 
@@ -70,6 +93,12 @@ export function buildTerrain(data: IslandData, snowy: boolean): THREE.BufferGeom
   const pond = data.pond;
   const fields: Field[] = [shoreField, (x, z) => plazaDist(x, z) - PLAZA_R, ...PLAZA_RINGS.map((r): Field => (x, z) => plazaDist(x, z) - r), pathField];
   if (pond) fields.push((x, z) => Math.hypot(x - pond.x, z - pond.z) - pond.r - 0.7);
+  /** Sand of the beach or of the pond rim (negative inside), clamped: the shader only needs it near the edge. */
+  const sandField = (x: number, z: number): number => {
+    const f = pond ? Math.min(shoreField(x, z), Math.hypot(x - pond.x, z - pond.z) - pond.r - 0.7) : shoreField(x, z);
+    return Math.max(-FIELD_REACH, Math.min(FIELD_REACH, f));
+  };
+  const clampField = (v: number): number => Math.max(-FIELD_REACH, Math.min(FIELD_REACH, v));
   /** Farther than this from a boundary (at the centroid) a face cannot touch it. */
   const REACH = 2.6;
 
@@ -88,31 +117,41 @@ export function buildTerrain(data: IslandData, snowy: boolean): THREE.BufferGeom
     for (const t of parts) {
       const cx = (t[0] + t[3] + t[6]) / 3;
       const cz = (t[2] + t[5] + t[8]) / 3;
+      let m: number;
       if (h < -0.04) {
+        m = GROUND_SEABED;
         c.copy(sand).lerp(deep, smoothstep(-0.05, -2.0, h));
       } else if (slope > 0.62) {
+        m = GROUND_ROCK;
         c.copy(rock).offsetHSL(0, 0, (patch(fx * 3, fz * 3) - 0.5) * 0.08);
       } else if (shoreField(cx, cz) < 0 || (pond !== null && Math.hypot(cx - pond.x, cz - pond.z) - pond.r < 0.7)) {
-        c.copy(sand).offsetHSL(0, 0, (patch(fx * 4, fz * 4) - 0.5) * 0.05);
+        m = GROUND_SAND;
+        c.copy(sand).offsetHSL(0, 0, (patch(fx * 4, fz * 4) - 0.5) * 0.03);
         if (snowy) c.lerp(snow, 0.45);
       } else {
         const pd = plazaDist(cx, cz);
         if (pd < PLAZA_R) {
+          m = GROUND_PLAZA;
           c.copy(Math.floor(pd / PLAZA_RING_STEP) % 2 === 0 ? paving : pavingAlt);
           if (snowy) c.lerp(snow, 0.35);
         } else if (pathField(cx, cz) < 0) {
+          m = GROUND_PATH;
           c.copy(path);
           if (snowy) c.lerp(snow, 0.4);
         } else {
-          // Grass tone comes from the uncut face, so a cut never shows as a seam inside the meadow.
+          // Grass tone comes from the uncut face, so a cut never shows as a seam inside the meadow. The large
+          // painted tone shapes are drawn by the ground shader; here the faces only differ by a breath.
+          m = GROUND_GRASS;
           const p = patch(fx, fz);
-          c.copy(p > 0.55 ? grassAlt : grass).lerp(grassAlt, smoothstep(0.45, 0.65, p) * 0.5);
-          c.offsetHSL(0, 0, (jitter(fx * 2.3, fz * 2.3) - 0.5) * 0.025);
+          c.copy(grass).lerp(grassAlt, smoothstep(0.35, 0.7, p) * 0.55);
+          c.offsetHSL(0, 0, (jitter(fx * 2.3, fz * 2.3) - 0.5) * 0.012);
           if (snowy) c.lerp(snow, data.rules.alwaysSnow ? 0.3 : 0.82);
         }
       }
       for (let k = 0; k < 9; k++) pos.push(t[k]);
       col.push(c.r, c.g, c.b, c.r, c.g, c.b, c.r, c.g, c.b);
+      mat.push(m, m, m);
+      for (let k = 0; k < 9; k += 3) field.push(sandField(t[k], t[k + 2]), clampField(pathField(t[k], t[k + 2])), clampField(plazaDist(t[k], t[k + 2]) - PLAZA_R));
     }
   };
 
@@ -134,6 +173,8 @@ export function buildTerrain(data: IslandData, snowy: boolean): THREE.BufferGeom
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
   g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(col), 3));
+  g.setAttribute('aMat', new THREE.BufferAttribute(new Float32Array(mat), 1));
+  g.setAttribute('aField', new THREE.BufferAttribute(new Float32Array(field), 3));
   g.computeVertexNormals();
   g.computeBoundingSphere();
   return g;
@@ -147,16 +188,13 @@ function terrainHeightNoPier(data: IslandData, x: number, z: number): number {
 export const WATER_INNER_R = 36;
 /** Outer edge of the sea (beyond the camera's far reach at any zoom). */
 export const WATER_FAR_R = 320;
-/** Opacity of the animated inner sea; the far sea is opaque. */
-const WATER_ALPHA = 0.86;
-
 /**
  * The whole sea in one geometry: a polar disc with denser rings near the shore, plus one far ring out to the
  * horizon (it used to be a second mesh).
- * Attributes read by the water shader (materials.ts):
- *  - color (RGBA): shallow tint where the floor is high, deep further out; alpha 1 on the far ring.
+ * Attributes read by the water shader (materials.ts), which paints every tone itself:
+ *  - color (RGBA): white; alpha is 1 on the far ring (always opaque) and 0 on the animated inner sea.
  *  - aAmp: wave amplitude factor (fades to 0 toward the far ring, which stays flat).
- *  - aShore: metres seaward of the waterline (≤ 0 over land and ponds) for the shore band and second foam line.
+ *  - aShore: metres seaward of the waterline (≤ 0 over land and ponds): depth bands, foam, clear shallows.
  */
 export function buildWater(data: IslandData): { geo: THREE.BufferGeometry } {
   const radii: number[] = [0, 5, 9, 12];
@@ -164,10 +202,6 @@ export function buildWater(data: IslandData): { geo: THREE.BufferGeometry } {
   if (radii[radii.length - 1] < WATER_INNER_R) radii.push(WATER_INNER_R);
   radii.push(WATER_FAR_R);
   const seg = 72;
-  const pal = data.def.palette;
-  const deep = new THREE.Color(pal.water).multiplyScalar(0.82);
-  const far = new THREE.Color(pal.water).multiplyScalar(0.8);
-  const shallow = new THREE.Color(pal.water).lerp(tmp.set('#d8fff6'), 0.45);
   const positions: number[] = [];
   const colors: number[] = [];
   const amp: number[] = [];
@@ -181,9 +215,7 @@ export function buildWater(data: IslandData): { geo: THREE.BufferGeometry } {
       const z = Math.sin(a) * r;
       const outer = r >= WATER_INNER_R - 0.01;
       positions.push(x, r > WATER_INNER_R ? -0.01 : 0, z);
-      if (r > WATER_INNER_R) c.copy(far);
-      else c.copy(deep).lerp(shallow, smoothstep(-2.4, -0.2, terrainHeight(data, x, z)));
-      colors.push(c.r, c.g, c.b, outer ? 1 : WATER_ALPHA);
+      colors.push(1, 1, 1, outer ? 1 : 0);
       amp.push(outer ? 0 : 1 - smoothstep(WATER_INNER_R - 6, WATER_INNER_R, r));
       shore.push(r - waterlineAt(data, a));
     }
@@ -212,34 +244,3 @@ export function buildWater(data: IslandData): { geo: THREE.BufferGeometry } {
   return { geo };
 }
 
-/** Foam ribbon along the shoreline (+ pond rim). */
-export function buildFoam(data: IslandData): THREE.BufferGeometry {
-  const seg = 160;
-  const pos: number[] = [];
-  const ring = (cx: number, cz: number, rAt: (a: number) => number, inW: number, outW: number) => {
-    for (let s = 0; s < seg; s++) {
-      const a0 = (s / seg) * Math.PI * 2;
-      const a1 = ((s + 1) / seg) * Math.PI * 2;
-      const r0 = rAt(a0);
-      const r1 = rAt(a1);
-      const p = (a: number, r: number): [number, number, number] => [cx + Math.cos(a) * r, 0.05, cz + Math.sin(a) * r];
-      const i0 = p(a0, r0 - inW);
-      const o0 = p(a0, r0 + outW);
-      const i1 = p(a1, r1 - inW);
-      const o1 = p(a1, r1 + outW);
-      pos.push(...i0, ...i1, ...o0, ...i1, ...o1, ...o0);
-    }
-  };
-  ring(0, 0, (a) => waterlineAt(data, a), 0.3, 0.45);
-  if (data.pond) {
-    const pond = data.pond;
-    ring(pond.x, pond.z, () => pond.r + 0.05, 0.15, 0.25);
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
-  const normals = new Float32Array(pos.length);
-  for (let i = 1; i < normals.length; i += 3) normals[i] = 1;
-  g.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
-  g.computeBoundingSphere();
-  return g;
-}

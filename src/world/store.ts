@@ -83,6 +83,8 @@ export const worldRuntime = {
   /** Camera look-at point. */
   camX: 0,
   camZ: 0,
+  /** Current (animated) camera distance from the look-at point; the haze and the frame are scaled by it. */
+  camDist: 26,
   /** performance.now() of the last pinch gesture (taps right after a pinch are ignored). */
   lastPinchAt: 0,
   /** Show the tap ring at the walk target. */

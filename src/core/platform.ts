@@ -1,11 +1,226 @@
 /**
- * What the game asks of the browser as an installed app, apart from the service worker itself (see pwa.ts):
- * the install prompt, the app icon badge and local notifications.
+ * What the game asks of the device it runs on. OWNER: lead (src/core).
  *
- * There is no server. Notifications are shown by this page (through its service worker when there is one),
- * so they can only fire while the app is open or still alive in the background. Every API here is feature
- * detected and every call is safe where the API is missing (iOS Safari in a tab, desktop Firefox, tests).
+ * Everything outside the page itself goes through this file: haptics, local notifications, the app icon badge,
+ * installing, keeping storage, handing a file to the player, and being told when the app goes to the background
+ * and comes back. Game code never touches `navigator.vibrate`, `Notification`, `navigator.storage` or
+ * `visibilitychange` directly.
+ *
+ * There are two implementations:
+ *  - the web one, in this file. Every API is feature detected and every call is safe where it is missing
+ *    (iOS Safari in a tab, desktop Firefox, tests). There is no server: a web notification can only be shown while
+ *    the page is open or still alive in the background.
+ *  - a native shell (the iPhone app, docs/IOS.md), which calls `installNativePlatform()` once at boot with the parts
+ *    it does better: real haptics, notifications scheduled with the system, the share sheet, a copy of the save
+ *    in the app's Documents folder. Whatever it leaves out stays on the web implementation.
  */
+
+/* ---------------- the seam for a native shell ---------------- */
+
+/** The kinds of touch feedback the game uses. A native shell maps them to the system's own (docs/IOS.md). */
+export type HapticKind = 'tick' | 'select' | 'success' | 'big' | 'error';
+
+export type FileExportOutcome = 'downloaded' | 'shared' | 'cancelled' | 'failed';
+
+export interface ScheduledNotification extends AppNotification {
+  /** When to show it (epoch ms). */
+  at: number;
+}
+
+/**
+ * What a native shell can take over. Every member is optional. Nothing here may throw: catch inside and return the
+ * "did not happen" value, so the game behaves exactly as it does in a browser without that feature.
+ */
+export interface NativePlatform {
+  /** Play the system's haptic for this kind. Return false if it could not be played. */
+  haptic?: (kind: HapticKind) => boolean;
+  notifications?: {
+    /** Current permission, without asking (keep it cached; refresh it on resume). */
+    permission: () => NotifyPermission;
+    request: () => Promise<NotifyPermission>;
+    show: (n: AppNotification) => Promise<boolean>;
+    /** Hand a notification to the system for later: it fires even when the app is closed. Same tag replaces. */
+    schedule: (n: ScheduledNotification) => Promise<boolean>;
+    cancel: (tag: string) => Promise<void>;
+  };
+  /** Show a count on the app icon; zero clears it. */
+  setBadge?: (count: number) => void;
+  /** Give the player a file: on iPhone, write it and open the share sheet. */
+  exportFile?: (name: string, text: string, mime: string) => Promise<FileExportOutcome>;
+  /**
+   * Keep a copy of the save somewhere that outlives the web view's storage (the app's Documents folder).
+   * Called with the whole save as JSON when the app goes to the background after changes.
+   */
+  mirrorSave?: (json: string) => Promise<void>;
+  /** True once storage cannot be evicted by the system (always, for an app's own container). */
+  storagePersisted?: () => Promise<boolean>;
+}
+
+let native: NativePlatform | null = null;
+
+/**
+ * Called once by the native shell, before the game boots (see docs/IOS.md for the Capacitor implementation).
+ * Until then, and on the web for ever, everything below uses the browser.
+ */
+export function installNativePlatform(impl: NativePlatform): void {
+  native = impl;
+  notifyInstall();
+}
+
+/** True inside the native app. */
+export function isNativeApp(): boolean {
+  return native !== null;
+}
+
+/** Test helper. */
+export function __resetNativePlatformForTests(): void {
+  native = null;
+}
+
+/* ---------------- app lifecycle ---------------- */
+
+const pauseListeners = new Set<() => void>();
+const resumeListeners = new Set<() => void>();
+let lifecycleAttached = false;
+
+function emit(listeners: Set<() => void>): void {
+  for (const l of [...listeners]) {
+    try {
+      l();
+    } catch (err) {
+      console.error('[platform] lifecycle listener failed', err);
+    }
+  }
+}
+
+function attachLifecycle(): void {
+  if (lifecycleAttached || typeof window === 'undefined' || typeof document === 'undefined') return;
+  lifecycleAttached = true;
+  document.addEventListener('visibilitychange', () => emit(document.visibilityState === 'hidden' ? pauseListeners : resumeListeners));
+  // The last event a page is sure to get (also when it goes into the back/forward cache)...
+  window.addEventListener('pagehide', () => emit(pauseListeners));
+  // ...and the one it gets when it comes back out of that cache without a reload.
+  window.addEventListener('pageshow', (e) => {
+    if ((e as PageTransitionEvent).persisted) emit(resumeListeners);
+  });
+}
+
+/**
+ * The app is leaving the screen: the tab was hidden, the phone locked, another app came to the front, or the page
+ * is being closed. This can be the last code that runs, so listeners must finish synchronously what must not be
+ * lost. May fire more than once before the next resume.
+ */
+export function onAppPause(listener: () => void): () => void {
+  attachLifecycle();
+  pauseListeners.add(listener);
+  return () => {
+    pauseListeners.delete(listener);
+  };
+}
+
+/** The app is on screen again. */
+export function onAppResume(listener: () => void): () => void {
+  attachLifecycle();
+  resumeListeners.add(listener);
+  return () => {
+    resumeListeners.delete(listener);
+  };
+}
+
+/** For a native shell whose own pause/resume events are more dependable than the web view's. */
+export function emitAppPause(): void {
+  emit(pauseListeners);
+}
+export function emitAppResume(): void {
+  emit(resumeListeners);
+}
+
+/** Is the game on screen right now? */
+export function isAppActive(): boolean {
+  return typeof document === 'undefined' || document.visibilityState === 'visible';
+}
+
+/* ---------------- haptics ---------------- */
+
+/** Can this device give touch feedback at all? (No iOS browser can; the iPhone app can.) */
+export function hapticsSupported(): boolean {
+  if (native?.haptic) return true;
+  return typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function';
+}
+
+/**
+ * Touch feedback. `pattern` is what the web plays (ms on, off, on, …); a native shell plays its own haptic for
+ * `kind`. Returns whether anything was played. Settings and throttling are the caller's business (src/juice).
+ */
+export function playHaptic(kind: HapticKind, pattern: number | number[]): boolean {
+  try {
+    if (native?.haptic) return native.haptic(kind);
+    if (typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return false;
+    return navigator.vibrate(pattern);
+  } catch {
+    // Some browsers throw when vibration is blocked by policy.
+    return false;
+  }
+}
+
+/* ---------------- storage ---------------- */
+
+/** Ask the browser not to evict this origin's storage under pressure. Resolves to whether it is persistent now. */
+export async function requestPersistentStorage(): Promise<boolean> {
+  try {
+    if (native?.storagePersisted) return await native.storagePersisted();
+    if (typeof navigator === 'undefined' || !navigator.storage?.persist) return false;
+    return await navigator.storage.persist();
+  } catch {
+    return false;
+  }
+}
+
+/** Bytes used and available, or null where the browser does not say. */
+export async function storageEstimate(): Promise<{ usage: number; quota: number } | null> {
+  try {
+    if (typeof navigator === 'undefined' || !navigator.storage?.estimate) return null;
+    const { usage, quota } = await navigator.storage.estimate();
+    return typeof usage === 'number' && typeof quota === 'number' ? { usage, quota } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Does the shell keep its own copy of the save (see `NativePlatform.mirrorSave`)? */
+export function canMirrorSave(): boolean {
+  return typeof native?.mirrorSave === 'function';
+}
+
+/** Hand the shell the save to keep. Does nothing on the web. Never rejects. */
+export async function mirrorSave(json: string): Promise<void> {
+  try {
+    await native?.mirrorSave?.(json);
+  } catch (err) {
+    console.warn('[platform] the save copy could not be stored', err);
+  }
+}
+
+/* ---------------- files ---------------- */
+
+/** Give the player a text file to keep: a download in a browser, the share sheet in the native app. */
+export async function exportTextFile(name: string, text: string, mime = 'application/json'): Promise<FileExportOutcome> {
+  try {
+    if (native?.exportFile) return await native.exportFile(name, text, mime);
+    if (typeof document === 'undefined') return 'failed';
+    const url = URL.createObjectURL(new Blob([text], { type: mime }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return 'downloaded';
+  } catch {
+    return 'failed';
+  }
+}
 
 /* ---------------- installing ---------------- */
 
@@ -47,7 +262,7 @@ export function isIOS(): boolean {
 }
 
 export function installState(): InstallState {
-  if (justInstalled || isStandalone()) return 'installed';
+  if (native || justInstalled || isStandalone()) return 'installed';
   if (deferredPrompt) return 'prompt';
   if (isIOS()) return 'ios';
   return 'manual';
@@ -111,6 +326,7 @@ export function __resetInstallForTests(): void {
 type BadgeNavigator = Navigator & { setAppBadge?: (n?: number) => Promise<void>; clearAppBadge?: () => Promise<void> };
 
 export function badgeSupported(): boolean {
+  if (native?.setBadge) return true;
   return typeof navigator !== 'undefined' && typeof (navigator as BadgeNavigator).setAppBadge === 'function';
 }
 
@@ -120,6 +336,10 @@ export function setAppBadge(count: number): void {
   const nav = navigator as BadgeNavigator;
   try {
     const n = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
+    if (native?.setBadge) {
+      native.setBadge(n);
+      return;
+    }
     if (n > 0) {
       if (typeof nav.setAppBadge === 'function') void nav.setAppBadge(n).catch(() => undefined);
     } else if (typeof nav.clearAppBadge === 'function') void nav.clearAppBadge().catch(() => undefined);
@@ -134,6 +354,7 @@ export function setAppBadge(count: number): void {
 export type NotifyPermission = 'unsupported' | 'default' | 'granted' | 'denied';
 
 export function notificationPermission(): NotifyPermission {
+  if (native?.notifications) return native.notifications.permission();
   if (typeof window === 'undefined' || typeof Notification === 'undefined') return 'unsupported';
   const p = Notification.permission;
   return p === 'granted' || p === 'denied' ? p : 'default';
@@ -141,6 +362,13 @@ export function notificationPermission(): NotifyPermission {
 
 /** Ask the browser for permission. Call only from the player's own tap on the Settings toggle. */
 export async function requestNotificationPermission(): Promise<NotifyPermission> {
+  if (native?.notifications) {
+    try {
+      return await native.notifications.request();
+    } catch {
+      return native.notifications.permission();
+    }
+  }
   if (notificationPermission() === 'unsupported') return 'unsupported';
   try {
     await new Promise<void>((resolve) => {
@@ -179,6 +407,11 @@ function emitOpen(): void {
   for (const l of [...openListeners]) l();
 }
 
+/** For a native shell: the player tapped one of our notifications. */
+export function emitNotificationOpen(): void {
+  emitOpen();
+}
+
 let openChannelAttached = false;
 function attachOpenChannel(): void {
   if (openChannelAttached || typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
@@ -200,6 +433,13 @@ function attachOpenChannel(): void {
  */
 export async function showAppNotification(n: AppNotification): Promise<boolean> {
   if (notificationPermission() !== 'granted') return false;
+  if (native?.notifications) {
+    try {
+      return await native.notifications.show(n);
+    } catch {
+      return false;
+    }
+  }
   const options: NotificationOptions = { body: n.body, tag: n.tag, icon: './icon-192.png', badge: './icon-192.png' };
   try {
     if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
@@ -227,5 +467,32 @@ export async function showAppNotification(n: AppNotification): Promise<boolean> 
   } catch {
     // Android Chrome throws here without a service worker: nothing to show, nothing broken.
     return false;
+  }
+}
+
+/**
+ * Can a notification be handed to the system for later, so that it arrives with the app closed? Only the native
+ * app can: the web has no way to do this without a push server.
+ */
+export function canScheduleNotifications(): boolean {
+  return typeof native?.notifications?.schedule === 'function';
+}
+
+/** Schedule a notification with the system. False (and nothing scheduled) on the web or without permission. */
+export async function scheduleAppNotification(n: ScheduledNotification): Promise<boolean> {
+  if (!native?.notifications || notificationPermission() !== 'granted') return false;
+  try {
+    return await native.notifications.schedule(n);
+  } catch {
+    return false;
+  }
+}
+
+/** Take back a scheduled notification (the task was done, moved or deleted). */
+export async function cancelAppNotification(tag: string): Promise<void> {
+  try {
+    await native?.notifications?.cancel(tag);
+  } catch {
+    /* nothing was scheduled, or it has fired already */
   }
 }

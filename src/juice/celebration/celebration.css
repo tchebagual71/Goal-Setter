@@ -1,6 +1,6 @@
 /* Celebration overlay. OWNER: juice. Classes prefixed cel-. */
 
-/* Stacking: backdrop 80 < confetti canvas 85 (juice/fx/confetti.ts) < card 86. Onboarding stays above at 90. */
+/* Stacking: backdrop 80 < effects canvas 85 (juice/fx/stage.ts) < card 86. Onboarding stays above at 90. */
 .cel-backdrop {
   position: fixed;
   inset: 0;
@@ -273,8 +273,16 @@
   border: 3px solid var(--cel-rarity);
 }
 .cel-giftbox {
-  animation: cel-wobble 850ms ease-in-out both;
+  animation: cel-wobble 940ms ease-in both;
   transform-origin: 50% 90%;
+}
+/* Closed: the box keeps its secret. No rarity colour until it opens. */
+.cel-drop.is-closed {
+  background: var(--c-panel-2);
+  border-color: var(--c-line);
+}
+.cel-drop.is-open {
+  animation: cel-open 420ms cubic-bezier(0.2, 1.7, 0.4, 1) both;
 }
 .cel-drop__glow {
   position: absolute;
@@ -438,29 +446,44 @@
     transform: rotate(360deg);
   }
 }
+/* The held breath: the box lands, then shakes faster and faster and swells until it opens. */
 @keyframes cel-wobble {
   0% {
     opacity: 0;
     transform: scale(0.3);
   }
-  20% {
+  14% {
     opacity: 1;
-    transform: scale(1.05) rotate(0);
+    transform: scale(1.04) rotate(0);
   }
-  35% {
-    transform: rotate(-9deg);
+  34% {
+    transform: rotate(-7deg);
   }
   50% {
-    transform: rotate(8deg);
+    transform: rotate(7deg);
   }
-  65% {
-    transform: rotate(-10deg) scale(1.05);
+  63% {
+    transform: rotate(-9deg) scale(1.04);
   }
-  80% {
-    transform: rotate(10deg) scale(1.1);
+  74% {
+    transform: rotate(9deg) scale(1.07);
+  }
+  83% {
+    transform: rotate(-11deg) scale(1.1);
+  }
+  90% {
+    transform: rotate(11deg) scale(1.13);
+  }
+  96% {
+    transform: rotate(-6deg) scale(1.17);
   }
   100% {
-    transform: rotate(0) scale(1.18);
+    transform: rotate(0) scale(1.22);
+  }
+}
+@keyframes cel-open {
+  0% {
+    transform: scale(0.9);
   }
 }
 @keyframes cel-glow {
@@ -594,4 +617,254 @@
 /* The backdrop glow follows the card up, so the world below it stays bright and readable. */
 body:has(.cel-root[data-docked='true']) .cel-backdrop {
   background: radial-gradient(ellipse at 50% 24%, rgba(255, 246, 220, 0.5), rgba(74, 63, 53, 0.16) 62%, rgba(74, 63, 53, 0.1));
+}
+
+/*
+ * Task cards: not modal. Only the Continue chip takes taps; everything else is see-and-tap-through, so the
+ * quest log, the + button and the Undo toast keep working while the card is up. On wide or short screens the
+ * card sits at the top (below the HUD) instead of the middle; on phones it docks as above.
+ */
+.cel-root[data-modal='false'] {
+  pointer-events: none;
+  align-items: flex-start;
+}
+.cel-root[data-modal='false']:not([data-docked='true']) {
+  padding-top: calc(78px + var(--safe-top));
+}
+.cel-root[data-modal='false'] .cel-stage {
+  width: min(360px, 100%);
+}
+.cel-dismiss--chip {
+  position: absolute;
+  inset: auto;
+  top: -10px;
+  right: -10px;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  color: var(--c-ink-soft);
+  pointer-events: auto;
+  z-index: 2;
+  animation: cel-fade 300ms 500ms ease-out both;
+}
+.cel-dismiss--chip::before {
+  content: '';
+  position: absolute;
+  inset: 8px;
+  border-radius: 50%;
+  background: #fff;
+  border: 2px solid var(--c-line);
+  box-shadow: var(--shadow-sm);
+}
+.cel-dismiss--chip svg {
+  position: relative;
+}
+.cel-dismiss--chip:focus-visible {
+  outline: none;
+}
+.cel-dismiss--chip:focus-visible::before {
+  outline: 3px solid var(--c-mint-deep);
+  outline-offset: 2px;
+}
+
+.cel-card--task,
+.cel-card--bigTask {
+  padding: 14px 16px 12px;
+  border-radius: 24px;
+}
+.cel-card--task .cel-card__rays {
+  opacity: 0.32;
+}
+/* A check that stamps in, the kicker and the title beside it. */
+.cel-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+}
+.cel-head__text {
+  min-width: 0;
+  flex: 1;
+  padding-right: 22px;
+}
+.cel-check {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  color: #fff;
+  background: var(--c-mint-deep);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--cel-tone) 50%, transparent);
+  animation: cel-stamp 420ms cubic-bezier(0.2, 1.9, 0.4, 1) both;
+}
+.cel-card--bigTask .cel-check {
+  width: 52px;
+  height: 52px;
+  background: #e2793f;
+}
+.cel-head .cel-kicker {
+  padding: 2px 10px;
+  font-size: 13px;
+}
+.cel-head .cel-title {
+  margin: 4px 0 0;
+  font-size: 18px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.cel-card--task .cel-badges,
+.cel-card--bigTask .cel-badges {
+  margin: 8px 0 2px;
+  gap: 6px;
+}
+.cel-card--task .cel-lines,
+.cel-card--bigTask .cel-lines {
+  margin: 8px 0 0;
+  gap: 4px;
+}
+.cel-card--task .cel-line,
+.cel-card--bigTask .cel-line {
+  padding: 3px 10px;
+}
+.cel-card--task .cel-totals,
+.cel-card--bigTask .cel-totals {
+  margin: 8px 0 0;
+}
+.cel-card--task .cel-total {
+  font-size: 22px;
+}
+@keyframes cel-stamp {
+  0% {
+    opacity: 0;
+    transform: scale(2.1) rotate(-18deg);
+  }
+  55% {
+    opacity: 1;
+    transform: scale(0.9) rotate(4deg);
+  }
+}
+
+/* Rhythm moments */
+.cel-badge--first {
+  border-color: var(--c-lemon);
+  color: #96650a;
+  background: var(--c-lemon-wash);
+}
+.cel-badge--streak.is-milestone {
+  background: linear-gradient(180deg, #fff1dc, #ffd9b8);
+  border-color: #ff9a5c;
+  animation: cel-badge 460ms 200ms cubic-bezier(0.2, 1.8, 0.4, 1) both, cel-float 1.4s 700ms ease-in-out 2;
+}
+/* The day's tune: one dot per finished task, at the height of its note. */
+.cel-tune {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 18px;
+  padding-right: 3px;
+}
+.cel-tune i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--c-pink);
+  transform: translateY(calc(var(--cel-note, 0) * -1.2px));
+}
+.cel-tune i.is-new {
+  background: #d6457f;
+  animation: cel-note 520ms 260ms cubic-bezier(0.2, 2, 0.4, 1) both;
+}
+@keyframes cel-note {
+  0% {
+    opacity: 0;
+    transform: translateY(calc(var(--cel-note, 0) * -1.2px + 8px)) scale(0.2);
+  }
+  60% {
+    opacity: 1;
+    transform: translateY(calc(var(--cel-note, 0) * -1.2px)) scale(1.9);
+  }
+}
+.cel-clear {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 10px 0 0;
+  padding: 8px 12px;
+  border-radius: 16px;
+  background: linear-gradient(180deg, var(--c-lemon-wash), var(--c-mint-wash));
+  color: var(--c-ink);
+  font-size: 14px;
+  animation: cel-rise 520ms 620ms ease-out both;
+}
+.cel-clear strong {
+  font-weight: 900;
+  font-size: 15px;
+}
+.cel-clear span {
+  color: var(--c-ink-soft);
+  font-weight: 700;
+}
+/* Gift cards open a box too: the name sits beside the item. */
+.cel-card--gift .cel-drop .cel-title {
+  margin: 0;
+  animation: none;
+}
+
+/* "How big should celebrations be?" (settings control, see prefs/IntensityControl.tsx) */
+.cel-intensity {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.cel-intensity__legend {
+  padding: 0;
+  margin: 0 0 6px;
+  font-weight: 800;
+  color: var(--c-ink);
+}
+.cel-intensity__opt {
+  flex: 1 1 96px;
+  min-height: 56px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding: 8px 10px;
+  border-radius: 16px;
+  border: 2px solid var(--c-line);
+  background: #fff;
+  color: var(--c-ink);
+  font: inherit;
+  font-weight: 800;
+  cursor: pointer;
+}
+.cel-intensity__opt small {
+  font-weight: 700;
+  font-size: 12px;
+  color: var(--c-ink-soft);
+}
+.cel-intensity__opt[aria-checked='true'] {
+  border-color: var(--c-mint-deep);
+  background: var(--c-mint-wash);
+  box-shadow: inset 0 0 0 1px var(--c-mint-deep);
+}
+.cel-intensity__opt:focus-visible {
+  outline: 3px solid var(--c-mint-deep);
+  outline-offset: 2px;
+}
+.cel-intensity__note {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 14px;
+  color: var(--c-ink-soft);
 }

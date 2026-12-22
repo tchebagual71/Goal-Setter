@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../content', async () => {
   const f = await import('./test-fixtures');
-  return { getItem: (id: string) => f.FIXTURE_ITEMS[id] };
+  const { getWearableModel } = await import('../content/items');
+  return { getItem: (id: string) => f.FIXTURE_ITEMS[id], getWearableModel };
 });
 import { toonMaterial } from '../core/three/toon';
 import { AVATAR_STYLES, type OutfitPattern } from '../core/types';

@@ -181,6 +181,17 @@ export const contentMock = {
   eventItemHint: () => null
 };
 
+/**
+ * The content stand-in plus the real furnishing tables (kinds, mounts, sets), which the home's logic is tested against.
+ * Use as the factory of `vi.mock('../content', ...)`.
+ */
+export async function contentMockWithFurnishings(): Promise<Record<string, unknown>> {
+  const { vi } = await import('vitest');
+  const real = await vi.importActual<typeof import('../content')>('../content');
+  const { FURNISH_KINDS, FURNISH_SETS, furnishMeta, hungWithout, isStandingWall, setPieces, surfaceTopOf } = real;
+  return { ...contentMock, FURNISH_KINDS, FURNISH_SETS, furnishMeta, hungWithout, isStandingWall, setPieces, surfaceTopOf };
+}
+
 /** Deterministic RNG that replays the given values (then repeats the last). */
 export function seq(...vals: number[]): () => number {
   let i = 0;

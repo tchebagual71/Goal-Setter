@@ -7,10 +7,20 @@ import { getClock, useWorld } from '../world';
 import { unlockAudio } from './audio/engine';
 import { duckMusic, initMusic, setMusicInterior, setMusicMood, setMusicPhaseProvider } from './audio/music';
 import { playSfx } from './audio/sfx';
-import { captureOrigin, purchaseFeedback, startCelebrationController } from './celebration/controller';
-import { hasPendingTask, pushCelebration, resetCelebrations, useCelebration } from './celebration/store';
+import { currentKey, playSting } from './audio/stings';
+import { semi } from './audio/synth';
+import { __resetControllerForTests, captureOrigin, purchaseFeedback, startCelebrationController, taskImpact } from './celebration/controller';
+import { hasPendingTask, pushCelebration, removeCelebrationRecord, resetCelebrations, useCelebration } from './celebration/store';
 import { sparkleAt } from './fx/confetti';
-import type { IslandId } from '../core/types';
+import { activePayouts, hudCounterShown, reversePayout } from './fx/payout';
+import { attachPressFeel, sincePress } from './fx/press';
+import { clearStage, confettiAlive, stageRunning } from './fx/stage';
+import { celebrationIntensity, setCelebrationIntensity } from './prefs';
+import { E2E_MODE } from '../core/e2e';
+import { taskMoments, type DayContext } from './ladder/moments';
+import { settleWorldBursts } from './world/fxRuntime';
+import { keyShift } from './ladder/phrase';
+import type { CompletionRecord, IslandId, Task } from '../core/types';
 
 let initialized = false;
 const offs: (() => void)[] = [];
@@ -21,6 +31,39 @@ function moodFor(id: IslandId) {
   } catch {
     return 'breezy' as const;
   }
+}
+
+/**
+ * The quest log, loaded after start-up: the character modules it pulls in import the world, which mounts
+ * juice, so a static import here would close a cycle. Until it has loaded there is simply no day context.
+ */
+let questsModule: typeof import('../quests') | null = null;
+
+/** How today's list stands right after a completion (for the "last one for today" moment). */
+function dayContext(task: Task, record: CompletionRecord): DayContext | null {
+  const q = questsModule;
+  if (!q) return null;
+  try {
+    const day = record.dayKey;
+    const today = q.selectTodayTasks(q.useQuests.getState(), day);
+    // The task is done by now, so it is off the list; it belonged to today if it was pinned or due.
+    const wasOnToday = task.pinned === true || task.pinnedDay === day || (typeof task.dueDate === 'string' && task.dueDate <= day);
+    return { wasOnToday, openToday: today.length };
+  } catch {
+    return null;
+  }
+}
+
+/** Test mode only (`?e2e`): what the Playwright suite needs to drive and observe the reward ladder. */
+function installJuiceTestHooks(): void {
+  (window as unknown as { __tidyJuice?: unknown }).__tidyJuice = {
+    setIntensity: setCelebrationIntensity,
+    intensity: celebrationIntensity,
+    particles: confettiAlive,
+    stageRunning,
+    activePayouts,
+    counterShown: hudCounterShown
+  };
 }
 
 function attachGestureUnlock(): void {
@@ -39,6 +82,14 @@ export function initJuice(): void {
   initialized = true;
 
   attachGestureUnlock();
+  attachPressFeel();
+  if (E2E_MODE) installJuiceTestHooks();
+  void import('../quests').then(
+    (m) => {
+      questsModule = m;
+    },
+    () => undefined
+  );
   setMusicPhaseProvider(() => {
     try {
       return getClock().phase;
@@ -53,13 +104,30 @@ export function initJuice(): void {
     offs.push(bus.on(type, h));
   };
 
-  on('ui:sfx', ({ name }) => playSfx(name));
-
-  on('task:completed', ({ record }) => {
-    captureOrigin();
-    pushCelebration({ type: 'task', record });
+  on('ui:sfx', ({ name }) => {
+    // The ui asks for 'complete' when a checkbox is ticked, a moment before the task is committed. That is
+    // the anticipation beat: the press already sounded it on pointer down; a keyboard tick gets it here.
+    // The completion's own sting (its note of the day's tune) plays when the task commits.
+    if (name === 'complete') {
+      if (sincePress() > 700) playSting('check');
+      return;
+    }
+    playSfx(name);
   });
-  on('task:uncompleted', () => playSfx('undo'));
+
+  on('task:completed', ({ task, record }) => {
+    captureOrigin(task.id);
+    const moments = taskMoments(record, dayContext(task, record));
+    taskImpact(record, moments);
+    pushCelebration({ type: 'task', record, moments });
+  });
+  on('task:uncompleted', ({ record }) => {
+    // Quietly, and exactly: the soft undo sound, the payout drifts back, the completion leaves its card.
+    playSfx('undo', { pitch: semi(keyShift(currentKey())) });
+    reversePayout(record.id, record.reward);
+    settleWorldBursts();
+    removeCelebrationRecord(record.id);
+  });
   on('task:added', () => playSfx('add'));
 
   on('goal:completed', ({ goal, reward }) => pushCelebration({ type: 'goal', goalId: goal.id, goalTitle: goal.title, landmarkId: goal.landmarkId, reward }));
@@ -106,7 +174,10 @@ export function initJuice(): void {
     setMusicInterior(w.location === 'home');
   };
   on('save:loaded', syncMusicToWorld);
-  on('save:reset', () => resetCelebrations());
+  on('save:reset', () => {
+    resetCelebrations();
+    clearStage();
+  });
   on('save:imported', syncMusicToWorld);
 
   on('villager:talkStart', () => duckMusic(true, 'dialogue'));
@@ -124,4 +195,5 @@ function taskCardActive(): boolean {
 export function __resetJuiceForTests(): void {
   for (const off of offs.splice(0)) off();
   initialized = false;
+  __resetControllerForTests();
 }

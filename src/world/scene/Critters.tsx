@@ -15,9 +15,11 @@ import type { IslandId } from '../../core/types';
 import { useGameClock } from '../clock';
 import { getIslandData } from '../gen/island';
 import { terrainHeight } from '../gen/shape';
+import { lifeShare } from '../growth';
 import { worldRuntime } from '../store';
+import { useGrowthLevel } from './growthHooks';
 
-const MAX_BUTTERFLIES = 9;
+const MAX_BUTTERFLIES = 12;
 const BIRDS = 3;
 const BUTTERFLY_COLORS = ['#ffd166', '#ff9fc4', '#ffffff', '#a7d8f0', '#ffb38a', '#c3b1e1'];
 
@@ -90,7 +92,9 @@ export function Critters({ islandId }: { islandId: IslandId }) {
   const season = useGameClock().season;
   const data = getIslandData(islandId);
   const ref = useRef<THREE.InstancedMesh>(null);
-  const butterflies = data.rules.alwaysSnow || season === 'winter' ? 0 : low ? 4 : MAX_BUTTERFLIES;
+  // More wings as the island grows (growth.ts): a quiet island has a few, a radiant one the full flutter.
+  const life = lifeShare(useGrowthLevel(islandId));
+  const butterflies = data.rules.alwaysSnow || season === 'winter' ? 0 : Math.round((low ? 4 : MAX_BUTTERFLIES) * life);
   const birds = low ? 2 : BIRDS;
   const count = butterflies + birds;
 

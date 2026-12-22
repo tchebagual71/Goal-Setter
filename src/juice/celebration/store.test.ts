@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { CompletionRecord } from '../../core/types';
-import { dismissCelebration, hasPendingTask, pushCelebration, resetCelebrations, useCelebration } from './store';
+import { dismissCelebration, hasPendingTask, pushCelebration, removeCelebrationRecord, resetCelebrations, useCelebration } from './store';
 
 const record = {
   id: 'c1',
@@ -31,5 +31,20 @@ describe('celebration store batching', () => {
     expect(hasPendingTask()).toBe(false);
     dismissCelebration();
     expect(useCelebration.getState().current?.kind).toBe('levelUp');
+  });
+
+  it('an undo before the batch flushes means the card never appears', async () => {
+    pushCelebration({ type: 'task', record });
+    removeCelebrationRecord(record.id);
+    await Promise.resolve();
+    expect(useCelebration.getState().current).toBeNull();
+  });
+
+  it('an undo while the card shows closes it', async () => {
+    pushCelebration({ type: 'task', record });
+    await Promise.resolve();
+    expect(useCelebration.getState().current?.kind).toBe('task');
+    removeCelebrationRecord(record.id);
+    expect(useCelebration.getState().current).toBeNull();
   });
 });

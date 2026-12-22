@@ -5,7 +5,8 @@ import { create } from 'zustand';
 import type { DialogueContext, VillagerId } from '../core/types';
 import { getSettings } from '../core/settings';
 
-export type VillagerAnim = 'idle' | 'walk' | 'hop' | 'talk' | 'sleep';
+import type { VillagerAnim } from './model/anim';
+export type { VillagerAnim };
 
 /** Mutable per-villager runtime, written by the agent each frame and read by reactions/proximity. */
 export interface VillagerRuntime {
@@ -23,6 +24,23 @@ export interface VillagerRuntime {
   attentionUntil: number;
   /** 0..1 visibility (shrinks when going home). */
   appear: number;
+  /** Ground speed this frame (m/s): the walk cycle follows it. */
+  speed?: number;
+  /** Where the head looks, relative to the body. */
+  lookYaw?: number;
+  lookPitch?: number;
+  /** Friendship tier 0..3. */
+  warmth?: number;
+  /** Metres from the player (far villagers animate at a reduced rate). */
+  distance?: number;
+  /** A one-shot reaction to play, and the clock time (seconds) it ends. */
+  reaction?: VillagerAnim | null;
+  reactionUntil?: number;
+  /** True while busy with a scene another villager should not interrupt. */
+  busy?: boolean;
+  /** A neighbour who came over for a chat, and until when. */
+  chatWith?: VillagerId;
+  chatUntil?: number;
 }
 
 export const villagerRuntime = new Map<VillagerId, VillagerRuntime>();
@@ -115,10 +133,50 @@ export const useEmotes = create<EmoteStore>((set, get) => ({
   }
 }));
 
-/** Hop, look at the player and show an emote. */
+/** Hop, throw the arms up, look at the player and show an emote. */
 export function cheer(id: VillagerId, kind: EmoteKind = 'star'): void {
   excite(id);
+  react(id, 'cheer');
   useEmotes.getState().show(id, kind);
+}
+
+/* ---------------- reactions: a short piece of body language ---------------- */
+
+/** What a villager can be asked to act out. Each plays once and they go back to what they were doing. */
+export type ReactionKind = 'cheer' | 'wave' | 'surprise' | 'laugh' | 'gift' | 'nod' | 'admire';
+
+const REACTION_SECONDS: Record<ReactionKind, number> = { cheer: 1.3, wave: 1.6, surprise: 0.9, laugh: 1.6, gift: 2.4, nod: 1.1, admire: 3 };
+
+function reactOne(r: VillagerRuntime, kind: ReactionKind): void {
+  const t = clockSeconds();
+  r.reaction = kind;
+  r.reactionUntil = t + REACTION_SECONDS[kind];
+  r.attentionUntil = Math.max(r.attentionUntil, t + REACTION_SECONDS[kind] + 1.2);
+}
+
+/**
+ * Stable hook for other modules (celebrations, quests, seasons): make villagers on the current island act out a
+ * reaction. `who` is a villager id, `'nearest'` (to the point given, or the last one that was near), or `'all'`
+ * (everyone present within `radius` of the point; everyone when no point is given). Returns the ids that reacted.
+ * Safe to call at any time: villagers who are away or asleep are skipped, and nothing happens off-island.
+ */
+export function react(who: VillagerId | 'nearest' | 'all', kind: ReactionKind, at?: { x: number; z: number; radius?: number }): VillagerId[] {
+  const out: VillagerId[] = [];
+  if (who === 'all') {
+    for (const r of villagerRuntime.values()) {
+      if (!r.present || r.appear < 0.5 || r.anim === 'sleep') continue;
+      if (at && Math.hypot(r.x - at.x, r.z - at.z) > (at.radius ?? 14)) continue;
+      reactOne(r, kind);
+      out.push(r.id);
+    }
+    return out;
+  }
+  const id = who === 'nearest' ? nearestVillager(at?.x ?? 0, at?.z ?? 0, at?.radius)?.id : who;
+  const r = id ? villagerRuntime.get(id) : undefined;
+  if (!r || !r.present || r.anim === 'sleep') return out;
+  reactOne(r, kind);
+  out.push(r.id);
+  return out;
 }
 
 /** Present villagers within `radius` of a point, nearest first. */

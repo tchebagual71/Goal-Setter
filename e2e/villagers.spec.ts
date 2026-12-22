@@ -47,10 +47,11 @@ async function walkUpAndTalk(page: Page): Promise<string> {
       )
       .catch(() => null);
     if (!near) continue;
-    const id = (await near.jsonValue()) as string;
     await page.getByTestId('action-btn').click();
     await expect(page.getByTestId('dialogue-box')).toBeVisible();
-    return id;
+    // Neighbours stand together for a chat now and then, so the nearest one can change between the check above and
+    // the tap: whoever the dialogue is with is the one we met.
+    return (await readStore<string | null>(page, 'villagers', 's.talkingTo')) ?? ((await near.jsonValue()) as string);
   }
   throw new Error('No villager reachable');
 }

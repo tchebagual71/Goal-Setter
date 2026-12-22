@@ -6,7 +6,7 @@ const prog = vi.hoisted(() => ({ owned: new Set<string>() }));
 vi.mock('../world', () => vi.importActual('../world/lighting'));
 vi.mock('../content', async () => {
   const f = await import('./test-fixtures');
-  return { CONTENT: { items: Object.values(f.FIXTURE_ITEMS) }, getItem: (id: string) => f.FIXTURE_ITEMS[id], STARTER_OUTFIT_IDS: {} };
+  return { CONTENT: { items: Object.values(f.FIXTURE_ITEMS) }, getItem: (id: string) => f.FIXTURE_ITEMS[id], STARTER_OUTFIT_IDS: {}, getWearableModel: () => undefined };
 });
 vi.mock('../content/items', async () => {
   const f = await import('./test-fixtures');

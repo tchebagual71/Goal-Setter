@@ -9,7 +9,7 @@ import { useSettings } from '../../core/settings';
 import { toonMaterial } from '../../core/three/toon';
 import type { IslandId } from '../../core/types';
 import { useUI } from '../../core/ui-store';
-import { TALK_RADIUS, VillagerModel, startTalk, useVillagers } from '../../villagers';
+import { TALK_RADIUS, VillagerModel, startTalk, useVillagers, type VillagerController } from '../../villagers';
 import { getIslandLayout, heightAt, isWalkable, playerRuntime, registerObstacle, setNearby, unregisterObstacle, useWorld, walkTo } from '../../world';
 import { visitorAsVillager } from '../guestChat';
 import { openSeasons } from '../panel-id';
@@ -110,26 +110,6 @@ function guestSpot(island: IslandId): { x: number; z: number } {
   return { x: plaza.x + 2.2, z: plaza.z + 2.2 };
 }
 
-/** The pack on a traveler's back; the bedroll sticks out on both sides so it reads from the front too. */
-function TravelPack({ color }: { color: string }) {
-  return (
-    <group position={[0, 0.42, -0.24]}>
-      <mesh material={toonMaterial(color)} scale={[0.36, 0.36, 0.2]}>
-        <boxGeometry />
-      </mesh>
-      <mesh material={toonMaterial('#fdf6e9')} position={[0, 0.24, 0.0]} rotation={[0, 0, Math.PI / 2]}>
-        <capsuleGeometry args={[0.085, 0.5, 4, 10]} />
-      </mesh>
-      <mesh material={toonMaterial('#8a6247')} position={[0.2, 0.24, 0]} rotation={[0, 0, Math.PI / 2]}>
-        <cylinderGeometry args={[0.092, 0.092, 0.05, 12]} />
-      </mesh>
-      <mesh material={toonMaterial('#8a6247')} position={[-0.2, 0.24, 0]} rotation={[0, 0, Math.PI / 2]}>
-        <cylinderGeometry args={[0.092, 0.092, 0.05, 12]} />
-      </mesh>
-    </group>
-  );
-}
-
 /** Where today's visitor stands (for tests and tooling); null when nobody is here. */
 export const visitorRuntime: { at: { x: number; z: number } | null } = { at: null };
 
@@ -137,8 +117,10 @@ function VisitorGuest({ view, island }: { view: VisitView; island: IslandId }) {
   const def = useMemo(() => visitorAsVillager(view.visitor), [view.visitor]);
   const spot = useMemo(() => guestSpot(island), [island]);
   const group = useRef<THREE.Group>(null);
-  const controller = useRef<{ anim: 'idle' | 'talk'; hop: number }>({ anim: 'idle', hop: 0 });
-  const acc = useRef({ t: 0, nextHop: 2 });
+  const controller = useRef<VillagerController>({ anim: 'idle', hop: 0, lookYaw: 0, distance: 0 });
+  const acc = useRef({ t: 0, nextHop: 2, waveLeft: 0 });
+  // The traveler's pack is part of their own mesh (no extra draw calls).
+  const extras = useMemo(() => [{ kind: 'pack' as const, color: view.visitor.pack }], [view.visitor.pack]);
   const talking = useVillagers((s) => s.talkingTo === def.id);
   const reduced = useSettings((s) => s.settings.reducedMotion);
 
@@ -162,13 +144,17 @@ function VisitorGuest({ view, island }: { view: VisitView; island: IslandId }) {
     g.rotation.y += turn * Math.min(1, dt * 5);
     const isTalking = useVillagers.getState().talkingTo === def.id;
     const c = controller.current;
-    c.anim = isTalking ? 'talk' : 'idle';
-    c.hop = Math.max(0, c.hop - dt);
     const a = acc.current;
+    a.waveLeft = Math.max(0, a.waveLeft - dt);
+    c.anim = isTalking ? 'talk' : a.waveLeft > 0 ? 'wave' : 'idle';
+    c.hop = Math.max(0, c.hop - dt);
+    c.distance = dist;
+    c.lookYaw = dist < 6 ? Math.max(-1, Math.min(1, turn)) : 0;
     a.nextHop -= dt;
-    // A small wave-like hop now and then until they have been greeted.
-    if (!view.visit.met && !isTalking && !reduced && a.nextHop <= 0 && dist < 12) {
-      c.hop = 0.6;
+    // A wave (with a little hop) now and then until they have been greeted.
+    if (!view.visit.met && !isTalking && a.nextHop <= 0 && dist < 12) {
+      a.waveLeft = 1.5;
+      if (!reduced) c.hop = 0.6;
       a.nextHop = 5;
     }
     a.t += delta;
@@ -189,8 +175,7 @@ function VisitorGuest({ view, island }: { view: VisitView; island: IslandId }) {
 
   return (
     <group ref={group} position={[spot.x, heightAt(island, spot.x, spot.z), spot.z]}>
-      <VillagerModel def={def} controller={controller.current} />
-      <TravelPack color={view.visitor.pack} />
+      <VillagerModel def={def} controller={controller.current} extras={extras} />
       <mesh geometry={guestHitGeo} visible={false} onClick={onClick} {...pointer} />
       {!view.visit.met && !talking && (
         <Html position={[0, 1.42, 0]} center zIndexRange={[8, 0]} pointerEvents="none" wrapperClass="vl-bubble-wrap">
@@ -209,7 +194,7 @@ export function SeasonsScene() {
   const day = useSeasons((s) => s.day);
   const visits = useSeasons((s) => s.visits);
   const hemisphere = useSettings((s) => s.settings.hemisphere);
-  const festival = useMemo(() => (day ? currentFestival(day)?.festival ?? null : null), [day, hemisphere]);
+  const festival = useMemo(() => (day ? currentFestival(day, hemisphere)?.festival ?? null : null), [day, hemisphere]);
   const visit = useMemo(() => (day ? visitToday({ visits }, day) : null), [day, visits]);
   if (indoors) return null;
   return (

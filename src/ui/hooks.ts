@@ -1,7 +1,6 @@
 /** Small shared hooks & helpers for the UI module. */
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useSyncExternalStore } from 'react';
 import { bus } from '../core/events';
-import { useSettings } from '../core/settings';
 import { todayKey } from '../core/time';
 import type { TaskCategory, TaskSize } from '../core/types';
 
@@ -34,37 +33,6 @@ function subscribeDay(cb: () => void): () => void {
 /** Current local day key; re-renders when the day rolls over. */
 export function useToday(): string {
   return useSyncExternalStore(subscribeDay, todayKey, todayKey);
-}
-
-/** Tween a number toward its target (instant when reduced motion is on). */
-export function useAnimatedNumber(target: number, durationMs = 700): number {
-  const reduced = useSettings((s) => s.settings.reducedMotion);
-  const [shown, setShown] = useState(target);
-  const fromRef = useRef(target);
-  const shownRef = useRef(target);
-  shownRef.current = shown;
-
-  useEffect(() => {
-    if (reduced || typeof requestAnimationFrame === 'undefined') {
-      setShown(target);
-      return;
-    }
-    fromRef.current = shownRef.current;
-    const from = fromRef.current;
-    if (from === target) return;
-    const start = performance.now();
-    let raf = 0;
-    const step = (t: number) => {
-      const k = Math.min(1, (t - start) / durationMs);
-      const eased = 1 - Math.pow(1 - k, 3);
-      setShown(Math.round(from + (target - from) * eased));
-      if (k < 1) raf = requestAnimationFrame(step);
-    };
-    raf = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(raf);
-  }, [target, reduced, durationMs]);
-
-  return shown;
 }
 
 /** Format a fractional hour (0..24) as a friendly clock string. */

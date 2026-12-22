@@ -2,7 +2,7 @@
  * Lint rules. `npm run lint` must finish with 0 errors and 0 warnings; CI gates on it.
  *
  * Besides the usual TypeScript and React checks this enforces the module boundaries of docs/CONTRACTS.md §1
- * (rule `tidy/module-boundaries` below).
+ * (rule `tidy/module-boundaries` below). Import cycles are checked separately: `npm run cycles`.
  */
 import { dirname, relative, resolve, sep } from 'node:path';
 import js from '@eslint/js';
@@ -91,7 +91,7 @@ const BASELINE = [
 ];
 
 export default tseslint.config(
-  { ignores: ['dist', 'dev-dist', 'node_modules', 'playwright-report', 'test-results', '.vercel'] },
+  { ignores: ['dist', 'dev-dist', 'node_modules', 'playwright-report', 'test-results', 'perf-results', '.vercel'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
@@ -115,6 +115,15 @@ export default tseslint.config(
       'react-hooks/rules-of-hooks': 'error',
       'react-hooks/exhaustive-deps': 'error',
       '@typescript-eslint/no-floating-promises': 'error',
+      // A promise where nothing waits for it: `if (promise)`, an async function as a plain callback. (JSX event
+      // handlers are left alone: `onClick={async () => …}` is fine, React ignores the return value.)
+      '@typescript-eslint/no-misused-promises': ['error', { checksVoidReturn: { attributes: false } }],
+      '@typescript-eslint/await-thenable': 'error',
+      // A new member of a union (a panel, an event, an item slot) must be handled wherever the union is switched on.
+      '@typescript-eslint/switch-exhaustiveness-check': ['error', { considerDefaultExhaustiveForUnions: true }],
+      '@typescript-eslint/only-throw-error': 'error',
+      '@typescript-eslint/no-for-in-array': 'error',
+      eqeqeq: ['error', 'always', { null: 'ignore' }],
       'tidy/module-boundaries': 'error'
     }
   },
@@ -129,6 +138,7 @@ export default tseslint.config(
     languageOptions: { parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname } },
     rules: {
       '@typescript-eslint/no-floating-promises': 'error',
+      '@typescript-eslint/await-thenable': 'error',
       // Playwright's fixture function is called `use`, and fixtures without dependencies take `{}`.
       'no-empty-pattern': 'off'
     }

@@ -9,6 +9,8 @@ const CI = !!process.env.CI;
 
 export default defineConfig({
   testDir: './e2e',
+  // The performance harness has its own config (e2e/perf.config.ts, `npm run perf`).
+  testIgnore: ['perf/**'],
   timeout: 120_000,
   expect: { timeout: 10_000 },
   fullyParallel: false,

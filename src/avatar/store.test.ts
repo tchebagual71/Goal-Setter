@@ -5,7 +5,9 @@ const owned = vi.hoisted(() => new Set<string>());
 
 vi.mock('../content', async () => {
   const f = await import('./test-fixtures');
+  const { getWearableModel } = await import('../content/items');
   return {
+    getWearableModel,
     getItem: (id: string) => f.FIXTURE_ITEMS[id],
     STARTER_OUTFIT_IDS: { top: 'outfit_top_tee', bottom: 'outfit_bottom_shorts', shoes: 'outfit_shoes_sneakers', hat: 'furniture_chair' }
   };

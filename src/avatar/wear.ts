@@ -6,7 +6,7 @@
  */
 import { WEAR_SLOTS, type EquippedOutfit, type ItemDef, type ItemDye, type ItemId, type OutfitPattern, type WearSlot } from '../core/types';
 import { getItem } from '../content';
-import { getWearableModel } from '../content/items';
+import { getWearableModel } from '../content';
 import { EMPTY_OUTFIT, isHexColor, isWearSlot } from './looks';
 
 export type Dyes = Record<ItemId, ItemDye>;

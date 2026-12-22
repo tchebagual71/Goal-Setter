@@ -45,11 +45,11 @@ interface Pose {
 }
 
 /** Where and how a piece is drawn: on the ground, on a tabletop, flat as a rug, or hanging on a wall. */
-function poseOf(p: Pick<PlacedPiece, 'uid' | 'itemId' | 'islandId' | 'x' | 'z' | 'rot'> & { row?: WallRow }, item: ItemDef & { model: ModelSpec }, ignore?: ReadonlySet<string>): Pose {
+function poseOf(p: Pick<PlacedPiece, 'uid' | 'itemId' | 'islandId' | 'x' | 'z' | 'rot'> & { row?: WallRow }, item: ItemDef & { model: ModelSpec }, ignore?: ReadonlySet<string>, roomLevel = homeRoomLevel()): Pose {
   const rotation = (p.rot * Math.PI) / 2;
   const mount = mountIn(item, p.islandId);
   if (mount === 'wall') {
-    const at = wallPose(wallPieceOf(p), homeRoomLevel());
+    const at = wallPose(wallPieceOf(p), roomLevel);
     const hung = hungModel(item);
     const [ox, oy, oz] = hung.offset;
     const c = Math.cos(rotation), s = Math.sin(rotation);
@@ -68,11 +68,12 @@ function modelled(itemId: string): (ItemDef & { model: ModelSpec }) | null {
 }
 
 /** One piece on its own, used only while decorating so it can be tapped and picked up. */
-const PlacedModel = memo(function PlacedModel({ p, y }: { p: PlacedPiece; y: number }) {
+const PlacedModel = memo(function PlacedModel({ p }: { p: PlacedPiece; y: number }) {
   const item = modelled(p.itemId);
-  const claimed = useProgress((s) => s.claimedUnlocks);
-  // `y` changes when the table underneath comes or goes; `claimed` when a room upgrade moves the walls.
-  const pose = useMemo(() => (item ? poseOf(p, item) : null), [item, p, y, claimed]);
+  // A room upgrade moves the walls; `y` (a prop) changes when the table underneath comes or goes. Either re-renders
+  // this piece, and the pose is cheap enough to work out each time.
+  const roomLevel = useProgress(() => homeRoomLevel());
+  const pose = item ? poseOf(p, item, undefined, roomLevel) : null;
   if (!pose) return null;
   const onClick = (e: ThreeEvent<MouseEvent>) => {
     const d = useDecor.getState();
@@ -96,12 +97,12 @@ const _pose = new THREE.Matrix4();
  * Everything placed here, baked into one mesh per material (all plain parts share one): a full room costs a few
  * draw calls however many pieces it holds. Rebuilt only when the placements change outside decorate mode.
  */
-function bakeRoom(items: readonly PlacedPiece[]): { geo: THREE.BufferGeometry; mat: THREE.Material }[] {
+function bakeRoom(items: readonly PlacedPiece[], roomLevel: ReturnType<typeof homeRoomLevel>): { geo: THREE.BufferGeometry; mat: THREE.Material }[] {
   const groups = new Map<THREE.Material, THREE.BufferGeometry[]>();
   for (const p of items) {
     const item = modelled(p.itemId);
     if (!item) continue;
-    const pose = poseOf(p, item);
+    const pose = poseOf(p, item, undefined, roomLevel);
     _pose.compose(_p.set(...pose.position), _q.setFromAxisAngle(_up, pose.rotation), _s.set(...pose.scale));
     for (const b of mergedModel(pose.spec).batches) {
       const g = b.geo.clone().applyMatrix4(_pose);
@@ -119,8 +120,9 @@ function bakeRoom(items: readonly PlacedPiece[]): { geo: THREE.BufferGeometry; m
 }
 
 function BakedPieces({ items }: { items: readonly PlacedPiece[] }) {
-  const claimed = useProgress((s) => s.claimedUnlocks);
-  const meshes = useMemo(() => bakeRoom(items), [items, claimed]);
+  // A room upgrade moves the walls (and what hangs on them).
+  const roomLevel = useProgress(() => homeRoomLevel());
+  const meshes = useMemo(() => bakeRoom(items, roomLevel), [items, roomLevel]);
   useEffect(() => () => meshes.forEach((m) => m.geo.dispose()), [meshes]);
   return (
     <>
@@ -158,9 +160,9 @@ function buildGridGeometry(islandId: PlaceId, area: IslandLayout['decorArea']): 
 }
 
 function DecorGrid({ islandId }: { islandId: PlaceId }) {
-  // Re-read when unlocks change: a room upgrade grows the home's grid.
-  const claimed = useProgress((s) => s.claimedUnlocks);
-  const geo = useMemo(() => buildGridGeometry(islandId, decorAreaOf(islandId)), [islandId, claimed]);
+  // A room upgrade grows the home's grid.
+  const roomLevel = useProgress(() => homeRoomLevel());
+  const geo = useMemo(() => buildGridGeometry(islandId, decorAreaOf(islandId, roomLevel)), [islandId, roomLevel]);
   useEffect(() => () => geo.dispose(), [geo]);
   return <mesh geometry={geo} material={toonMaterial('#ffffff', { opacity: 0.45, side: THREE.DoubleSide })} renderOrder={2} />;
 }

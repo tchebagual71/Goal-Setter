@@ -904,3 +904,93 @@ export function currentFestival(day?), nextFestivals(day?, limit?), visitToday(s
   `gazette-categories|items|ahead|empty`, `gazette-older|newer|archive|weekday`, `visitor-buy|claim|pick|done`,
   `visitor-trade[data-item]`, `visitor-badge`, `hud-seasons[data-kind=collect|gazette|visitor|festival]`,
   `welcome-seasons`, `dialogue-guest`, `menu-seasons`.
+
+### World art: the Living Chart (GDD §8.1, §8.2)
+
+- **Grade contract (`src/core/three/toon.ts`).** Every `toonMaterial()` carries `GRADE_PATCH`: island ink in the
+  shade, a soft world rim, drifting cloud shadow, aerial haze and vignette, all driven by the shared `gradeUniforms`
+  and multiplied by the master switch `uTdOn`. The world scene raises `uTdOn` in `scene.onBeforeRender` and lowers it
+  in `onAfterRender`, so other renderers (avatar preview, item thumbnails) draw ungraded with the same materials.
+  Only the world's `Lights` component writes these uniforms.
+  - `CHARACTER_PATCH.apply` applies the grade first and defines `TD_CHARACTER` (no world rim on characters), so
+    anything that already goes through it (avatar rig, villagers via `CharacterShading`) is graded for free.
+  - A hand-built `MeshToonMaterial` that bypasses `toonMaterial()` must call `GRADE_PATCH.apply(shader)` in its
+    `onBeforeCompile` (it is idempotent) or it will ignore ink, haze and night grade.
+  - `toonMaterial(color, { shader })`: custom patches are applied after the grade; the program cache key is
+    `grade+<patch key>`. Occlusion-fade clones keep their source's patch.
+  - `toonGradient()` is now an 8-texel ramp (`TOON_BANDS`): shade 0.47, half-light, light, full.
+- **Decals (`src/core/three/decals.ts`).** `haloMaterial()`: additive glow shell for lights (any convex vertex-coloured
+  mesh with normals; brightest facing the camera, zero at the silhouette). One writer of its `opacity`: the world's
+  ground decals, with the night level.
+- **World API additions (`src/world/index.tsx`).**
+  ```ts
+  type GrowthLevel = 0 | 1 | 2 | 3 | 4 | 5;
+  interface GrowthProgress { level: GrowthLevel; name: string; into: number; needed: number } // needed 0 at the last level
+  export const GROWTH_NAMES: readonly string[];            // Quiet, Sprouting, Budding, Blooming, Flourishing, Radiant
+  export const GROWTH_MAX: GrowthLevel;
+  export function growthLevel(starsBest: number, starCost: number): GrowthLevel;      // pure
+  export function growthProgress(starsBest: number, starCost: number): GrowthProgress; // pure
+  export function islandGrowth(id: IslandId): GrowthProgress;  // now, from progression (not reactive)
+  export function useGrowthLevel(id: IslandId): GrowthLevel;   // reactive; re-renders only when the level changes
+  export const ARCHIPELAGO_CHART: Record<IslandId, { x: number; y: number }>; // travel-map positions (percent, y down)
+  ```
+  Growth reads `max(progress.stars, progress.blossoms.starsBest)` and `blossoms.picks.length`; it adds no save data.
+  Grown lanterns register obstacles `growth-lantern:<n>` on the current island.
+- **Scene.** Sea, ground and weather are one draw call each (`WATER_PATCH`, `GROUND_PATCH`, `MoodParticles`); the foam,
+  star and glint meshes are gone (now in the sea shader). New meshes: `neighbours` (other islands, one merged mesh),
+  `halos` (night only, one merged mesh), a `starbloom` prop batch once an island has grown. `ShaderWarmup` calls
+  `gl.compile(scene, camera)` whenever the place (island or home interior) changes.
+- **Quality.** `settings.quality === 'low'`: no cloud shadows, vignette, mist, sea glyphs/glitter/stars, ground ticks,
+  halos or neighbour islands; weather particles follow `worldRuntime.particleScale`.
+- **Props.** New `PropType`s: `cypress` (harbour), `willow` (atoll), `fern` (forest), `parasol` (beach), `dandelion`
+  (meadow), `starbloom` (growth). `cypress` and `willow` take the cloud tree's place and footprint on their islands;
+  the others are appended rules with no collision, so every earlier placement, spot and obstacle is unchanged.
+
+### Interface hooks and kit additions (GDD §10.1)
+
+- **Effect hooks (DOM, stable).** `[data-fx="coins|stars|level|streak"]` = the HUD counters (same elements as
+  `hud-coins|stars|level|streak`), each with `data-value` (true value), one `[data-fx-icon]` (where a flying piece
+  lands) and one `[data-fx-number]` (the number's element; for coins and stars its text is written by
+  `juice.useHudCounter`). `[data-fx="task-check"][data-task-id="<id>"]` = every check-off control (`task-check`,
+  `next-up-check`, `onboarding-check`). `[data-fx="next-up"]` = the Next-up card. `src/ui` also exports
+  `hudCounterEl(kind)`, `hudCounterPoint(kind)`, `taskCheckEl(taskId)`, `bumpHudCounter(kind, strength?)`.
+- **`<html data-phase>`** = `dawn | day | dusk | night`, set by the UI from `useGameClock().phase`; theme.css re-tints
+  paper/thread/shadow tokens per phase (ink is never changed). `meta[name=theme-color]` follows.
+- **Kit.** `Button` takes `busy` (sets `aria-busy`, ignores presses). Sheets can be pulled down by the header on
+  phones (`shouldDismissSheet`, `SHEET_*` constants). `keyboardInset()` is the pure part of the keyboard handling;
+  `--kb-inset` and `html[data-kb]` are set while an on-screen keyboard is up. New tokens only add to the old ones:
+  `--radius`, `--radius-sm`, `--shadow`, `--shadow-sm` and every `--c-*` name that existed still work.
+- **New test ids:** `questlog-filter-toggle` (shows / hides the category chips; `aria-expanded`), `swipe-hint`.
+  Quick-add category chips carry `data-suggested` when offered from the typed words.
+- **Selectors that moved:** quest rows are `li.ql-row > .ql-row__card > .ql-row__main`; `.ql-row__body`,
+  `.ql-row__title`, `.ql-row__pin` are unchanged. `TaskRow`'s `reorder` prop became `reorderIndex` / `reorderCount`.
+
+### Reward ladder (GDD §11.1)
+
+- **Task cards are not modal.** `[data-testid="celebration"]` carries `data-modal="true|false"`. A task /
+  bigTask card has `pointer-events: none`, no backdrop, takes no focus and answers only Escape and its own
+  `celebration-dismiss` (a 44 px chip on the card's corner). Other cards are unchanged, except that a tap on
+  them is passed on only to a toast button, or to `fab-add`, `btn-questlog`, `task-check`, `next-up-check`,
+  `panel-add-task`, `panel-questlog`, `decorate-add-task`, `decorate-quests` directly under the finger.
+  Z-layers and the docking contract are unchanged (backdrop 80 < effects canvas 85 < card 86 < onboarding 90).
+- **Impact is synchronous.** On `task:completed` juice plays sound, haptic, burst and payout in the handler;
+  only the card goes through the batched queue. On `task:uncompleted` it reverses them
+  (`reversePayout`, `removeCelebrationRecord`, `settleWorldBursts`). `ui:sfx 'complete'` is the anticipation
+  beat: juice plays the short press tick for it (not at all when the press already sounded on pointer down).
+- **HUD counters.** `useHudCounter(kind: 'coins' | 'stars', value, format?)` returns a ref for a child-less
+  element; juice writes its text (holds while pieces fly, climbs as they land, falls straight back on undo or
+  a purchase). Juice finds targets by `[data-testid="hud-coins|hud-stars|hud-level"]` and lands pieces on the
+  `[data-fx-icon]` inside when there is one. Mounted in `src/ui/Hud.tsx` (`Coins`, `Stars`).
+- **Press feel.** Juice listens (capture, passive) for `pointerdown` on `task-check`, `next-up-check` and
+  `onboarding-check`; `pressFeel(el)` / `releaseFeel()` are exported for controls that want to call it
+  themselves. Web Animations on the control, transform only.
+- **Celebration intensity.** `CelebrationIntensity = 'calm' | 'standard' | 'party'`, exported with
+  `useCelebrationIntensity()`, `setCelebrationIntensity(v)`, `CELEBRATION_INTENSITY_OPTIONS` and the ready
+  `<CelebrationIntensityControl />` (test ids `settings-celebrations`, `settings-celebrations-<value>`).
+  Stored in a new save slice **`juice`** (v1: `{ celebrationIntensity }`), not in `Settings`.
+- **`duckMusic(on, reason?, level?)`** takes a level (deepest wins); `duckMusicFor(level, seconds, reason?)`
+  lifts by itself. New sounds are "stings" inside juice (`playSting`), not `SfxName`s.
+- **Test mode.** `window.__tidyJuice` (`?e2e` only): `setIntensity`, `intensity`, `particles`,
+  `stageRunning`, `activePayouts`, `counterShown(kind)`. `performance.measure('juice:tap-to-sound')` is
+  recorded for each press in test mode.
+

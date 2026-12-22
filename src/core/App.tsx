@@ -25,6 +25,12 @@ export function App() {
     document.documentElement.classList.toggle('reduced-motion', reduced);
   }, [reduced]);
 
+  // The first frame with the interface on it (e2e/perf reads this; it costs nothing otherwise).
+  useEffect(() => {
+    const id = requestAnimationFrame(() => performance.mark('tidy:ui-frame'));
+    return () => cancelAnimationFrame(id);
+  }, []);
+
   // Code-split panels are fetched in the background once the world is up, so opening one is instant.
   useEffect(() => prefetchLazyComponents(), []);
 

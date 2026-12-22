@@ -6,7 +6,10 @@ import { isHomeNodeId } from './home';
 import {
   autoClaimFreeNodes,
   buildLandmark,
+  companionDef,
   grant,
+  introduceCompanions,
+  noteCompanionProgress,
   handleSpotUsed,
   handleTaskCompleted,
   packIndoorDecor,
@@ -41,6 +44,20 @@ function packForHome(): void {
   }
 }
 
+/** A note for each companion that was just earned, with a way to choose who follows. */
+function meetCompanions(): void {
+  const fresh = introduceCompanions();
+  if (fresh.length === 0) return;
+  const def = companionDef(fresh[fresh.length - 1]);
+  const first = useProgress.getState().companion.seen.length === fresh.length;
+  useUI.getState().toast({
+    text: first ? `${def.name} wants to tag along! Your finished tasks brought a little friend.` : fresh.length > 1 ? `${fresh.length} new little friends would like to follow you!` : `${def.name} would like to follow you!`,
+    tone: 'reward',
+    ttlMs: 7000,
+    action: { label: 'Meet them', run: () => useUI.getState().openPanel('villagerQuests', { tab: 'friends' }) }
+  });
+}
+
 export function initProgression(): void {
   if (offs) return;
   offs = [
@@ -50,6 +67,13 @@ export function initProgression(): void {
       const r = reward ?? { coins: 0, stars: 0, xp: 0, items: [] };
       if (r.coins > 0 || r.stars > 0 || r.xp > 0 || (r.items?.length ?? 0) > 0) grant(r, 'goal');
       buildLandmark(goal);
+      noteCompanionProgress({ goalBuilt: true });
+      setTimeout(meetCompanions, 2600);
+    }),
+    // The longest streak ever reached earns companion variants; a streak that ends takes nothing back.
+    bus.on('streak:changed', ({ best, current }) => {
+      noteCompanionProgress({ streakBest: Math.max(best, current) });
+      setTimeout(meetCompanions, 1800);
     }),
     bus.on('reward:grant', ({ source, reward }) => grant(reward, source)),
     bus.on('world:spotUsed', ({ kind }) => {
@@ -84,6 +108,8 @@ export function initProgression(): void {
     bus.on('save:loaded', ({ fresh }) => {
       if (fresh) setupFreshSave();
       else autoClaimFreeNodes();
+      // After core has reported the lifetime task count for this save.
+      setTimeout(meetCompanions, 1500);
       packForHome();
       hangWallPieces();
       registerAllObstacles();

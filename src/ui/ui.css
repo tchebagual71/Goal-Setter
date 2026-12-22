@@ -33,8 +33,13 @@
   animation: ui-breathe 1.8s ease-in-out infinite;
 }
 
+/*
+ * The stamp. Rest: a paper circle with an ink-green rim. Press: it sinks. Checked: it fills with ink, lands a
+ * few degrees askew like a real stamp, the tick is drawn as a stroke and a ring of ink spreads from the rim.
+ */
 .ui-check {
   appearance: none;
+  position: relative;
   border: none;
   background: transparent;
   padding: 0;
@@ -45,27 +50,64 @@
   place-items: center;
   cursor: pointer;
   border-radius: 50%;
+  touch-action: manipulation;
+}
+.ui-check__ring,
+.ui-check__burst {
+  grid-area: 1 / 1;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
 }
 .ui-check__ring {
-  width: 34px;
-  height: 34px;
-  border-radius: 50%;
-  border: 3px solid var(--c-mint-deep);
-  background: #fff;
+  border: 2.5px solid var(--c-mint-deep);
+  background: var(--c-card);
   display: grid;
   place-items: center;
-  color: transparent;
-  transition: background 0.15s ease, color 0.15s ease, transform 0.15s ease;
-  box-shadow: inset 0 -3px 0 rgba(79, 179, 162, 0.18);
+  transition: transform var(--d-1) var(--ease-out), background-color var(--d-2) ease;
+  box-shadow: inset 0 -3px 0 rgba(47, 138, 123, 0.14);
 }
-.ui-check:hover .ui-check__ring {
-  color: rgba(79, 179, 162, 0.45);
-  transform: scale(1.06);
+.ui-check__burst {
+  border: 2px solid var(--c-mint-deep);
+  opacity: 0;
+  pointer-events: none;
+}
+.ui-check__tick {
+  display: block;
+  overflow: visible;
+}
+.ui-check__tick path {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 3.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+}
+@media (hover: hover) {
+  .ui-check:hover:not(:disabled):not(.is-checked) .ui-check__tick path {
+    stroke: rgba(47, 138, 123, 0.4);
+    stroke-dashoffset: 0;
+    transition: stroke-dashoffset var(--d-2) var(--ease-out);
+  }
+}
+.ui-check:active:not(:disabled):not(.is-checked) .ui-check__ring {
+  transform: scale(0.84);
+  background: var(--c-mint-wash);
 }
 .ui-check.is-checked .ui-check__ring {
   background: var(--c-mint-deep);
-  color: #fff;
-  animation: ui-checkpop 0.38s cubic-bezier(0.2, 1.6, 0.4, 1);
+  box-shadow: none;
+  transform: rotate(-7deg);
+  animation: ui-stamp var(--d-4) var(--spring) both;
+}
+.ui-check.is-checked .ui-check__tick path {
+  stroke-dashoffset: 0;
+  transition: stroke-dashoffset 200ms var(--ease-out) 70ms;
+}
+.ui-check.is-checked .ui-check__burst {
+  animation: ui-ink 460ms var(--ease-out) both;
 }
 .ui-check:disabled {
   cursor: default;
@@ -73,34 +115,48 @@
 .ui-check--static {
   cursor: default;
 }
-.ui-check--static .ui-check__ring {
+.ui-check--static .ui-check__ring,
+.ui-check--static.is-checked .ui-check__ring {
   animation: none;
   background: var(--c-mint);
   border-color: var(--c-mint);
+}
+.ui-check--static .ui-check__tick path {
+  stroke: var(--c-on-mint);
+  transition: none;
 }
 .ui-check--big {
   width: 76px;
   height: 76px;
 }
+.ui-check--big .ui-check__ring,
+.ui-check--big .ui-check__burst {
+  width: 60px;
+  height: 60px;
+}
 .ui-check--big .ui-check__ring {
-  width: 64px;
-  height: 64px;
   border-width: 4px;
+}
+.ui-check--big:not(.is-checked) .ui-check__ring {
   animation: ui-breathe 1.6s ease-in-out infinite;
 }
-.ui-check--big.is-checked .ui-check__ring {
-  animation: ui-checkpop 0.38s cubic-bezier(0.2, 1.6, 0.4, 1);
-}
 
-@keyframes ui-checkpop {
+@keyframes ui-stamp {
   0% {
-    transform: scale(0.7);
-  }
-  60% {
-    transform: scale(1.22);
+    transform: scale(0.78) rotate(0deg);
   }
   100% {
+    transform: scale(1) rotate(-7deg);
+  }
+}
+@keyframes ui-ink {
+  0% {
+    opacity: 0.6;
     transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.95);
   }
 }
 @keyframes ui-breathe {
@@ -172,14 +228,6 @@
   gap: 6px;
   min-width: 0;
 }
-.hud-wallet {
-  display: flex;
-  gap: 5px;
-  min-width: 0;
-}
-.hud-clock {
-  flex: none;
-}
 .hud-clock__ampm {
   font-size: 0.86em;
 }
@@ -200,52 +248,22 @@
   .hud-top {
     row-gap: 6px;
   }
-  .hud-wallet,
   .hud-chips {
     gap: 4px;
   }
   .hud-pill {
     gap: 3px;
-    padding: 0 7px 0 4px;
+    padding: 0 7px 0 5px;
     font-size: 14px;
   }
   .hud-chip {
     gap: 3px;
     padding: 0 7px;
-    font-size: 13px;
   }
   /* No "am"/"pm" on a phone: the sun / moon icon says which half of the day it is (the label keeps the full time). */
   .hud-clock__ampm {
     display: none;
   }
-}
-.hud-btn {
-  appearance: none;
-  border: 3px solid #fff;
-  position: relative;
-  flex: none;
-  width: var(--tap);
-  height: var(--tap);
-  border-radius: 50%;
-  background: var(--c-panel);
-  box-shadow: var(--shadow-sm);
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-  color: var(--c-ink);
-  padding: 0;
-  transition: transform 0.12s ease;
-}
-.hud-btn:active {
-  transform: scale(0.92);
-}
-.hud-level {
-  background: transparent;
-  border: none;
-  box-shadow: none;
-}
-.hud-level svg {
-  filter: drop-shadow(0 3px 0 rgba(120, 90, 60, 0.15));
 }
 .hud-level__n {
   font: 900 14px var(--font);
@@ -254,37 +272,80 @@
 .hud-level__arc {
   transition: stroke-dasharray 0.6s ease;
 }
+/*
+ * HUD pieces, loudest to quietest:
+ *  1. the wallet (one sticker: coins | stars) and the Next-up card: paper with the die-cut edge;
+ *  2. the menu button and the level ring;
+ *  3. status tags (clock, streak, combo, home…): small translucent paper, no edge, so a row of five reads as
+ *     one quiet line. Only a tag that asks for a tap ("Claim!") is filled.
+ */
+.hud-btn {
+  appearance: none;
+  border: var(--edge);
+  position: relative;
+  flex: none;
+  width: var(--tap);
+  height: var(--tap);
+  border-radius: 50%;
+  background: var(--c-hud);
+  box-shadow: var(--e-2);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  color: var(--c-ink);
+  padding: 0;
+  transition: transform var(--d-1) var(--ease-out), box-shadow var(--d-1) var(--ease-out);
+  touch-action: manipulation;
+}
+.hud-btn:active {
+  transform: translateY(var(--cut-2));
+  box-shadow: 0 0 0 var(--c-cut);
+}
+.hud-level {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+.hud-level:active {
+  transform: scale(0.92);
+}
+.hud-level svg {
+  filter: drop-shadow(0 3px 0 var(--c-cut));
+}
+.hud-wallet {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  height: 40px;
+  border-radius: var(--r-pill);
+  background: var(--c-hud);
+  border: var(--edge);
+  box-shadow: var(--e-2);
+}
 .hud-pill {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 36px;
-  padding: 0 11px 0 7px;
-  border-radius: 999px;
-  background: var(--c-panel);
-  border: 3px solid #fff;
-  box-shadow: var(--shadow-sm);
+  height: 100%;
+  padding: 0 10px 0 7px;
   font-weight: 900;
   font-size: 15px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   min-width: 0;
 }
-.hud-pill > svg {
+/* The seam between the two halves of the wallet. */
+.hud-pill + .hud-pill {
+  border-left: var(--seam);
+}
+.hud-pill__icon {
   flex: none;
+  display: grid;
+  place-items: center;
 }
 .hud-pill__n {
   min-width: 0;
   overflow: hidden;
-}
-.hud-pill.is-counting {
-  animation: hud-bump 0.35s ease;
-  background: #fff6d8;
-}
-@keyframes hud-bump {
-  50% {
-    transform: scale(1.1);
-  }
 }
 .hud-chip {
   display: inline-flex;
@@ -292,13 +353,47 @@
   gap: 5px;
   height: 32px;
   padding: 0 10px;
-  border-radius: 999px;
-  background: rgba(255, 250, 240, 0.92);
-  border: 2px solid #fff;
-  box-shadow: var(--shadow-sm);
+  border-radius: var(--r-pill);
+  background: var(--c-hud);
+  box-shadow: var(--e-1);
   font-weight: 800;
   font-size: 14px;
   white-space: nowrap;
+  color: var(--c-ink);
+}
+.hud-chip__icon {
+  display: grid;
+  place-items: center;
+}
+.hud-clock {
+  flex: none;
+}
+.hud-streak {
+  color: var(--c-ink-soft);
+}
+.hud-streak.is-on {
+  color: #a8481a;
+}
+.hud-combo {
+  color: var(--c-on-lemon);
+  animation: ui-slidein var(--d-3) var(--spring-soft);
+}
+.hud-combo svg {
+  color: #b97d10;
+}
+.hud-nextup {
+  align-self: flex-start;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  max-width: min(440px, 100%);
+  min-height: 52px;
+  padding: 2px 14px 2px 2px;
+  border-radius: var(--r-pill);
+  background: var(--c-hud);
+  border: var(--edge);
+  box-shadow: var(--e-3);
+  animation: ui-slidein var(--d-3) var(--spring-soft);
 }
 .hud-season--spring {
   color: #e0789e;
@@ -312,13 +407,6 @@
 .hud-season--winter {
   color: #6aa7d8;
 }
-.hud-streak {
-  color: var(--c-ink-soft);
-}
-.hud-streak.is-on {
-  color: #d8692f;
-  background: #fff1e4;
-}
 .hud-grace {
   width: 9px;
   height: 9px;
@@ -330,30 +418,11 @@
   background: currentColor;
   opacity: 1;
 }
-.hud-combo {
-  background: var(--c-lemon);
-  color: #5a4210;
-  animation: ui-slidein 0.3s ease;
-}
 /* Phones: with a Seasons chip in the row too, the bolt and the number say it. */
 @media (max-width: 430px) {
   .hud-chips:has(.sn-hud) .hud-combo__word {
     display: none;
   }
-}
-.hud-nextup {
-  align-self: flex-start;
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  max-width: min(440px, 100%);
-  min-height: 52px;
-  padding: 2px 14px 2px 2px;
-  border-radius: 999px;
-  background: rgba(255, 250, 240, 0.96);
-  border: 3px solid #fff;
-  box-shadow: var(--shadow);
-  animation: ui-slidein 0.3s ease;
 }
 .hud-nextup.is-checking {
   animation: hud-out 0.42s ease forwards;
@@ -448,8 +517,10 @@
 .ctl-fab:hover {
   transform: scale(1.05) rotate(6deg);
 }
+/* Pressed: the sticker goes down onto its shadow. */
 .ctl-fab:active {
-  transform: scale(0.9);
+  transform: translateY(5px) scale(0.97);
+  box-shadow: 0 1px 0 rgba(170, 90, 50, 0.3), 0 4px 10px rgba(120, 90, 60, 0.2);
 }
 .ctl-ql {
   appearance: none;
@@ -624,13 +695,13 @@
   gap: 8px;
   padding: 6px 6px 6px 12px;
   min-height: 52px;
-  border-radius: 18px;
+  border-radius: var(--r-md);
   background: var(--c-panel);
-  border: 3px solid #fff;
-  box-shadow: var(--shadow);
+  border: var(--edge);
+  box-shadow: var(--e-3);
   font-weight: 800;
   font-size: 15px;
-  animation: ui-slidein 0.25s cubic-bezier(0.2, 1.3, 0.4, 1);
+  animation: ui-slidein var(--d-3) var(--spring-soft);
 }
 .ui-toast__icon {
   width: 30px;
@@ -662,13 +733,18 @@
   padding: 0 14px;
   border-radius: 999px;
   background: var(--c-mint);
-  color: #24433d;
+  color: var(--c-on-mint);
   font-weight: 900;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--e-1);
+  transition: transform var(--d-1) var(--ease-out), box-shadow var(--d-1) var(--ease-out);
+}
+.ui-toast__action:active {
+  transform: translateY(var(--cut-1));
+  box-shadow: 0 0 0 var(--c-cut);
 }
 .ui-toast__close {
   appearance: none;
@@ -685,35 +761,8 @@
 }
 
 /* ---------- quick add ---------- */
-.qa-form {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.qa-row {
-  display: flex;
-  gap: 8px;
-}
 .onb .qa-suggest {
   justify-content: center;
-}
-.qa-input {
-  flex: 1 1 140px;
-  min-width: 0;
-  min-height: 52px;
-  font-size: 17px;
-  font-weight: 700;
-  border-radius: 18px;
-}
-.qa-submit {
-  min-height: 52px;
-  padding: 0 18px;
-  flex: none;
-}
-.qa-status {
-  min-height: 22px;
-  font-weight: 800;
-  font-size: 14px;
 }
 .qa-error {
   color: #b5562a;
@@ -731,11 +780,6 @@
     opacity: 0;
   }
 }
-.qa-suggest {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
 .qa-suggest__chip,
 .qa-cat,
 .qa-today,
@@ -743,10 +787,10 @@
 .te-chip {
   appearance: none;
   border: 2px solid var(--c-line);
-  background: #fff;
+  background: var(--c-card);
   min-height: var(--tap);
   padding: 0 12px;
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   font-weight: 800;
   font-size: 14px;
   display: inline-flex;
@@ -755,32 +799,23 @@
   cursor: pointer;
   color: var(--c-ink);
   white-space: nowrap;
+  transition: transform var(--d-1) var(--ease-out), background-color var(--d-2) ease, border-color var(--d-2) ease;
+  touch-action: manipulation;
+}
+.qa-suggest__chip:active,
+.qa-cat:active,
+.qa-today:active,
+.ql-filter:active,
+.te-chip:active {
+  transform: scale(0.95);
 }
 .qa-suggest__chip svg {
   color: #e4a11b;
-}
-.qa-options {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
 }
 .qa-sizes,
 .te-sizes {
   display: inline-flex;
   gap: 6px;
-}
-.qa-size {
-  appearance: none;
-  border: 2px solid var(--c-line);
-  background: #fff;
-  width: 44px;
-  height: 44px;
-  border-radius: 14px;
-  font-weight: 900;
-  font-size: 16px;
-  cursor: pointer;
-  color: var(--c-ink);
 }
 .qa-size[aria-checked='true'],
 .te-size[aria-checked='true'] {
@@ -804,24 +839,18 @@
   border-color: var(--c-mint);
   color: #24433d;
 }
-.qa-cats {
-  display: flex;
-  gap: 6px;
-  overflow-x: auto;
-  scrollbar-width: none;
-  padding-bottom: 2px;
-}
 .qa-cat svg,
 .ql-filter svg {
   color: var(--cat, var(--c-ink-soft));
 }
+/* Chosen: the category's colour as a wash and a rim, with ink text (white on the pastels would be unreadable). */
 .qa-cat[aria-checked='true'] {
-  background: var(--cat);
+  background: color-mix(in srgb, var(--cat) 26%, #fff);
   border-color: var(--cat);
-  color: #fff;
+  box-shadow: var(--e-1);
 }
 .qa-cat[aria-checked='true'] svg {
-  color: #fff;
+  color: var(--c-ink);
 }
 
 /* ---------- quest log ---------- */
@@ -843,59 +872,13 @@
   height: 20px;
   padding: 0 6px;
   border-radius: 999px;
-  background: #fff;
+  background: var(--c-card);
   font-size: 12px;
   display: grid;
   place-items: center;
 }
-.ql-filters {
-  display: flex;
-  gap: 6px;
-  overflow-x: auto;
-  scrollbar-width: none;
-  padding: 0 2px 10px;
-}
 .ql-filter[aria-checked='true'] svg {
   color: #24433d;
-}
-.ql-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.ql-row {
-  background: #fff;
-  border-radius: 18px;
-  box-shadow: var(--shadow-sm);
-  border: 2px solid transparent;
-  transition: transform 0.25s ease, opacity 0.25s ease;
-}
-.ql-row--overdue {
-  border-color: #f7d2b6;
-  background: #fffaf4;
-}
-.ql-row--leaving {
-  animation: ql-leave 0.42s ease forwards;
-}
-@keyframes ql-leave {
-  0%,
-  40% {
-    transform: none;
-    opacity: 1;
-  }
-  100% {
-    transform: translateX(40%);
-    opacity: 0;
-  }
-}
-.ql-row__main {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 8px 4px 4px;
 }
 .ql-row__body {
   appearance: none;
@@ -914,74 +897,6 @@
 }
 .ql-row__body--static {
   cursor: default;
-}
-.ql-row__title {
-  font-weight: 800;
-  font-size: 16px;
-  line-height: 1.25;
-  overflow-wrap: anywhere;
-}
-.ql-row--done .ql-row__title {
-  color: var(--c-ink-soft);
-  text-decoration: line-through;
-  text-decoration-color: rgba(125, 110, 96, 0.4);
-}
-.ql-row__pin {
-  color: var(--c-peach);
-  vertical-align: -2px;
-  margin-right: 4px;
-}
-.ql-row__chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-.ql-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--c-panel-2);
-  font-size: 13px;
-  font-weight: 800;
-  color: var(--c-ink-soft);
-  min-height: 22px;
-}
-.ql-chip--size {
-  color: var(--c-ink);
-  min-width: 24px;
-  justify-content: center;
-}
-.ql-chip--size-S {
-  background: #d7f0e9;
-}
-.ql-chip--size-M {
-  background: #ffe7b0;
-}
-.ql-chip--size-L {
-  background: #ffd0bb;
-}
-.ql-chip--overdue {
-  background: #ffe4cf;
-  color: #a45422;
-}
-.ql-chip--cat svg {
-  color: var(--cat);
-}
-.ql-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--cat);
-}
-.ql-chip--goal {
-  background: #fde7d8;
-  color: #9c5a33;
-}
-.ql-chip--reward {
-  background: #fff4d1;
-  color: #8a6512;
 }
 .ql-subtoggle {
   appearance: none;
@@ -1058,23 +973,12 @@
   display: grid;
   place-items: center;
   flex: none;
-  background: #fff;
+  background: var(--c-card);
   color: #fff;
 }
 .ql-sub.is-done .ql-sub__box,
 .ql-sub__box.is-done {
   background: var(--c-mint-deep);
-}
-.ql-section {
-  font-size: 14px;
-  font-weight: 900;
-  color: var(--c-ink-soft);
-  margin: 16px 2px 8px;
-  text-transform: uppercase;
-  letter-spacing: 0.6px;
-}
-.ql-section:first-child {
-  margin-top: 4px;
 }
 .ql-empty {
   display: flex;
@@ -1094,28 +998,509 @@
 }
 .ql-addbtn {
   flex: none;
+  min-height: var(--tap);
 }
 
-/* quick-add due chips */
+
+/* ---------- quest log: chrome, groups, rows ---------- */
+.ql-panel .ti-panel__body {
+  padding-top: 10px;
+}
+.ql-chrome {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.ql-chrome .ti-tabs {
+  padding-bottom: 3px;
+}
+.ql-tools {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.ql-filters {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  touch-action: pan-x;
+  scrollbar-width: none;
+  padding: 0 2px 3px;
+}
+.ql-filters::-webkit-scrollbar {
+  display: none;
+}
+.ql-filtertoggle {
+  appearance: none;
+  flex: none;
+  width: var(--tap);
+  height: var(--tap);
+  border: 2px solid var(--c-line);
+  border-radius: 50%;
+  background: var(--c-card);
+  color: var(--c-ink-soft);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  padding: 0;
+  transition: background-color var(--d-2) ease, transform var(--d-1) var(--ease-out);
+}
+.ql-filtertoggle:active {
+  transform: scale(0.92);
+}
+.ql-filtertoggle[aria-expanded='true'] {
+  background: var(--c-panel-2);
+  color: var(--c-ink);
+}
+.ql-filtertoggle.is-on {
+  background: var(--c-mint);
+  border-color: var(--c-mint);
+  color: var(--c-on-mint);
+}
+.ql-filters {
+  animation: ql-menu-in var(--d-2) var(--ease-out);
+}
+.ql-content {
+  display: flex;
+  flex-direction: column;
+}
+.ql-today,
+.ql-group,
+.ql-anytime {
+  display: flex;
+  flex-direction: column;
+}
+/* Group heading: label, a small count stamp, an aside, then a stitched seam running to the edge. */
+.ql-section {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 14px 2px 8px;
+  font: var(--t-label);
+  font-weight: 900;
+  color: var(--c-ink-soft);
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+}
+.ql-section::after {
+  content: '';
+  flex: 1 1 16px;
+  min-width: 16px;
+  border-top: var(--seam);
+  margin-left: 4px;
+}
+.ql-content > :first-child .ql-section:first-child,
+.ql-content > .ql-section:first-child,
+.ql-today > .ql-group:first-child > .ql-section,
+.ql-day:first-child .ql-day__head {
+  margin-top: 2px;
+}
+.ql-section__label {
+  color: var(--c-ink);
+}
+.ql-section__dot {
+  display: none;
+}
+.ql-section__count {
+  min-width: 22px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: var(--r-pill);
+  background: var(--c-panel-2);
+  color: var(--c-ink);
+  font-size: 12px;
+  letter-spacing: 0;
+  display: inline-grid;
+  place-items: center;
+}
+.ql-section__count--done {
+  background: var(--c-mint-wash);
+  color: var(--c-mint-ink);
+  text-transform: none;
+}
+.ql-section__hint {
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 700;
+}
+.ql-list {
+  list-style: none;
+  margin: 0 -4px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+/*
+ * A row is a wrapper (it holds the swipe actions underneath and keeps its place in the list) and a card that
+ * moves. Rows far off screen skip layout and paint (content-visibility): the wrapper's padding leaves room for
+ * the card's cut shadow and for focus rings, which paint containment would otherwise clip.
+ */
+.ql-row {
+  position: relative;
+  padding: 0 4px 8px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 74px;
+}
+.ql-sentinel {
+  height: 1px;
+}
+.ql-row__under {
+  position: absolute;
+  inset: 0 4px 8px;
+  border-radius: var(--r-md);
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 16px;
+  font-weight: 900;
+  font-size: 15px;
+}
+.ql-row[data-swipe] .ql-row__under {
+  display: flex;
+}
+.ql-row[data-swipe='done'] .ql-row__under {
+  background: var(--c-mint);
+  color: var(--c-on-mint);
+}
+.ql-row[data-swipe='later'] .ql-row__under {
+  background: var(--c-lemon);
+  color: var(--c-on-lemon);
+}
+.ql-row__act {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  opacity: 0.7;
+  transform: scale(0.92);
+  transition: transform var(--d-3) var(--spring), opacity var(--d-2) ease;
+}
+.ql-row[data-swipe='done'] .ql-row__act--later,
+.ql-row[data-swipe='later'] .ql-row__act--done {
+  visibility: hidden;
+}
+.ql-row[data-armed] .ql-row__act {
+  opacity: 1;
+  transform: scale(1.1);
+}
+.ql-row__card {
+  position: relative;
+  background: var(--c-card);
+  border-radius: var(--r-md);
+  box-shadow: var(--e-2);
+  border: 2px solid transparent;
+  /* Up and down scrolls the list; sideways is ours (swipe). */
+  touch-action: pan-y;
+}
+.ql-row--overdue .ql-row__card {
+  border-color: #f7d2b6;
+  background: #fffaf4;
+}
+.ql-row--done {
+  padding-bottom: 6px;
+}
+.ql-row--done .ql-row__card {
+  background: var(--c-panel-2);
+  box-shadow: none;
+}
+.ql-row--leaving .ql-row__card {
+  animation: ql-leave 420ms var(--ease-in-out) both;
+}
+@keyframes ql-leave {
+  0%,
+  52% {
+    transform: none;
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(-6px) scale(0.97);
+    opacity: 0;
+  }
+}
+.ql-row__main {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 6px 3px 2px;
+}
+.ql-row__title {
+  font-weight: 800;
+  font-size: 16px;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+/* The strike is drawn across the name, line by line, as the stamp lands. */
+.ql-row__name {
+  background: linear-gradient(currentColor, currentColor) no-repeat 0 56% / 0% 2px;
+  transition: background-size 220ms var(--ease-out) 90ms, color 220ms ease 90ms;
+}
+.ql-row--leaving .ql-row__name {
+  background-size: 100% 2px;
+  color: var(--c-ink-soft);
+}
+.ql-row--done .ql-row__title {
+  color: var(--c-ink-soft);
+  text-decoration: line-through;
+  text-decoration-color: rgba(125, 110, 96, 0.45);
+}
+.ql-row__pin {
+  color: #d9773a;
+  vertical-align: -2px;
+  margin-right: 4px;
+}
+/* Info tags: quiet by default (icon + words), filled only when they carry weight (size, overdue, rewards). */
+.ql-row__chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+}
+.ql-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--c-ink-soft);
+  min-height: 20px;
+  border-radius: var(--r-pill);
+}
+.ql-chip--size {
+  color: var(--c-ink);
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 900;
+  justify-content: center;
+}
+.ql-chip--size-S {
+  background: #d7f0e9;
+}
+.ql-chip--size-M {
+  background: #ffe7b0;
+}
+.ql-chip--size-L {
+  background: #ffd0bb;
+}
+.ql-chip--due svg {
+  color: var(--c-mint-deep);
+}
+.ql-chip--overdue {
+  background: var(--c-overdue-wash);
+  color: var(--c-overdue-ink);
+  padding: 1px 8px;
+}
+.ql-chip--cat svg {
+  color: var(--cat);
+}
+.ql-chip--goal {
+  color: #9c5a33;
+}
+.ql-chip--reward {
+  background: var(--c-lemon-wash);
+  color: #8a6512;
+  padding: 1px 8px;
+}
+.ql-day + .ql-day {
+  margin-top: 4px;
+}
+.ql-hint {
+  margin: 4px 2px 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--c-ink-soft);
+}
+.ql-hint > svg {
+  flex: none;
+  color: var(--c-mint-deep);
+}
+.ql-hint > span {
+  flex: 1;
+  min-width: 0;
+}
+.ql-empty__art {
+  max-width: 100%;
+  height: auto;
+}
+.ql-empty__sun {
+  transform-origin: 128px 26px;
+  animation: ui-breathe 3.6s ease-in-out infinite;
+}
+.ql-empty__boat {
+  animation: ql-drift 5s ease-in-out infinite alternate;
+}
+.ql-empty__hammock,
+.ql-empty__flag,
+.ql-empty__leaf {
+  transform-box: fill-box;
+  transform-origin: 0 50%;
+  animation: ql-sway 3.2s ease-in-out infinite alternate;
+}
+.ql-empty__hammock {
+  transform-origin: 50% 0;
+}
+.ql-empty__leaf {
+  transform-origin: 100% 100%;
+}
+.ql-empty__leaf--r {
+  transform-origin: 0 100%;
+  animation-delay: -1.2s;
+}
+@keyframes ql-drift {
+  to {
+    transform: translateX(9px);
+  }
+}
+@keyframes ql-sway {
+  from {
+    transform: rotate(-2.5deg);
+  }
+  to {
+    transform: rotate(2.5deg);
+  }
+}
+
+
+/* quick-add: field, then one-tap rails (when · size · category). Every rail scrolls sideways on its own. */
+.qa-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.qa-panel .ti-panel__body {
+  padding-top: 12px;
+  padding-bottom: 12px;
+}
+.qa-row {
+  display: flex;
+  gap: 8px;
+}
+.qa-input {
+  flex: 1 1 140px;
+  min-width: 0;
+  min-height: 52px;
+  font-size: 17px;
+  font-weight: 700;
+  border-radius: var(--r-md);
+}
+.qa-submit {
+  min-height: 52px;
+  padding: 0 18px;
+  flex: none;
+}
+.qa-status {
+  min-height: 20px;
+  font-weight: 800;
+  font-size: 14px;
+  line-height: 20px;
+}
+.qa-when,
+.qa-cats,
+.qa-suggest,
+.qa-panel .qa-suggest {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  touch-action: pan-x;
+  scrollbar-width: none;
+  /* Room for focus rings inside the scroller's clip. */
+  margin: -3px;
+  padding: 3px;
+}
+.qa-when::-webkit-scrollbar,
+.qa-cats::-webkit-scrollbar,
+.qa-suggest::-webkit-scrollbar {
+  display: none;
+}
+.qa-when > *,
+.qa-cats > *,
+.qa-suggest > * {
+  flex: none;
+}
+.onb .qa-suggest {
+  flex-wrap: wrap;
+  overflow: visible;
+}
+.qa-when .td-row {
+  flex-wrap: nowrap;
+}
+.qa-when .td-hint {
+  display: none;
+}
 .qa-due {
   display: inline-flex;
   gap: 6px;
+  transition: opacity var(--d-2) ease;
 }
+/* A typed date is in charge: the two quick chips step back (they still work if it is removed). */
+.qa-due.is-overridden {
+  opacity: 0.55;
+}
+.qa-options {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.qa-more {
+  margin-right: -6px;
+}
+.qa-size {
+  appearance: none;
+  border: 2px solid var(--c-line);
+  background: var(--c-card);
+  width: 44px;
+  height: 44px;
+  border-radius: var(--r-sm);
+  font-weight: 900;
+  font-size: 16px;
+  cursor: pointer;
+  color: var(--c-ink);
+  transition: transform var(--d-1) var(--ease-out), background-color var(--d-2) ease;
+  touch-action: manipulation;
+}
+.qa-size:active {
+  transform: scale(0.92);
+}
+.qa-cat.is-suggested {
+  border-style: dashed;
+  border-color: var(--cat);
+  animation: qa-pulse var(--d-4) var(--spring);
+}
+.qa-cat.is-suggested svg {
+  color: #b97d10;
+}
+
 
 /* task row: "more" button + quick menu */
 .ql-more {
   appearance: none;
   border: none;
   background: none;
-  width: var(--tap);
+  position: relative;
+  width: 36px;
   height: var(--tap);
-  min-width: var(--tap);
+  min-width: 36px;
   border-radius: 14px;
   display: grid;
   place-items: center;
   cursor: pointer;
   color: var(--c-ink-soft);
   flex: none;
+}
+/* 36 px wide to leave the title room; the hit area is still 44. */
+.ql-more::after {
+  content: '';
+  position: absolute;
+  inset: 0 -4px;
 }
 .ql-more:hover,
 .ql-more[aria-expanded='true'] {
@@ -1187,11 +1572,6 @@
 }
 
 /* Today tab: today's list, the Anytime preview and the "pick up to 3" card */
-.ql-today {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
 .ql-today__clear {
   margin: 2px 2px 0;
   display: flex;
@@ -1204,20 +1584,6 @@
 .ql-today__clear svg {
   color: #e4a11b;
   flex: none;
-}
-.ql-anytime {
-  display: flex;
-  flex-direction: column;
-}
-.ql-anytime .ql-section {
-  margin-top: 10px;
-}
-.ql-section__hint {
-  margin-left: 8px;
-  text-transform: none;
-  letter-spacing: 0;
-  font-weight: 700;
-  opacity: 0.85;
 }
 .ql-anytime__all {
   align-self: flex-start;
@@ -1282,7 +1648,7 @@
   width: 100%;
   min-height: 48px;
   border: 2px solid var(--c-line);
-  background: #fff;
+  background: var(--c-card);
   border-radius: 14px;
   padding: 6px 10px;
   display: flex;
@@ -1307,7 +1673,7 @@
   height: 26px;
   border-radius: 9px;
   border: 2.5px solid var(--c-mint-deep);
-  background: #fff;
+  background: var(--c-card);
   color: #fff;
   display: grid;
   place-items: center;
@@ -1449,7 +1815,7 @@
 .te-cat {
   appearance: none;
   border: 2px solid var(--c-line);
-  background: #fff;
+  background: var(--c-card);
   border-radius: 14px;
   min-height: 60px;
   padding: 6px 2px;
@@ -1478,7 +1844,7 @@
 .te-size {
   appearance: none;
   border: 2px solid var(--c-line);
-  background: #fff;
+  background: var(--c-card);
   border-radius: 14px;
   min-height: 52px;
   min-width: 84px;
@@ -1541,7 +1907,7 @@
 .te-weekday {
   appearance: none;
   border: 2px solid var(--c-line);
-  background: #fff;
+  background: var(--c-card);
   width: 44px;
   height: 44px;
   border-radius: 50%;
@@ -1635,7 +2001,7 @@
   width: 22px;
   height: 22px;
   border-radius: 50%;
-  background: #fff;
+  background: var(--c-card);
   box-shadow: var(--shadow-sm);
   transition: transform 0.18s cubic-bezier(0.2, 1.4, 0.4, 1);
 }
@@ -1691,7 +2057,7 @@
   gap: 8px;
 }
 .gl-card {
-  background: #fff;
+  background: var(--c-card);
   border-radius: 18px;
   box-shadow: var(--shadow-sm);
   overflow: hidden;
@@ -1796,7 +2162,7 @@
 .gl-lm {
   appearance: none;
   border: 2px solid var(--c-line);
-  background: #fff;
+  background: var(--c-card);
   border-radius: 14px;
   padding: 8px 4px;
   min-height: 96px;
@@ -1891,7 +2257,7 @@
   font-weight: 900;
   padding: 1px 6px;
   border-radius: 999px;
-  background: #fff;
+  background: var(--c-card);
   white-space: nowrap;
 }
 .tv-pill--current {
@@ -2012,7 +2378,7 @@
   color: var(--c-ink-soft);
 }
 .st-seg__btn[aria-checked='true'] {
-  background: #fff;
+  background: var(--c-card);
   color: var(--c-ink);
   box-shadow: var(--shadow-sm);
 }
@@ -2069,7 +2435,7 @@
   gap: 8px;
 }
 .sx-tile {
-  background: #fff;
+  background: var(--c-card);
   border-radius: 16px;
   box-shadow: var(--shadow-sm);
   padding: 10px 6px;
@@ -2096,7 +2462,7 @@
 }
 .sx-week {
   margin: 0;
-  background: #fff;
+  background: var(--c-card);
   border-radius: 16px;
   box-shadow: var(--shadow-sm);
   padding: 8px;
@@ -2257,12 +2623,6 @@
 }
 
 /* quest log: search + sort row */
-.ql-tools {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  margin-bottom: 8px;
-}
 .ql-search {
   position: relative;
   flex: 1 1 auto;
@@ -2322,7 +2682,8 @@
   padding-left: 34px;
   border-radius: 999px;
   font-weight: 800;
-  font-size: 14px;
+  /* 16 px: a smaller select makes iOS zoom the page when it opens. */
+  font-size: 16px;
   max-width: 150px;
   text-overflow: ellipsis;
 }
@@ -2342,15 +2703,6 @@
 }
 
 /* Done tab: history by day */
-.ql-day + .ql-day {
-  margin-top: 6px;
-}
-.ql-day__head {
-  margin-top: 14px;
-}
-.ql-day:first-child .ql-day__head {
-  margin-top: 4px;
-}
 .ql-more-history {
   display: flex;
   flex-direction: column;
@@ -2469,54 +2821,74 @@
   }
 }
 
-/* ---------- menu ---------- */
+/* ---------- menu: two shelves of paper tiles, four across ---------- */
+.mn-panel .ti-panel__body {
+  padding-top: 6px;
+}
+.mn-group__title {
+  margin-top: 10px;
+}
 .mn-grid {
   list-style: none;
   margin: 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 10px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
 }
 .mn-tile {
   appearance: none;
-  border: 3px solid #fff;
+  border: none;
   position: relative;
   width: 100%;
-  min-height: 92px;
-  border-radius: 20px;
-  background: #fff;
-  box-shadow: var(--shadow-sm);
+  min-height: 84px;
+  padding: 8px 2px 6px;
+  border-radius: var(--r-md);
+  background: var(--c-card);
+  box-shadow: var(--e-2);
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   gap: 6px;
   cursor: pointer;
-  font-weight: 900;
+  font-weight: 800;
   font-size: 14px;
+  line-height: 1.15;
   color: var(--c-ink);
-  transition: transform 0.12s ease;
+  transition: transform var(--d-1) var(--ease-out), box-shadow var(--d-1) var(--ease-out);
+  touch-action: manipulation;
 }
 .mn-tile:active {
-  transform: scale(0.95);
+  transform: translateY(var(--cut-2));
+  box-shadow: 0 0 0 var(--c-cut);
 }
 .mn-tile__icon {
-  width: 48px;
-  height: 48px;
-  border-radius: 16px;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  border-radius: var(--r-sm);
   background: var(--tint);
   display: grid;
   place-items: center;
-  box-shadow: inset 0 -4px 0 rgba(0, 0, 0, 0.08);
+  box-shadow: inset 0 -3px 0 rgba(0, 0, 0, 0.08);
+}
+.mn-tile__label {
+  overflow-wrap: anywhere;
+  text-align: center;
 }
 .mn-tile__badge {
-  top: 6px;
-  right: 6px;
+  top: 3px;
+  right: 3px;
 }
 @media (min-width: 560px) {
   .mn-grid {
-    grid-template-columns: repeat(4, 1fr);
+    gap: 10px;
+  }
+  .mn-tile {
+    min-height: 96px;
+    font-size: 15px;
+    justify-content: center;
   }
 }
 
@@ -2631,7 +3003,7 @@
   width: 96px;
   height: 96px;
   border-radius: 50%;
-  background: #fff;
+  background: var(--c-card);
   box-shadow: var(--shadow-sm);
   display: grid;
   place-items: center;
@@ -2640,7 +3012,7 @@
 .onb-bubble {
   position: relative;
   flex: 1;
-  background: #fff;
+  background: var(--c-card);
   border-radius: 22px 22px 22px 6px;
   padding: 12px 14px;
   box-shadow: var(--shadow-sm);
@@ -2665,7 +3037,7 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  background: #fff;
+  background: var(--c-card);
   border-radius: 22px;
   padding: 10px 16px 10px 10px;
   box-shadow: var(--shadow-sm);
@@ -2709,7 +3081,7 @@
   align-items: center;
   gap: 8px;
   padding: 2px 4px 2px 12px;
-  background: #fff;
+  background: var(--c-card);
   border-radius: 16px;
   box-shadow: var(--shadow-sm);
 }
@@ -2738,7 +3110,7 @@
   align-items: center;
   gap: 6px;
   padding: 10px 14px 12px;
-  background: #fff;
+  background: var(--c-card);
   border-radius: 22px;
   box-shadow: var(--shadow-sm);
 }
@@ -2792,19 +3164,17 @@
     column-gap: 4px;
   }
   .hud-left,
-  .hud-wallet,
   .hud-chips {
     gap: 4px;
   }
   .hud-pill {
     gap: 3px;
-    padding: 0 7px 0 4px;
+    padding: 0 7px 0 5px;
     font-size: 14px;
   }
   .hud-chip {
     gap: 3px;
     padding: 0 7px;
-    font-size: 13px;
   }
   .ctl-fab {
     width: 66px;
@@ -2904,12 +3274,6 @@ body:has(.ti-backdrop) .ui-toast:not(:last-child) {
   }
 }
 
-.qa-panel .qa-suggest {
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  scrollbar-width: none;
-  padding-bottom: 2px;
-}
 .st-row--range {
   display: grid;
   grid-template-columns: minmax(96px, 1fr) minmax(110px, 2fr) 32px;
@@ -2984,7 +3348,7 @@ body:has(.ti-backdrop) .ui-toast:not(:last-child) {
   height: 18px;
   padding: 0 4px;
   border-radius: 999px;
-  background: #fff;
+  background: var(--c-card);
   color: #5a4210;
   font-size: 12px;
   font-weight: 900;

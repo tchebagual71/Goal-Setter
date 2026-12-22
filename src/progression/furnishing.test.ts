@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../world', () => import('./test-fixtures').then((m) => m.worldMock));
 vi.mock('../avatar', () => import('./test-fixtures').then((m) => m.avatarMock));
 vi.mock('../villagers', () => import('./test-fixtures').then((m) => m.villagersMock));
-vi.mock('../content', () => import('./test-fixtures').then((m) => m.contentMock));
+vi.mock('../content', () => import('./test-fixtures').then((m) => m.contentMockWithFurnishings()));
 
 import { FURNISHINGS, setPieces } from '../content/items/furnish';
 import { bus } from '../core/events';

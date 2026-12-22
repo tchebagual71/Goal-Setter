@@ -1,4 +1,4 @@
-/** Small scene helpers: blob shadow, tap target ring, adaptive quality. */
+/** Small scene helpers: blob shadow, tap target ring, adaptive quality, shader warm-up. */
 import { useFrame, useThree } from '@react-three/fiber';
 import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
@@ -100,5 +100,21 @@ export function AdaptiveQuality() {
       }
     }
   });
+  return null;
+}
+
+/**
+ * Compiles every shader the current place uses as soon as it is mounted, including the ones on objects that
+ * are still hidden (night-only light pools, halos, fireflies). Island travel and the home door mount their
+ * scene while the transition covers the screen, so the compile lands there instead of as a hitch on the first
+ * frame something new becomes visible.
+ */
+export function ShaderWarmup({ place }: { place: string }) {
+  const gl = useThree((s) => s.gl);
+  const scene = useThree((s) => s.scene);
+  const camera = useThree((s) => s.camera);
+  useEffect(() => {
+    gl.compile(scene, camera);
+  }, [gl, scene, camera, place]);
   return null;
 }

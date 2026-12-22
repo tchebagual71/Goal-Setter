@@ -2,20 +2,24 @@
 import { useFrame } from '@react-three/fiber';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
-import { getSettings } from '../../core/settings';
+import { getSettings, useSettings } from '../../core/settings';
 import { toonMaterial } from '../../core/three/toon';
 import type { IslandId, Season } from '../../core/types';
 import { useGameClock } from '../clock';
+import { registerObstacle, unregisterObstacle } from '../collision';
+import type { NeighbourSpot } from '../archipelago';
 import type { PropType } from '../gen/biomes';
 import { getIslandData, type IslandData, type PropInstance } from '../gen/island';
 import { terrainHeight } from '../gen/shape';
 import { propTint } from './colors';
 import { GroundDecals } from './GroundDecals';
-import { crystalMat, swayMat, useNightMaterial, vertexColorMat, warmGlowMat, waterMat, waterUniforms } from './materials';
+import { useGrowth } from './growthHooks';
+import { bloomMat, crystalMat, groundMat, groundUniforms, swayMat, useNightMaterial, vertexColorMat, warmGlowMat, waterMat, waterUniforms } from './materials';
 import { HomePlot } from './HomePlot';
+import { Neighbours, useNeighbourSpots } from './Neighbours';
 import { propParts } from './propGeometry';
 import { bakeStructures, type BakedStructures } from './structures';
-import { buildFoam, buildTerrain, buildWater } from './terrainGeometry';
+import { buildTerrain, buildWater, PLAZA_R, seaTones } from './terrainGeometry';
 
 /* ---------------- caches (per island) ---------------- */
 
@@ -38,16 +42,6 @@ function structures(data: IslandData): BakedStructures {
   }
   return s;
 }
-const foamCache = new Map<IslandId, THREE.BufferGeometry>();
-function foamGeo(data: IslandData): THREE.BufferGeometry {
-  let g = foamCache.get(data.id);
-  if (!g) {
-    g = buildFoam(data);
-    foamCache.set(data.id, g);
-  }
-  return g;
-}
-
 /* ---------------- terrain ---------------- */
 
 export function isSnowy(data: IslandData, season: Season): boolean {
@@ -56,7 +50,18 @@ export function isSnowy(data: IslandData, season: Season): boolean {
 
 const Terrain = memo(function Terrain({ data, snowy }: { data: IslandData; snowy: boolean }) {
   const geo = terrainGeo(data, snowy);
-  return <mesh geometry={geo} material={vertexColorMat()} />;
+  // One island is on screen at a time, so its ground and sea tones are plain shared uniforms.
+  useLayoutEffect(() => {
+    const tones = seaTones(data);
+    groundUniforms.uGroundSand.value.copy(tones.sand);
+    groundUniforms.uGroundDeep.value.copy(tones.bed);
+    groundUniforms.uGround.value.y = snowy ? 1 : 0;
+    groundUniforms.uGroundPlaza.value.set(data.layout.plaza.x, data.layout.plaza.z, PLAZA_R, 0);
+    waterUniforms.uSeaShallow.value.copy(tones.shallow);
+    waterUniforms.uSeaMid.value.copy(tones.mid);
+    waterUniforms.uSeaDeep.value.copy(tones.deep);
+  }, [data, snowy]);
+  return <mesh geometry={geo} material={groundMat()} name="ground" />;
 });
 
 /* ---------------- water ---------------- */
@@ -64,24 +69,13 @@ const Terrain = memo(function Terrain({ data, snowy }: { data: IslandData; snowy
 function Water({ data }: { data: IslandData }) {
   const built = useMemo(() => buildWater(data), [data]);
   useEffect(() => () => built.geo.dispose(), [built]);
-  const foam = useRef<THREE.Mesh>(null);
-  // The waves run in the vertex shader (materials.ts); this only advances their phase and breathes the foam.
-  useFrame((state, dt) => {
+  // Waves, foam, depth bands and glitter all run in the water shader (materials.ts); this only advances the swell.
+  useFrame((_, dt) => {
     const reduced = getSettings().reducedMotion;
-    const speed = reduced ? 0.4 : 1;
     waterUniforms.uWaveAmp.value = reduced ? 0.035 : 0.065;
-    waterUniforms.uWavePhase.value += Math.min(dt, 0.1) * speed;
-    if (foam.current) {
-      const s = 1 + Math.sin(state.clock.elapsedTime * 0.9 * speed) * 0.006;
-      foam.current.scale.set(s, 1, s);
-    }
+    waterUniforms.uWavePhase.value += Math.min(dt, 0.1) * (reduced ? 0.4 : 1);
   });
-  return (
-    <group>
-      <mesh geometry={built.geo} material={waterMat()} renderOrder={1} name="water" />
-      <mesh ref={foam} geometry={foamGeo(data)} material={toonMaterial('#ffffff', { opacity: 0.72 })} renderOrder={2} />
-    </group>
-  );
+  return <mesh geometry={built.geo} material={waterMat()} renderOrder={1} name="water" />;
 }
 
 /* ---------------- structures ---------------- */
@@ -147,7 +141,7 @@ function writeMatrices(mesh: THREE.InstancedMesh, data: IslandData, items: reado
 }
 
 /** Plants that lean in the wind (vertex-shader sway). Rocks, crystals, cacti and man-made props stand still. */
-const SWAYING: ReadonlySet<PropType> = new Set<PropType>(['puff', 'pine', 'palm', 'blossom', 'fruit', 'bush', 'berrybush', 'flower', 'tuft', 'reed']);
+const SWAYING: ReadonlySet<PropType> = new Set<PropType>(['puff', 'pine', 'palm', 'blossom', 'fruit', 'bush', 'berrybush', 'flower', 'tuft', 'reed', 'cypress', 'willow', 'fern', 'dandelion', 'starbloom']);
 
 function PropBatch({ type, items, data, season, snowy }: { type: PropType; items: PropInstance[]; data: IslandData; season: Season; snowy: boolean }) {
   const parts = propParts(type);
@@ -169,33 +163,38 @@ function PropBatch({ type, items, data, season, snowy }: { type: PropType; items
     if (m.instanceColor) m.instanceColor.needsUpdate = true;
   }, [data, items, season, type]);
 
+  const tintNight = type === 'starbloom' ? bloomMat : parts.crystal ? crystalMat : null;
   useNightMaterial(glowRef, warmGlowMat);
-  useNightMaterial(parts.crystal ? tintRef : { current: null }, crystalMat);
+  useNightMaterial(tintNight ? tintRef : { current: null }, tintNight ?? crystalMat);
 
+  if (n === 0) return null;
   return (
     <>
       {parts.fixed && <instancedMesh ref={fixedRef} args={[parts.fixed, baseMat, n]} />}
-      {parts.tinted && <instancedMesh ref={tintRef} args={[parts.tinted, parts.crystal ? crystalMat(0) : baseMat, n]} />}
+      {parts.tinted && <instancedMesh ref={tintRef} args={[parts.tinted, tintNight ? tintNight(0) : baseMat, n]} />}
       {parts.glow && <instancedMesh ref={glowRef} args={[parts.glow, warmGlowMat(0), n]} />}
       {parts.cap && snowy && <instancedMesh ref={capRef} args={[parts.cap, baseMat, n]} />}
     </>
   );
 }
 
-function Props({ data, season, snowy }: { data: IslandData; season: Season; snowy: boolean }) {
+function Props({ data, season, snowy, growth }: { data: IslandData; season: Season; snowy: boolean; growth: readonly PropInstance[] }) {
   const groups = useMemo(() => {
     const m = new Map<PropType, PropInstance[]>();
-    for (const p of data.props) {
-      const list = m.get(p.type);
-      if (list) list.push(p);
-      else m.set(p.type, [p]);
+    // The island's own props, then what has grown here (path lanterns join the lantern batch: no extra draw call).
+    for (const list of [data.props, growth]) {
+      for (const p of list) {
+        const group = m.get(p.type);
+        if (group) group.push(p);
+        else m.set(p.type, [p]);
+      }
     }
     return [...m.entries()];
-  }, [data]);
+  }, [data, growth]);
   return (
     <group>
       {groups.map(([type, items]) => (
-        <PropBatch key={type} type={type} items={items} data={data} season={season} snowy={snowy} />
+        <PropBatch key={`${type}:${items.length}`} type={type} items={items} data={data} season={season} snowy={snowy} />
       ))}
     </group>
   );
@@ -203,18 +202,31 @@ function Props({ data, season, snowy }: { data: IslandData; season: Season; snow
 
 /* ---------------- island ---------------- */
 
+const NO_NEIGHBOURS: readonly NeighbourSpot[] = [];
+
 export function IslandView({ islandId }: { islandId: IslandId }) {
   const data = getIslandData(islandId);
   const season = useGameClock().season;
   const snowy = isSnowy(data, season);
+  const growth = useGrowth(data);
+  const low = useSettings((s) => s.settings.quality === 'low');
+  const allNeighbours = useNeighbourSpots(islandId);
+  // The other islands on the horizon are an extra: the low tier goes without.
+  const neighbours = low ? NO_NEIGHBOURS : allNeighbours;
+  // Grown lanterns are solid, like the island's own.
+  useEffect(() => {
+    growth.lanterns.forEach((l, i) => registerObstacle(`growth-lantern:${i}`, islandId, l.x, l.z, 0.2));
+    return () => growth.lanterns.forEach((_, i) => unregisterObstacle(`growth-lantern:${i}`));
+  }, [growth.lanterns, islandId]);
   return (
     <group>
       <Terrain data={data} snowy={snowy} />
-      <GroundDecals data={data} />
+      <GroundDecals data={data} lanterns={growth.lanterns} neighbours={neighbours} />
       <Water data={data} />
       <Structures data={data} snowy={snowy} />
       {data.layout.home && <HomePlot data={data} snowy={snowy} />}
-      <Props data={data} season={season} snowy={snowy} />
+      <Props data={data} season={season} snowy={snowy} growth={growth.props} />
+      <Neighbours spots={neighbours} />
     </group>
   );
 }

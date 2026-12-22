@@ -580,3 +580,39 @@
   font-weight: 700;
   color: var(--c-ink-soft);
 }
+
+/* ---------------- Friends tab: the little friend who follows the player ---------------- */
+.cp-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.cp-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+}
+.cp-row--active {
+  outline: 2px solid var(--c-mint-deep, #5fae8a);
+  outline-offset: -2px;
+}
+.cp-pic {
+  flex: none;
+}
+.cp-row__main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.cp-row__name {
+  font-weight: 700;
+}
+.cp-row__text {
+  font-size: 0.86rem;
+  opacity: 0.85;
+}

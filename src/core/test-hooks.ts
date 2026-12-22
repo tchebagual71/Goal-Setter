@@ -13,7 +13,7 @@ import { useSeasons, visitorRuntime } from '../seasons';
 import { enterHome, exitHome, getIslandLayout, homeDoorFront, playerRuntime, useWorld, walkTo } from '../world';
 import { E2E_MODE } from './e2e';
 import { bus } from './events';
-import { exportSaveJson, importSaveJson, saveNow } from './save';
+import { exportSaveJson, importSaveJson, saveNow, saveStats } from './save';
 import { useSettings } from './settings';
 import { now, setFrozenTime, setTimeOffset } from './time';
 import { useUI } from './ui-store';
@@ -35,6 +35,8 @@ export function installTestHooks(): void {
     exportSaveJson,
     importSaveJson,
     saveNow,
+    /** Main-thread cost of saving, and how many writes went through the save worker (e2e/perf). */
+    saveStats,
     quests: useQuests,
     progress: useProgress,
     villagers: useVillagers,

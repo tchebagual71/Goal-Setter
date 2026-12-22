@@ -3,7 +3,7 @@
  * (task:completed → goal:completed → level:up → gift:received) are flushed together in a microtask.
  */
 import { create } from 'zustand';
-import { advance, clearQueue, EMPTY_QUEUE, enqueueBatch, type CelebrationInput, type QueueState } from './queue';
+import { advance, clearQueue, EMPTY_QUEUE, enqueueBatch, removeRecord, type CelebrationInput, type QueueState } from './queue';
 
 export const useCelebration = create<QueueState>(() => ({ ...EMPTY_QUEUE }));
 
@@ -32,6 +32,12 @@ export function hasPendingTask(): boolean {
 
 export function dismissCelebration(): void {
   useCelebration.setState((s) => advance(s));
+}
+
+/** Undo: the completion leaves whatever card it is on (or was about to be on). */
+export function removeCelebrationRecord(recordId: string): void {
+  pending = pending.filter((p) => p.type !== 'task' || p.record.id !== recordId);
+  useCelebration.setState((s) => removeRecord(s, recordId));
 }
 
 export function resetCelebrations(): void {

@@ -24,6 +24,7 @@ export {
   isHomeBuilt,
   homeRoomLevel,
   noteLifetimeTasks,
+  activeCompanion,
   homeExterior,
   wishGoal,
   canWish,
@@ -36,6 +37,8 @@ export {
   type ProgressState,
   type GrantSource
 } from './store';
+// The companion who follows the player (earned by real tasks; see ./companion.ts for the rules).
+export { COMPANIONS, companionDef, earnedCompanions, followingCompanion, isEarned, needText, progressOf, type CompanionDef, type CompanionId, type CompanionState } from './companion';
 export { levelForXp, xpToNext, totalXpForLevel } from './levels';
 export { useDecor, type DecorState } from './decor-store';
 export {

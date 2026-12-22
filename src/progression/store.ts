@@ -72,7 +72,8 @@ import { setProgressList } from './sets';
 import { computeShopStock, DAILY_PICKS, inSeason, isShopItem } from './shop-logic';
 import { buildUnlockTree, nodesCrossed, TOOL_NAMES } from './unlocks';
 import { onWall, wallAnchors, wallProblem, wallSideOf, wallSlots, type WallPiece, type WallRow } from './walls';
-import { FURNISH_SETS } from '../content/items/furnish';
+import { FURNISH_SETS } from '../content';
+import { companionDef, defaultCompanion, earnedCompanions, followingCompanion, migrateCompanionV1, newCompanions, progressOf, sanitizeCompanion, type CompanionId, type CompanionState } from './companion';
 
 /* ------------------------------------------------------------------ */
 /* Types                                                               */
@@ -142,6 +143,8 @@ export interface PersistedProgress {
   bagNew?: ItemId[];
   /** Star count at the last shop visit: anything unlocked after it is marked "New". */
   shopSeenStars?: number;
+  /** The little friend who follows the player, and the best-ever numbers that earn its variants (see ./companion.ts). */
+  companion: CompanionState;
 }
 
 /** The player's home (see ./home.ts for the rules). */
@@ -179,6 +182,8 @@ export interface ProgressState extends PersistedProgress {
   focusWish: (itemId: ItemId) => void;
   markBagSeen: () => void;
   markShopSeen: () => void;
+  /** Choose who follows (one that is earned), or `null` to let them rest at home. */
+  setCompanion: (id: CompanionId | null) => void;
 }
 
 export const LEDGER_CAP = 200;
@@ -207,7 +212,8 @@ export function defaultProgress(): PersistedProgress {
     setsClaimed: [],
     wishlist: [],
     bagNew: [],
-    shopSeenStars: 0
+    shopSeenStars: 0,
+    companion: defaultCompanion()
   };
 }
 
@@ -227,6 +233,11 @@ export function setProgressionRng(r: Rng | null): void {
 export const useProgress = create<ProgressState>(() => ({
   ...defaultProgress(),
   buy: (itemId) => buyItem(itemId),
+  setCompanion: (id) => {
+    const c = get().companion;
+    if (id === null) set({ companion: { ...c, resting: true } });
+    else if (earnedCompanions(progressOf(get().home.tasksBest, c)).includes(id)) set({ companion: { ...c, active: id, resting: false } });
+  },
   claimUnlock: (nodeId) => claimUnlockNode(nodeId, false),
   claimBlossom: (index, choice) => claimBlossomReward(index, choice),
   placeItem: (itemId, islandId, x, z, rot, row) => placeItemAt(itemId, islandId, x, z, rot, row),
@@ -623,14 +634,15 @@ export function rollGift(): { itemId: ItemId; fromVillagerId: VillagerId | null;
   }
   const villagers = progressionContent().pack.villagers.filter((v) => isVillagerUnlocked(v.id));
   const from = villagers.length ? villagers[Math.floor(rng() * villagers.length) % villagers.length] : null;
-  let message = '';
+  let message: string;
   if (from) {
+    let line = '';
     try {
-      message = sayLine(from.id, 'gift', { item: item.name }) || '';
+      line = sayLine(from.id, 'gift', { item: item.name }) || '';
     } catch {
-      message = '';
+      // A villager without a gift line still gives the gift.
     }
-    if (!message) message = `${from.name} left you a little something: ${item.name}!`;
+    message = line || `${from.name} left you a little something: ${item.name}!`;
   } else {
     message = `A surprise gift washed ashore: ${item.name}!`;
   }
@@ -851,6 +863,36 @@ export function noteLifetimeTasks(count: number, opts: { silent?: boolean } = {}
   return stage;
 }
 
+/* ---------------- the companion ---------------- */
+
+/** Who is following the player right now (null = nobody yet, or resting). */
+export function activeCompanion(): CompanionId | null {
+  const s = get();
+  return followingCompanion(s.companion, progressOf(s.home.tasksBest, s.companion));
+}
+
+/** Record a best-ever streak or one more goal built. Numbers only ever rise. */
+export function noteCompanionProgress(p: { streakBest?: number; goalBuilt?: boolean }): void {
+  const c = get().companion;
+  const streakBest = Math.max(c.streakBest, Number.isFinite(p.streakBest) ? Math.floor(p.streakBest ?? 0) : 0);
+  const goalsBest = c.goalsBest + (p.goalBuilt ? 1 : 0);
+  if (streakBest !== c.streakBest || goalsBest !== c.goalsBest) set({ companion: { ...c, streakBest, goalsBest } });
+}
+
+/**
+ * Introduce companions that were just earned (once each): marks them seen and returns them, newest last.
+ * The first one simply starts following; later ones wait to be picked.
+ */
+export function introduceCompanions(): CompanionId[] {
+  const s = get();
+  const fresh = newCompanions(s.companion, progressOf(s.home.tasksBest, s.companion));
+  if (fresh.length === 0) return [];
+  set({ companion: { ...s.companion, seen: [...s.companion.seen, ...fresh] } });
+  return fresh;
+}
+
+export { companionDef };
+
 /** Saves from before the home existed: indoor pieces placed on islands go back to the bag. Returns how many. */
 export function packIndoorDecor(): number {
   const s = get();
@@ -862,8 +904,8 @@ export function packIndoorDecor(): number {
 }
 
 /** Decor area of a place: an island's garden rectangle, or the home's room. */
-export function decorAreaOf(place: PlaceId): ReturnType<typeof homeRoomArea> {
-  return place === 'home' ? homeRoomArea(homeRoomLevel()) : getIslandLayout(place).decorArea;
+export function decorAreaOf(place: PlaceId, roomLevel: HomeRoomLevel = homeRoomLevel()): ReturnType<typeof homeRoomArea> {
+  return place === 'home' ? homeRoomArea(roomLevel) : getIslandLayout(place).decorArea;
 }
 
 const cellsOf = (p: PlacedPiece) => footprintCells(footprintOf(p.itemId) ?? [1, 1], p.x, p.z, p.rot);
@@ -1259,7 +1301,8 @@ export function hydrateProgress(data: unknown): PersistedProgress {
     setsClaimed: [...new Set(strArr(data.setsClaimed))],
     wishlist: [...new Set(strArr(data.wishlist))].slice(0, WISHLIST_MAX),
     bagNew: [...new Set(strArr(data.bagNew))].slice(-60),
-    shopSeenStars: Math.max(0, Math.round(num(data.shopSeenStars, stars)))
+    shopSeenStars: Math.max(0, Math.round(num(data.shopSeenStars, stars))),
+    companion: sanitizeCompanion(data.companion)
   };
 }
 
@@ -1297,7 +1340,8 @@ export function serializeProgress(): PersistedProgress {
     setsClaimed: s.setsClaimed,
     wishlist: s.wishlist,
     bagNew: s.bagNew,
-    shopSeenStars: s.shopSeenStars
+    shopSeenStars: s.shopSeenStars,
+    companion: s.companion
   };
 }
 
@@ -1308,7 +1352,9 @@ export function resetProgress(): void {
 
 registerSlice<PersistedProgress>({
   key: 'progression',
-  version: 1,
+  version: 2,
+  // v1 → v2: the companion (./companion.ts). Landmarks already built count toward it.
+  migrations: [{ from: 1, up: migrateCompanionV1 }],
   serialize: serializeProgress,
   hydrate: (data) => set(hydrateProgress(data)),
   reset: resetProgress,

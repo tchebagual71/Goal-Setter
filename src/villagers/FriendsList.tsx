@@ -6,6 +6,7 @@ import { todayKey } from '../core/time';
 import { env } from './env';
 import { BondLine, Hearts, bondOf, bondSummary } from './Hearts';
 import { birthdayLabel, inDaysLabel, upcomingBirthdays } from './logic/birthdays';
+import { CompanionPicker } from './CompanionPicker';
 import { useVillagers } from './store';
 import { VillagerPortrait } from './VillagerPortrait';
 import './villagers.css';
@@ -24,7 +25,12 @@ export function FriendsList() {
   const sorted = [...neighbors].sort((a, b) => (friendship[b.id] ?? 0) - (friendship[a.id] ?? 0) || a.name.localeCompare(b.name));
 
   if (neighbors.length === 0) {
-    return <div className="ti-empty">Nobody has moved in yet. Neighbors arrive as your stars add up.</div>;
+    return (
+      <div className="vf-root" data-testid="vfriends">
+        <div className="ti-empty">Nobody has moved in yet. Neighbors arrive as your stars add up.</div>
+        <CompanionPicker />
+      </div>
+    );
   }
 
   return (
@@ -85,6 +91,8 @@ export function FriendsList() {
           })}
         </ul>
       </section>
+
+      <CompanionPicker />
     </div>
   );
 }

@@ -1,6 +1,13 @@
 /**
- * Celebration overlay (DOM, z 80). Shows the current card of the celebration queue; tap anywhere,
- * Enter, Space or Escape dismisses. Effects (sound, confetti, haptics) are fired by the controller.
+ * Celebration overlay (DOM, z 80). Shows the current card of the celebration queue. Effects (sound, confetti,
+ * haptics, payout) are fired by the controller; this is the readable summary.
+ *
+ * Two kinds of card, and neither may get between the player and their next task:
+ *  - task cards are not modal. Nothing but their small Continue button takes taps, focus stays where it was,
+ *    and they leave on their own; the quest log, the + button and the Undo toast work straight through them.
+ *  - the bigger cards (goal, level-up, unlock, gift, bonus quest, home) dim the world and take focus. A tap
+ *    anywhere continues, and a tap that lands on a toast button, the + button, the quest-log button or a
+ *    task checkbox under the card also does what it was for, so adding or completing never costs an extra tap.
  */
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { CoinIcon, StarIcon } from '../../core/ui/kit';
@@ -10,7 +17,13 @@ import { getIsland, getItem, getLandmark, getVillager, TOOL_ITEM_IDS } from '../
 import { ItemIcon } from '../../progression';
 import { VillagerPortrait } from '../../villagers';
 import { playSfx } from '../audio/sfx';
+import { currentKey, playSting } from '../audio/stings';
 import { semi } from '../audio/synth';
+import { confettiAt, sparkleAt } from '../fx/confetti';
+import { haptic } from '../fx/haptics';
+import { glowAt } from '../fx/stage';
+import type { Moment } from '../ladder/moments';
+import { comboStep, keyShift } from '../ladder/phrase';
 import { BlossomCoinsArt, IslandArt, LandmarkArt, ShopArt } from './art';
 import { CountUp } from './CountUp';
 import { taskTotals, type Card, type GiftCard, type GoalCard, type HomeCard, type LevelCard, type QuestCard, type TaskCard, type UnlockCard } from './queue';
@@ -73,13 +86,13 @@ function Totals({ coins, stars, xp, final }: Amounts & { final?: Amounts }) {
       {end.coins > 0 && (
         <span className="cel-total cel-total--coin">
           <CoinIcon size={26} />
-          <CountUp value={coins} tick="coin" prefix="+" />
+          <CountUp value={coins} prefix="+" />
         </span>
       )}
       {end.stars > 0 && (
         <span className="cel-total cel-total--star">
           <StarIcon size={26} />
-          <CountUp value={stars} tick="star" prefix="+" />
+          <CountUp value={stars} prefix="+" />
         </span>
       )}
       {end.xp > 0 && (
@@ -125,6 +138,100 @@ function Shell({ kind, children, tone }: { kind: Card['kind']; children: ReactNo
   );
 }
 
+function CheckIcon() {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M5 12.5l4.6 4.6L19.5 7.2" fill="none" stroke="currentColor" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function SunIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true">
+      <circle cx="10" cy="10" r="4.2" fill="#ffb347" />
+      <g stroke="#ffb347" strokeWidth="1.8" strokeLinecap="round">
+        <path d="M10 1.6v2.2M10 16.2v2.2M1.6 10h2.2M16.2 10h2.2M4 4l1.6 1.6M14.4 14.4L16 16M16 4l-1.6 1.6M5.6 14.4L4 16" />
+      </g>
+    </svg>
+  );
+}
+
+const TUNE_SHOWN = 12;
+
+/**
+ * The day's tune so far, one dot per finished task at the height of the note it played (ladder/phrase.ts).
+ * The newest dot pops in; a long day shows its latest bars.
+ */
+function Tune({ count }: { count: number }) {
+  const from = Math.max(0, count - TUNE_SHOWN);
+  const dots: number[] = [];
+  for (let i = from; i < count; i++) dots.push(i);
+  return (
+    <span className="cel-tune" aria-hidden="true">
+      {dots.map((i) => (
+        <i key={i} className={i === count - 1 ? 'is-new' : undefined} style={{ '--cel-note': comboStep(i) } as CSSProperties} />
+      ))}
+    </span>
+  );
+}
+
+const isRare = (rarity: Rarity) => rarity !== 'common' && rarity !== 'uncommon';
+
+/**
+ * A variable reward opening: a wrapped box that holds its breath (a rising trill, a quickening wobble), then
+ * opens with the rarity's colour. Under reduced motion the item is simply there. `children` is what was inside.
+ */
+function Reveal({ rarity, reduced, sound, children }: { rarity: Rarity; reduced: boolean; sound: 'drop' | 'gift'; children: ReactNode }) {
+  const [open, setOpen] = useState(reduced);
+  const ref = useRef<HTMLDivElement>(null);
+  const opened = useRef(false);
+
+  useEffect(() => {
+    const reveal = () => {
+      if (opened.current) return;
+      opened.current = true;
+      const pitch = semi(keyShift(currentKey()));
+      if (sound === 'gift') playSfx('gift', { pitch });
+      else playSfx(isRare(rarity) ? 'rareDrop' : 'drop', { pitch });
+      haptic(isRare(rarity) ? 'big' : 'success');
+      const r = ref.current?.getBoundingClientRect();
+      if (r && r.width > 0) {
+        const x = r.left + r.width / 2;
+        const y = r.top + r.height / 2;
+        if (reduced) sparkleAt(x, y, 6);
+        else {
+          glowAt(x, y, { radius: 90, alpha: isRare(rarity) ? 0.55 : 0.4 });
+          confettiAt(x, y, isRare(rarity) ? 46 : 22, { power: 620, treasure: 0.35 });
+        }
+      }
+      setOpen(true);
+    };
+    if (reduced) {
+      reveal();
+      return;
+    }
+    playSting('suspense');
+    const id = setTimeout(reveal, 940);
+    return () => clearTimeout(id);
+  }, [reduced, rarity, sound]);
+
+  return (
+    <div ref={ref} className={`cel-drop cel-drop--${rarity}${open ? ' is-open' : ' is-closed'}`} style={{ '--cel-rarity': `var(--rarity-${rarity})` } as CSSProperties}>
+      {open ? (
+        <>
+          <div className="cel-drop__glow" aria-hidden="true" />
+          {children}
+        </>
+      ) : (
+        <div className="cel-giftbox" aria-hidden="true">
+          <GiftBoxIcon color="var(--c-pink)" />
+        </div>
+      )}
+    </div>
+  );
+}
+
 /* ------------------------------------------------------------------ */
 /* Task                                                                */
 /* ------------------------------------------------------------------ */
@@ -158,12 +265,15 @@ function latestDrop(records: CompletionRecord[]): { itemId: string; rarity: Rari
   return null;
 }
 
+function momentOf(moments: readonly Moment[], kind: Moment['kind']): Moment | undefined {
+  return moments.find((m) => m.kind === kind);
+}
+
 function TaskView({ card, reduced }: { card: TaskCard; reduced: boolean }) {
   const lines = useMemo(() => taskLines(card), [card]);
   const last = card.records[card.records.length - 1];
   const [shown, setShown] = useState(reduced ? lines.length : 0);
   const drop = latestDrop(card.records);
-  const [dropStage, setDropStage] = useState<'hidden' | 'box' | 'open'>('hidden');
 
   // fast-forward on merge
   useEffect(() => {
@@ -175,36 +285,16 @@ function TaskView({ card, reduced }: { card: TaskCard; reduced: boolean }) {
     const id = setTimeout(
       () => {
         const line = lines[shown];
-        playSfx(line.stars > 0 ? 'star' : 'pop', { pitch: semi(shown * 1.5), volume: 0.6 });
+        // the first line is the reward itself, which the impact already sounded
+        if (shown > 0) playSfx(line.stars > 0 ? 'star' : 'pop', { pitch: semi(keyShift(currentKey()) + shown * 2), volume: 0.5 });
         setShown((s) => Math.min(lines.length, s + 1));
       },
-      shown === 0 ? 320 : LINE_MS
+      shown === 0 ? 180 : LINE_MS
     );
     return () => clearTimeout(id);
   }, [shown, lines]);
 
   const allShown = shown >= lines.length;
-  useEffect(() => {
-    if (!drop || !allShown || dropStage === 'open') return;
-    if (reduced) {
-      setDropStage('open');
-      playSfx(drop.rarity === 'common' || drop.rarity === 'uncommon' ? 'drop' : 'rareDrop');
-      return;
-    }
-    const id = setTimeout(
-      () => {
-        if (dropStage === 'hidden') {
-          setDropStage('box');
-          playSfx('pop');
-        } else {
-          setDropStage('open');
-          playSfx(drop.rarity === 'common' || drop.rarity === 'uncommon' ? 'drop' : 'rareDrop');
-        }
-      },
-      dropStage === 'hidden' ? 250 : 850
-    );
-    return () => clearTimeout(id);
-  }, [drop, allShown, dropStage, reduced]);
 
   const totals = useMemo(() => {
     if (allShown) return taskTotals(card);
@@ -216,62 +306,82 @@ function TaskView({ card, reduced }: { card: TaskCard; reduced: boolean }) {
   const combo = last.reward.tasksToday;
   const streak = last.reward.streakDays;
   const item = drop ? getItem(drop.itemId) : undefined;
+  // the first-of-the-day bonus line already says it when there is one
+  const first = last.reward.bonuses.some((b) => b.kind === 'firstOfDay') ? undefined : momentOf(card.moments, 'firstToday');
+  const milestone = momentOf(card.moments, 'streak');
+  const clear = momentOf(card.moments, 'dayClear');
+  // A reward with no bonuses needs no breakdown: the totals say it all, and the card stays small.
+  const breakdown = lines.length > 1;
 
   return (
     <Shell kind={card.kind}>
-      <div className="cel-kicker">{card.kind === 'bigTask' ? 'Big quest complete!' : n > 1 ? `${n} quests complete!` : 'Quest complete!'}</div>
-      <h2 className="cel-title" key={`t${card.merges}`}>
-        {last.taskTitle}
-      </h2>
-      {(combo >= 2 || streak >= 2) && (
+      <div className="cel-head">
+        <span className="cel-check" aria-hidden="true">
+          <CheckIcon />
+        </span>
+        <div className="cel-head__text">
+          <div className="cel-kicker">{card.kind === 'bigTask' ? 'Big quest complete!' : n > 1 ? `${n} quests complete!` : 'Quest complete!'}</div>
+          <h2 className="cel-title" key={`t${card.merges}`}>
+            {last.taskTitle}
+          </h2>
+        </div>
+      </div>
+      {(combo >= 2 || streak >= 2 || first) && (
         <div className="cel-badges">
+          {first && (
+            <span className="cel-badge cel-badge--first">
+              <SunIcon /> {first.label}
+            </span>
+          )}
           {combo >= 2 && (
             <span className="cel-badge cel-badge--combo" key={`c${combo}`}>
+              <Tune count={combo} />
               Combo ×{combo}
               {last.reward.comboMultiplier > 1 && <small> ({last.reward.comboMultiplier.toFixed(1)}x)</small>}
             </span>
           )}
           {streak >= 2 && (
-            <span className="cel-badge cel-badge--streak">
-              <FlameIcon /> {streak}-day streak
+            <span className={`cel-badge cel-badge--streak${milestone ? ' is-milestone' : ''}`}>
+              <FlameIcon /> {milestone ? milestone.label : `${streak}-day streak`}
             </span>
           )}
         </div>
       )}
-      <ul className="cel-lines" aria-hidden="true">
-        {lines.slice(0, shown).map((l) => (
-          <li key={l.key} className="cel-line">
-            <span className="cel-line__label">{l.label}</span>
-            <Chips coins={l.coins} stars={l.stars} xp={l.xp} />
-          </li>
-        ))}
-      </ul>
+      {breakdown && (
+        <ul className="cel-lines" aria-hidden="true">
+          {lines.slice(0, shown).map((l) => (
+            <li key={l.key} className="cel-line">
+              <span className="cel-line__label">{l.label}</span>
+              <Chips coins={l.coins} stars={l.stars} xp={l.xp} />
+            </li>
+          ))}
+        </ul>
+      )}
       <Totals {...totals} final={finalTotals} />
-      {drop && dropStage !== 'hidden' && (
-        <div className={`cel-drop cel-drop--${drop.rarity} ${dropStage === 'open' ? 'is-open' : ''}`} style={{ '--cel-rarity': `var(--rarity-${drop.rarity})` } as CSSProperties}>
-          {dropStage === 'box' ? (
-            <div className="cel-giftbox">
-              <GiftBoxIcon color="var(--c-pink)" />
-            </div>
-          ) : (
-            <>
-              <div className="cel-drop__glow" aria-hidden="true" />
-              <div className="cel-drop__icon">
-                <ItemIcon itemId={drop.itemId} size={64} />
-              </div>
-              <div className="cel-drop__text">
-                <span className="cel-drop__rarity">{RARITY_LABEL[drop.rarity]} find!</span>
-                {item && <span className="cel-drop__name">{item.name}</span>}
-              </div>
-            </>
-          )}
+      {drop && allShown && (
+        <Reveal rarity={drop.rarity} reduced={reduced} sound="drop" key={drop.itemId}>
+          <div className="cel-drop__icon">
+            <ItemIcon itemId={drop.itemId} size={56} />
+          </div>
+          <div className="cel-drop__text">
+            <span className="cel-drop__rarity">{RARITY_LABEL[drop.rarity]} find!</span>
+            {item && <span className="cel-drop__name">{item.name}</span>}
+          </div>
+        </Reveal>
+      )}
+      {clear && (
+        <div className="cel-clear">
+          <strong>{clear.label}</strong>
+          <span>Your list is clear. The island is all yours.</span>
         </div>
       )}
       <p className="cel-sr">
         {n > 1 ? `${n} quests complete` : 'Quest complete'}: {last.taskTitle}.{rewardText(taskTotals(card)) ? ` You earned ${rewardText(taskTotals(card))}.` : ''}
+        {first ? ` ${first.label}` : ''}
         {combo >= 2 ? ` Combo ${combo}.` : ''}
         {streak >= 2 ? ` ${streak}-day streak.` : ''}
         {drop && item ? ` ${RARITY_LABEL[drop.rarity]} find: ${item.name}.` : ''}
+        {clear ? ` ${clear.label}` : ''}
       </p>
     </Shell>
   );
@@ -454,7 +564,7 @@ function BlossomCoinsView({ card }: { card: GiftCard }) {
   );
 }
 
-function GiftView({ card }: { card: GiftCard }) {
+function GiftView({ card, reduced }: { card: GiftCard; reduced: boolean }) {
   const v = card.fromVillagerId ? getVillager(card.fromVillagerId) : undefined;
   if (card.itemId === null) return <BlossomCoinsView card={card} />;
   const item = getItem(card.itemId);
@@ -462,10 +572,12 @@ function GiftView({ card }: { card: GiftCard }) {
   return (
     <Shell kind="gift" tone="var(--c-pink)">
       <div className="cel-kicker">{kicker}!</div>
-      <div className="cel-gift">
-        <ItemIcon itemId={card.itemId} size={72} />
-      </div>
-      {item && <h2 className="cel-title">{item.name}</h2>}
+      <Reveal rarity={item?.rarity ?? 'common'} reduced={reduced} sound="gift">
+        <div className="cel-drop__icon">
+          <ItemIcon itemId={card.itemId} size={64} />
+        </div>
+        <div className="cel-drop__text">{item && <h2 className="cel-title cel-drop__name">{item.name}</h2>}</div>
+      </Reveal>
       {card.message && <p className="cel-sub cel-quote">“{card.message}”</p>}
       <p className="cel-sr">
         {kicker}
@@ -548,7 +660,7 @@ function CardView({ card, reduced }: { card: Card; reduced: boolean }) {
     case 'questClaim':
       return <QuestView card={card} />;
     case 'gift':
-      return <GiftView card={card} />;
+      return <GiftView card={card} reduced={reduced} />;
     case 'home':
       return <HomeView card={card} />;
   }
@@ -602,32 +714,51 @@ function useDockTop(active: boolean): number | null {
   return top;
 }
 
+/** Controls a big card must never keep the player from: adding a task and checking one off (CONTRACTS §7). */
+const ESSENTIAL =
+  '[data-testid="fab-add"], [data-testid="btn-questlog"], [data-testid="task-check"], [data-testid="next-up-check"], [data-testid="panel-add-task"], [data-testid="panel-questlog"], [data-testid="decorate-add-task"], [data-testid="decorate-quests"]';
+
 /**
- * A tap that lands on a toast button lying under the overlay (Undo, mostly) dismisses the card and presses that
- * button too, so undoing never takes a second, well-timed tap.
+ * What a tap on a big card should also press: a toast button anywhere under the finger (Undo, mostly), or the
+ * add / quest-log / check-off control that is directly under it. Anything else under the card is left alone, so
+ * "tap anywhere to continue" cannot open a panel or walk the avatar by accident.
  */
-function toastButtonAt(e: ReactMouseEvent): HTMLElement | null {
+function controlUnder(e: ReactMouseEvent): HTMLElement | null {
   if (e.detail === 0 || typeof document.elementsFromPoint !== 'function') return null;
+  let top: HTMLElement | null = null;
   for (const el of document.elementsFromPoint(e.clientX, e.clientY)) {
-    if (!(el instanceof HTMLElement) || !el.closest('.ui-toasts')) continue;
+    if (!(el instanceof HTMLElement) || el.closest('.cel-root')) continue;
+    if (!top) top = el;
+    if (!el.closest('.ui-toasts')) continue;
     const btn = el.closest('button');
     if (btn && !btn.disabled) return btn;
   }
-  return null;
+  const ctl = top?.closest<HTMLElement>(ESSENTIAL) ?? null;
+  return ctl && !(ctl as HTMLButtonElement).disabled ? ctl : null;
+}
+
+function CloseIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M3.5 3.5l9 9M12.5 3.5l-9 9" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" />
+    </svg>
+  );
 }
 
 export function CelebrationOverlay() {
   const current = useCelebration((s) => s.current);
   const reduced = useSettings((s) => s.settings.reducedMotion);
   const active = current !== null;
+  const modal = active && current.kind !== 'task' && current.kind !== 'bigTask';
   const dockTop = useDockTop(active);
 
   const dismissRef = useRef<HTMLButtonElement>(null);
 
-  // Keyboard/screen-reader users: move focus onto the overlay while it's up, keep Tab inside it, and give
-  // focus back to whatever had it (e.g. the task checkbox) once the queue is done.
+  // Big cards, for keyboard and screen-reader users: move focus onto the overlay while it is up, keep Tab inside
+  // it, and give focus back to whatever had it once the queue is done. Task cards leave focus alone, so the next
+  // checkbox is still under the player's fingers.
   useEffect(() => {
-    if (!active) return;
+    if (!modal) return;
     const prev = document.activeElement as HTMLElement | null;
     dismissRef.current?.focus({ preventScroll: true });
     return () => {
@@ -640,18 +771,21 @@ export function CelebrationOverlay() {
       const top = dialogs[dialogs.length - 1];
       top?.querySelector<HTMLElement>('button:not([disabled]), [href], input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])')?.focus({ preventScroll: true });
     };
-  }, [active]);
+  }, [modal]);
 
   useEffect(() => {
     if (!active) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Tab') {
+        if (!modal) return;
         e.preventDefault();
         e.stopPropagation();
         dismissRef.current?.focus({ preventScroll: true });
         return;
       }
-      const isDismissKey = e.key === 'Escape' || ((e.key === 'Enter' || e.key === ' ') && !isEditable(e.target));
+      // Escape always puts a card away. Enter and Space only belong to a big card: under a task card they
+      // still press whatever has focus (the next checkbox, usually).
+      const isDismissKey = e.key === 'Escape' || (modal && (e.key === 'Enter' || e.key === ' ') && !isEditable(e.target));
       if (!isDismissKey) return;
       e.preventDefault();
       e.stopPropagation();
@@ -659,38 +793,47 @@ export function CelebrationOverlay() {
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [active]);
+  }, [active, modal]);
 
   if (!current) return null;
-  // Layers: backdrop (z 80) < confetti canvas (z 85, juice/fx) < card (z 86). Confetti bursts out from behind the
-  // card and falls around it, never across the title or the reward numbers.
+  // Layers: backdrop (z 80) < effects canvas (z 85, juice/fx/stage.ts) < card (z 86). Confetti bursts out from
+  // behind the card and falls around it, never across the title or the reward numbers.
   return (
     <>
-      <div className={`cel-backdrop ${reduced ? 'cel-backdrop--reduced' : ''}`} aria-hidden="true" />
+      {modal && <div className={`cel-backdrop ${reduced ? 'cel-backdrop--reduced' : ''}`} aria-hidden="true" />}
       <div
         className={`cel-root ${reduced ? 'cel-root--reduced' : ''}`}
         data-testid="celebration"
         data-kind={current.kind}
+        data-modal={modal ? 'true' : 'false'}
         data-docked={dockTop !== null ? 'true' : undefined}
         style={dockTop !== null ? ({ '--cel-dock-top': `${dockTop}px` } as CSSProperties) : undefined}
       >
-        <button
-          ref={dismissRef}
-          type="button"
-          className="cel-dismiss"
-          data-testid="celebration-dismiss"
-          aria-label="Continue"
-          onClick={(e) => {
-            const under = toastButtonAt(e);
-            dismissCelebration();
-            under?.click();
-          }}
-        />
+        {modal && (
+          <button
+            ref={dismissRef}
+            type="button"
+            className="cel-dismiss"
+            data-testid="celebration-dismiss"
+            aria-label="Continue"
+            onClick={(e) => {
+              const under = controlUnder(e);
+              dismissCelebration();
+              under?.click();
+            }}
+          />
+        )}
         <div className="cel-stage" role="status" aria-live="polite" key={current.key}>
           <CardView card={current} reduced={reduced} />
-          <div className="cel-hint" aria-hidden="true">
-            Tap to continue
-          </div>
+          {modal ? (
+            <div className="cel-hint" aria-hidden="true">
+              Tap to continue
+            </div>
+          ) : (
+            <button type="button" className="cel-dismiss cel-dismiss--chip" data-testid="celebration-dismiss" aria-label="Continue" onClick={() => dismissCelebration()}>
+              <CloseIcon />
+            </button>
+          )}
         </div>
       </div>
     </>

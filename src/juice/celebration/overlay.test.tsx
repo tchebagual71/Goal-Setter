@@ -85,6 +85,119 @@ describe('CelebrationOverlay', () => {
     expect(useCelebration.getState().current).toBeNull();
   });
 
+  it('a task card is not modal: focus stays put and Enter still belongs to the control that has it', async () => {
+    render(<CelebrationOverlay />);
+    const next = document.createElement('button');
+    document.body.appendChild(next);
+    next.focus();
+    await act(async () => {
+      pushCelebration({ type: 'task', record });
+      await Promise.resolve();
+    });
+    const root = screen.getByTestId('celebration');
+    expect(root.getAttribute('data-modal')).toBe('false');
+    expect(document.querySelector('.cel-backdrop')).toBeNull();
+    expect(document.activeElement).toBe(next);
+    // Enter and Space are for the next checkbox, not for the card
+    const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    act(() => {
+      next.dispatchEvent(enter);
+    });
+    expect(enter.defaultPrevented).toBe(false);
+    expect(useCelebration.getState().current?.kind).toBe('task');
+    // Tab moves on as usual
+    const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+    act(() => {
+      next.dispatchEvent(tab);
+    });
+    expect(tab.defaultPrevented).toBe(false);
+    next.remove();
+  });
+
+  it('shows the rhythm moments of a completion and the day tune', async () => {
+    render(<CelebrationOverlay />);
+    const plain = { ...record, id: 'c9', reward: { ...record.reward, bonuses: [], tasksToday: 4, streakDays: 7 } } as CompletionRecord;
+    await act(async () => {
+      pushCelebration({
+        type: 'task',
+        record: plain,
+        moments: [
+          { kind: 'combo', value: 4, label: 'Combo ×4' },
+          { kind: 'dayClear', value: 4, label: 'That was the last one for today!' }
+        ]
+      });
+      await Promise.resolve();
+    });
+    expect(screen.getAllByText(/That was the last one for today!/).length).toBeGreaterThan(0);
+    // one dot per task done today, the newest marked
+    expect(document.querySelectorAll('.cel-tune i')).toHaveLength(4);
+    expect(document.querySelectorAll('.cel-tune i.is-new')).toHaveLength(1);
+    // no bonus lines means no breakdown list: the card stays small
+    expect(document.querySelector('.cel-lines')).toBeNull();
+  });
+
+  it('a big card continues on a tap and passes the tap on to an add or check-off control under it, and to nothing else', async () => {
+    render(<CelebrationOverlay />);
+    const fab = document.createElement('button');
+    fab.dataset.testid = 'fab-add';
+    const other = document.createElement('button');
+    document.body.append(fab, other);
+    const fabClick = vi.fn();
+    const otherClick = vi.fn();
+    fab.addEventListener('click', fabClick);
+    other.addEventListener('click', otherClick);
+    const original = document.elementsFromPoint;
+    let under: Element[] = [];
+    document.elementsFromPoint = () => under;
+    try {
+      const push = async () =>
+        act(async () => {
+          pushCelebration({ type: 'levelUp', level: 2, reward: { coins: 50, stars: 0, xp: 0, items: [] } });
+          await Promise.resolve();
+        });
+      await push();
+      expect(screen.getByTestId('celebration').getAttribute('data-modal')).toBe('true');
+      under = [screen.getByTestId('celebration-dismiss'), fab];
+      act(() => {
+        fireEvent.click(screen.getByTestId('celebration-dismiss'), { detail: 1, clientX: 5, clientY: 5 });
+      });
+      expect(useCelebration.getState().current).toBeNull();
+      expect(fabClick).toHaveBeenCalledTimes(1);
+      await push();
+      under = [screen.getByTestId('celebration-dismiss'), other];
+      act(() => {
+        fireEvent.click(screen.getByTestId('celebration-dismiss'), { detail: 1, clientX: 5, clientY: 5 });
+      });
+      expect(useCelebration.getState().current).toBeNull();
+      expect(otherClick).not.toHaveBeenCalled();
+    } finally {
+      document.elementsFromPoint = original;
+      fab.remove();
+      other.remove();
+    }
+  });
+
+  it('a drop holds its breath before it opens, and is simply there under reduced motion', async () => {
+    vi.useFakeTimers();
+    render(<CelebrationOverlay />);
+    const item = CONTENT.items[0];
+    const withDrop = { ...record, id: 'c7', reward: { ...record.reward, bonuses: [], drop: { itemId: item.id, rarity: 'rare' } } } as CompletionRecord;
+    await act(async () => {
+      pushCelebration({ type: 'task', record: withDrop });
+      await Promise.resolve();
+    });
+    act(() => {
+      vi.advanceTimersByTime(400);
+    });
+    expect(document.querySelector('.cel-drop.is-closed')).not.toBeNull();
+    expect(screen.queryByText(item.name)).toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(1200);
+    });
+    expect(document.querySelector('.cel-drop.is-open')).not.toBeNull();
+    expect(screen.getAllByText(item.name).length).toBeGreaterThan(0);
+  });
+
   it('auto-advances after the card duration', async () => {
     vi.useFakeTimers();
     startCelebrationController();

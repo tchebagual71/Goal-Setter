@@ -16,7 +16,15 @@ export { bondProgress, bondText, heartsOf, type BondProgress } from './logic/fri
 export { isBirthdayOn, isBirthdayQuest, nextBirthday, upcomingBirthdays, birthdayLabel, type UpcomingBirthday } from './logic/birthdays';
 export { Villagers, TALK_RADIUS } from './Villagers';
 export { VillagerModel } from './model/VillagerModel';
-export type { VillagerModelProps } from './model/VillagerModel';
+export type { VillagerModelProps, VillagerController } from './model/VillagerModel';
+/**
+ * Reaction hooks for other modules (celebrations, quests, seasons). All are safe to call at any time:
+ * - `react(who, kind, at?)`: body language (`cheer | wave | surprise | laugh | gift | nod | admire`) from one
+ *   villager id, the `'nearest'` one, or `'all'` within a radius of a point. Returns who reacted.
+ * - `cheer(id, emote?)`: hop + arms up + an emote badge.   - `excite(id)`: hop and pay attention to the player.
+ */
+export { react, cheer, excite, nearestVillager, villagersNear, type ReactionKind, type EmoteKind } from './reactions';
+export { visitSlots, VISIT_STARS, warmthOf } from './logic/scenes';
 export { DialogueBox } from './DialogueBox';
 // Code-split panel: loads its chunk on first render (prefetched when idle).
 export const VillagerQuestsPanel = lazyComponent(() => import('./VillagerQuestsPanel').then((m) => m.VillagerQuestsPanel));

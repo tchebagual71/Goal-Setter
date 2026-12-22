@@ -1,7 +1,11 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../content', () => ({ CONTENT: { villagers: [], dialogue: [], questTemplates: [] }, getIsland: () => ({ name: 'Sprout Cove' }), getItem: () => undefined, giftTable: () => [] }));
-vi.mock('../progression', () => ({ isVillagerUnlocked: () => true }));
+vi.mock('../progression', async () => {
+  const rules = await import('../progression/companion');
+  const state = { companion: rules.defaultCompanion(), home: { tasksBest: 0 }, setCompanion: () => {} };
+  return { isVillagerUnlocked: () => true, ...rules, useProgress: Object.assign((pick: (s: typeof state) => unknown) => pick(state), { getState: () => state }) };
+});
 vi.mock('../quests', () => ({ selectOpenTasks: () => [], tasksCompletedOn: () => 0, useQuests: { getState: () => ({ streak: { current: 0 } }) } }));
 vi.mock('../avatar', () => ({ useAvatar: { getState: () => ({ look: { name: 'Ada' } }) } }));
 vi.mock('../world', () => ({ getClock: () => ({ hour: 10, season: 'summer' }), useWorld: { getState: () => ({ currentIsland: 'sprout-cove' }) } }));

@@ -5,6 +5,7 @@
  */
 import type { CelebrationKind } from '../../core/events';
 import type { BuiltLandmark, CompletionRecord, HomeStage, ItemId, RewardBundle, UnlockNode, VillagerId, VillagerQuest } from '../../core/types';
+import type { Moment } from '../ladder/moments';
 
 export interface TaskCard {
   kind: 'task' | 'bigTask';
@@ -12,6 +13,8 @@ export interface TaskCard {
   records: CompletionRecord[];
   /** Increments every time another completion merges in (component fast-forwards on change). */
   merges: number;
+  /** The rhythm moments of the latest completion (first of the day, combo, streak milestone, list cleared). */
+  moments: Moment[];
 }
 export interface GoalCard {
   kind: 'goal';
@@ -59,7 +62,7 @@ export type Card = TaskCard | GoalCard | LevelCard | UnlockCard | QuestCard | Gi
 
 /** Raw inputs collected from the bus during one tick. */
 export type CelebrationInput =
-  | { type: 'task'; record: CompletionRecord }
+  | { type: 'task'; record: CompletionRecord; moments?: Moment[] }
   | { type: 'goal'; goalId: string; goalTitle: string; landmarkId: string; reward: RewardBundle }
   | { type: 'landmark'; landmark: BuiltLandmark }
   | { type: 'levelUp'; level: number; reward: RewardBundle }
@@ -98,9 +101,9 @@ function isTaskCard(c: Card | null | undefined): c is TaskCard {
   return !!c && (c.kind === 'task' || c.kind === 'bigTask');
 }
 
-function mergeTask(card: TaskCard, records: CompletionRecord[]): TaskCard {
+function mergeTask(card: TaskCard, records: CompletionRecord[], moments: Moment[]): TaskCard {
   const all = [...card.records, ...records];
-  return { ...card, records: all, merges: card.merges + 1, kind: all.some((r) => r.size === 'L') ? 'bigTask' : card.kind };
+  return { ...card, records: all, moments, merges: card.merges + 1, kind: all.some((r) => r.size === 'L') ? 'bigTask' : card.kind };
 }
 
 /** Insert keeping the queue sorted by priority (stable: equal priority keeps arrival order). */
@@ -117,17 +120,19 @@ export function enqueueBatch(state: QueueState, inputs: CelebrationInput[]): Que
   let { current, queue, nextKey } = state;
 
   // 1. Tasks: merge into the visible task card, else a queued one, else make one card for the batch.
-  const records = inputs.filter((i): i is Extract<CelebrationInput, { type: 'task' }> => i.type === 'task').map((i) => i.record);
+  const tasks = inputs.filter((i): i is Extract<CelebrationInput, { type: 'task' }> => i.type === 'task');
+  const records = tasks.map((i) => i.record);
   if (records.length > 0) {
+    const moments = tasks[tasks.length - 1].moments ?? [];
     if (isTaskCard(current)) {
-      current = mergeTask(current, records);
+      current = mergeTask(current, records, moments);
     } else {
       const qi = queue.findIndex(isTaskCard);
       if (qi >= 0) {
-        const merged = mergeTask(queue[qi] as TaskCard, records);
+        const merged = mergeTask(queue[qi] as TaskCard, records, moments);
         queue = [...queue.slice(0, qi), { ...merged, merges: 0 }, ...queue.slice(qi + 1)];
       } else {
-        const card: TaskCard = { kind: records.some((r) => r.size === 'L') ? 'bigTask' : 'task', key: nextKey++, records, merges: 0 };
+        const card: TaskCard = { kind: records.some((r) => r.size === 'L') ? 'bigTask' : 'task', key: nextKey++, records, merges: 0, moments };
         queue = insertSorted(queue, card);
       }
     }
@@ -214,6 +219,47 @@ export function advance(state: QueueState): QueueState {
   return { ...state, current: state.queue[0], queue: state.queue.slice(1) };
 }
 
+/**
+ * Undo: take one completion out of whatever task card holds it. A card left without completions goes away
+ * (the next card moves up); a merged card keeps showing the others. Its moments belonged to the latest
+ * completion, so they go with it.
+ */
+export function removeRecord(state: QueueState, recordId: string): QueueState {
+  const strip = (card: TaskCard): TaskCard | null => {
+    if (!card.records.some((r) => r.id === recordId)) return card;
+    const records = card.records.filter((r) => r.id !== recordId);
+    if (records.length === 0) return null;
+    const wasLatest = card.records[card.records.length - 1].id === recordId;
+    return { ...card, records, moments: wasLatest ? [] : card.moments, merges: card.merges + 1, kind: records.some((r) => r.size === 'L') ? 'bigTask' : 'task' };
+  };
+  let { current, queue } = state;
+  let changed = false;
+  if (isTaskCard(current)) {
+    const next = strip(current);
+    if (next !== current) {
+      changed = true;
+      current = next;
+    }
+  }
+  const kept: Card[] = [];
+  for (const c of queue) {
+    if (!isTaskCard(c)) {
+      kept.push(c);
+      continue;
+    }
+    const next = strip(c);
+    if (next !== c) changed = true;
+    if (next) kept.push(next);
+  }
+  if (!changed) return state;
+  queue = kept;
+  if (!current && queue.length > 0) {
+    current = queue[0];
+    queue = queue.slice(1);
+  }
+  return { ...state, current, queue };
+}
+
 /** Clear everything (e.g. save reset). */
 export function clearQueue(state: QueueState): QueueState {
   return { ...state, current: null, queue: [] };
@@ -225,9 +271,13 @@ export function cardDuration(card: Card, backlog: number): number {
   switch (card.kind) {
     case 'task':
     case 'bigTask': {
+      // A task card never blocks anything, so it only needs to stay as long as it takes to read:
+      // a small task is a quick pop, and each extra thing on the card buys a little more time.
       const last = card.records[card.records.length - 1];
       const lines = last ? last.reward.bonuses.length : 0;
-      ms = (card.kind === 'bigTask' ? 2900 : 2400) + lines * 260 + (card.records.some((r) => r.reward.drop) ? 1600 : 0);
+      const base = card.kind === 'bigTask' ? 2900 : last && last.size === 'S' && card.records.length === 1 ? 1700 : 2000;
+      const moments = card.moments.reduce((a, m) => a + (m.kind === 'dayClear' ? 1100 : m.kind === 'streak' ? 600 : 0), 0);
+      ms = base + lines * 240 + moments + (card.records.some((r) => r.reward.drop) ? 2400 : 0);
       break;
     }
     case 'goal':
@@ -240,7 +290,8 @@ export function cardDuration(card: Card, backlog: number): number {
       ms = 3200;
       break;
     case 'gift':
-      ms = 3000;
+      // the reveal holds its breath for a moment first
+      ms = 3800;
       break;
     case 'questClaim':
       ms = 2500;

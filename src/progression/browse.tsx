@@ -1,6 +1,6 @@
 /** Shared browsing pieces for the shop, catalog and bag: search, kind filters, set cards, wishlist pins. */
 import { useMemo, useState, type ReactNode } from 'react';
-import { FURNISH_KINDS, type FurnishKind } from '../content/items/furnish';
+import { FURNISH_KINDS, type FurnishKind } from '../content';
 import { wearSlotOf } from '../avatar';
 import { WEAR_SLOTS, type ItemDef, type ItemId, type WearSlot } from '../core/types';
 import { Button, CoinIcon } from '../core/ui/kit';

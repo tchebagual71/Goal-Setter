@@ -1,24 +1,44 @@
 /* Tidy Isles shared theme. OWNER: lead (src/core). Modules use these variables & base classes. */
+/*
+ * DESIGN TOKENS (documented in docs/GDD.md, "UI design system").
+ * Motif: cut-paper stickers (white die-cut edge + hard "cut" shadow), stitched seams (dashed rules) and ink
+ * stamps (everything that marks progress). Old token names stay as they were: every module uses them.
+ */
 :root {
+  /* -- colour roles: paper, ink, thread -- */
   --c-bg: #fdf6e9;
-  --c-panel: #fffaf0;
-  --c-panel-2: #f6ecd8;
+  --c-panel: #fffaf0; /* paper: sheets, HUD pieces */
+  --c-panel-2: #f6ecd8; /* paper in shade: wells, resting chips, tracks */
+  --c-card: #ffffff; /* the top sheet: rows, inputs, tiles */
+  --c-edge: #ffffff; /* the die-cut sticker edge */
   --c-ink: #4a3f35;
   --c-ink-soft: #6f6052;
-  --c-line: #e7d8bd;
+  --c-line: #e7d8bd; /* thread: stitched seams and quiet outlines */
+  --c-cut: rgba(120, 90, 60, 0.16); /* the hard shadow a cut piece throws */
+  --c-cut-soft: rgba(120, 90, 60, 0.16);
+  --c-scrim: rgba(74, 63, 53, 0.3);
+  --c-hud: rgba(255, 250, 240, 0.94); /* paper that floats over the world */
+  /* -- accents -- */
   --c-mint: #8fd3c7;
   --c-mint-deep: #2f8a7b;
   --c-mint-ink: #22695d;
+  --c-on-mint: #1f433c;
+  --c-mint-wash: #e3f5f1;
   --c-sky: #a7d8f0;
   --c-peach: #ffb38a;
+  --c-on-peach: #5a2e12;
   --c-pink: #f7a8c4;
   --c-lemon: #ffd166;
+  --c-on-lemon: #5a4210;
+  --c-lemon-wash: #fff4d1;
   --c-lilac: #c3b1e1;
   --c-leaf: #8cc97a;
   --c-coin: #f2b632;
   --c-star: #ffcf3f;
   --c-danger: #e76f6f;
   --c-overdue: #e9965b;
+  --c-overdue-wash: #ffe9d6;
+  --c-overdue-ink: #9a4c1c;
   --cat-home: #f4a259;
   --cat-work: #6c9bd2;
   --cat-health: #7cc68c;
@@ -33,17 +53,108 @@
   --rarity-rare: #6cb4ee;
   --rarity-epic: #b48ae6;
   --rarity-legendary: #ffb43b;
-  --radius: 22px;
-  --radius-sm: 14px;
-  --shadow: 0 6px 0 rgba(120, 90, 60, 0.14), 0 10px 28px rgba(120, 90, 60, 0.16);
-  --shadow-sm: 0 3px 0 rgba(120, 90, 60, 0.15);
-  --font: 'Nunito', 'Quicksand', 'Varela Round', ui-rounded, 'SF Pro Rounded', system-ui, -apple-system, 'Segoe UI', sans-serif;
+
+  /* -- spacing (4 px grid) -- */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+
+  /* -- radii -- */
+  --r-xs: 8px;
+  --r-sm: 14px;
+  --r-md: 18px;
+  --r-lg: 22px;
+  --r-pill: 999px;
+  --radius: var(--r-lg);
+  --radius-sm: var(--r-sm);
+
+  /* -- elevation: how far a piece is lifted off the table -- */
+  --cut-1: 2px;
+  --cut-2: 3px;
+  --cut-3: 5px;
+  --e-1: 0 var(--cut-1) 0 var(--c-cut);
+  --e-2: 0 var(--cut-2) 0 var(--c-cut);
+  --e-3: 0 var(--cut-3) 0 var(--c-cut), 0 12px 26px var(--c-cut-soft);
+  --e-sheet: 0 -2px 0 var(--c-cut), 0 -14px 40px var(--c-cut-soft);
+  --shadow: 0 6px 0 var(--c-cut), 0 10px 28px var(--c-cut-soft);
+  --shadow-sm: var(--e-2);
+  --edge: 3px solid var(--c-edge);
+  --seam: 2px dashed var(--c-line);
+
+  /* -- type: system rounded faces, heavy weights, tight display tracking, tabular numerals -- */
+  --font: ui-rounded, 'SF Pro Rounded', 'Nunito', 'Quicksand', 'Varela Round', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --t-display: 900 26px/1.15 var(--font);
+  --t-title: 900 22px/1.2 var(--font);
+  --t-head: 900 18px/1.25 var(--font);
+  --t-body: 700 16px/1.35 var(--font);
+  --t-label: 800 14px/1.3 var(--font);
+  --t-micro: 900 12px/1.2 var(--font);
+  --track-display: -0.01em;
+  --track-kicker: 0.08em;
+
+  /* -- motion -- */
+  --d-1: 90ms; /* press, colour */
+  --d-2: 160ms; /* small moves, fades */
+  --d-3: 240ms; /* sheets, list moves */
+  --d-4: 380ms; /* stamps, springs */
+  --d-5: 560ms; /* counters, celebrations */
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-in: cubic-bezier(0.5, 0, 0.9, 0.4);
+  --ease-in-out: cubic-bezier(0.6, 0, 0.3, 1);
+  --spring: cubic-bezier(0.2, 1.5, 0.4, 1);
+  --spring-soft: cubic-bezier(0.2, 1.2, 0.4, 1);
+
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
   --tap: 44px;
   color-scheme: light;
+}
+/* Real springs where the browser has linear() (Safari 17.2+, Chrome 113+); the beziers above elsewhere. */
+@supports (transition-timing-function: linear(0, 1)) {
+  :root {
+    --spring: linear(0, 0.009, 0.035 2.1%, 0.141 4.4%, 0.723 12.9%, 0.938 16.7%, 1.017 18.4%, 1.077, 1.121, 1.149 24.3%, 1.159, 1.163, 1.161, 1.154 29.9%, 1.129 32.8%, 1.051 39.6%, 1.017 43.1%, 0.991, 0.977 51%, 0.974 53.8%, 0.975 57.1%, 0.997 69.8%, 1.003 76.9%, 1.004 83.8%, 1);
+    --spring-soft: linear(0, 0.006, 0.025 2.8%, 0.101 6.1%, 0.539 18.9%, 0.721 25.3%, 0.849 31.5%, 0.937 38.1%, 0.968 41.8%, 0.991 45.7%, 1.006 50.1%, 1.015 55%, 1.017 63.9%, 1.001 85.9%, 1);
+  }
+}
+/*
+ * The paper follows the island's light (src/ui sets data-phase from the game clock). Only paper, thread and
+ * shadow move, and only a little: ink never changes, so every text pairing keeps its contrast.
+ */
+:root[data-phase='dawn'] {
+  --c-panel: #fff8f1;
+  --c-panel-2: #f8eadb;
+  --c-line: #ecd7c1;
+  --c-cut: rgba(140, 88, 66, 0.16);
+  --c-scrim: rgba(96, 66, 58, 0.3);
+  --c-hud: rgba(255, 248, 241, 0.94);
+}
+:root[data-phase='dusk'] {
+  --c-panel: #fff7ee;
+  --c-panel-2: #f6e8da;
+  --c-card: #fffdfa;
+  --c-line: #e8d4c2;
+  --c-cut: rgba(116, 74, 84, 0.18);
+  --c-cut-soft: rgba(96, 60, 86, 0.2);
+  --c-scrim: rgba(78, 54, 76, 0.36);
+  --c-hud: rgba(255, 247, 238, 0.94);
+}
+:root[data-phase='night'] {
+  --c-bg: #f6f1ea;
+  --c-panel: #faf6f0;
+  --c-panel-2: #ece6de;
+  --c-card: #fffefb;
+  --c-edge: #fbf8f3;
+  --c-line: #dcd3c8;
+  --c-cut: rgba(62, 60, 96, 0.2);
+  --c-cut-soft: rgba(40, 44, 84, 0.24);
+  --c-scrim: rgba(36, 40, 74, 0.44);
+  --c-hud: rgba(250, 246, 240, 0.93);
 }
 
 *,
@@ -95,38 +206,80 @@ select {
   border: 0;
 }
 
-/* ---- kit: buttons ---- */
+/* ---- kit: buttons ----
+ * States: rest · hover (pointer devices only) · press (sinks onto its cut shadow) · focus-visible (ring) ·
+ * disabled · busy (aria-busy="true": three stitches walk, clicks are ignored).
+ */
 .ti-btn {
   appearance: none;
+  position: relative;
   border: none;
   min-height: var(--tap);
   padding: 0 18px;
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   background: var(--c-mint);
-  color: #24433d;
+  color: var(--c-on-mint);
   font-weight: 800;
   font-size: 16px;
   letter-spacing: 0.2px;
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--e-2);
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  transition: transform 0.12s ease, filter 0.12s ease, box-shadow 0.12s ease;
+  transition: transform var(--d-1) var(--ease-out), filter var(--d-1) ease, box-shadow var(--d-1) var(--ease-out);
   user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
 }
-.ti-btn:hover {
-  filter: brightness(1.04);
+@media (hover: hover) {
+  .ti-btn:hover:not(:disabled) {
+    filter: brightness(1.04) saturate(1.05);
+  }
+  .ti-icon-btn:hover:not(:disabled) {
+    filter: brightness(0.98);
+  }
+  .ti-tab:hover:not([aria-selected='true']) {
+    color: var(--c-ink);
+  }
 }
-.ti-btn:active {
-  transform: translateY(2px) scale(0.98);
-  box-shadow: 0 1px 0 rgba(120, 90, 60, 0.15);
+.ti-btn:active:not(:disabled) {
+  transform: translateY(var(--cut-2));
+  box-shadow: 0 0 0 var(--c-cut);
 }
 .ti-btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
-  transform: none;
+  box-shadow: none;
+}
+.ti-btn[aria-busy='true'] {
+  pointer-events: none;
+  color: transparent;
+}
+.ti-btn[aria-busy='true'] > * {
+  visibility: hidden;
+}
+.ti-btn[aria-busy='true']::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 34px;
+  height: 6px;
+  margin: -3px 0 0 -17px;
+  border-radius: 3px;
+  background: radial-gradient(circle, var(--c-ink) 2.6px, transparent 3px) 0 0 / 14px 6px repeat-x;
+  opacity: 0.75;
+  animation: ti-busy 0.7s steps(3, jump-none) infinite;
+}
+@keyframes ti-busy {
+  from {
+    clip-path: inset(0 66% 0 0);
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+  }
 }
 .ti-btn--secondary {
   background: var(--c-panel-2);
@@ -134,11 +287,11 @@ select {
 }
 .ti-btn--peach {
   background: var(--c-peach);
-  color: #5a2e12;
+  color: var(--c-on-peach);
 }
 .ti-btn--lemon {
   background: var(--c-lemon);
-  color: #5a4210;
+  color: var(--c-on-lemon);
 }
 .ti-btn--danger {
   background: #f6c1c1;
@@ -149,8 +302,11 @@ select {
   box-shadow: none;
   color: var(--c-ink-soft);
 }
+.ti-btn--ghost:active:not(:disabled) {
+  transform: scale(0.97);
+  background: var(--c-panel-2);
+}
 .ti-btn--small {
-  position: relative;
   min-height: 36px;
   padding: 0 12px;
   font-size: 14px;
@@ -163,40 +319,55 @@ select {
 }
 .ti-icon-btn {
   appearance: none;
+  position: relative;
   flex: none;
   border: none;
   width: var(--tap);
   height: var(--tap);
   border-radius: 50%;
-  background: var(--c-panel);
-  box-shadow: var(--shadow-sm);
+  background: var(--c-card);
+  box-shadow: var(--e-2);
   display: inline-grid;
   place-items: center;
   cursor: pointer;
   color: var(--c-ink);
-  transition: transform 0.12s ease;
+  transition: transform var(--d-1) var(--ease-out), box-shadow var(--d-1) var(--ease-out);
   padding: 0;
+  touch-action: manipulation;
 }
 .ti-shortcut {
   background: var(--c-panel-2);
   box-shadow: none;
-  color: var(--c-mint-deep);
+  color: var(--c-mint-ink);
 }
-.ti-icon-btn:active {
+.ti-icon-btn:active:not(:disabled) {
+  transform: translateY(var(--cut-2));
+  box-shadow: 0 0 0 var(--c-cut);
+}
+.ti-shortcut:active:not(:disabled) {
   transform: scale(0.92);
 }
+.ti-icon-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
 
-/* ---- kit: panel (modal sheet) ---- */
+/* ---- kit: panel (bottom sheet on phones, centred dialog on wide screens) ---- */
 .ti-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(74, 63, 53, 0.28);
+  background: var(--c-scrim);
   display: flex;
   align-items: flex-end;
   justify-content: center;
   z-index: 50;
-  animation: ti-fade 0.18s ease;
-  padding-bottom: var(--kb-inset, 0px);
+  animation: ti-fade var(--d-2) ease;
+  /* Landscape notch: the sheet never slides under it. The keyboard lifts the sheet (see kit.tsx). */
+  padding: 0 var(--safe-right) var(--kb-inset, 0px) var(--safe-left);
+  transition: padding-bottom var(--d-2) var(--ease-out);
+  /* A drag that starts on the scrim or the sheet's header never scrolls or rubber-bands the page. */
+  touch-action: none;
+  overscroll-behavior: contain;
 }
 @media (min-width: 760px) {
   .ti-backdrop {
@@ -204,51 +375,87 @@ select {
   }
 }
 .ti-panel {
+  position: relative;
   width: min(640px, 100%);
-  max-height: min(calc(88dvh - var(--kb-inset, 0px)), 820px);
+  max-height: min(calc(88dvh - var(--kb-inset, 0px)), calc(100dvh - var(--safe-top) - 56px - var(--kb-inset, 0px)), 820px);
   background: var(--c-panel);
-  border-radius: var(--radius) var(--radius) 0 0;
-  box-shadow: var(--shadow);
+  border-radius: var(--r-lg) var(--r-lg) 0 0;
+  box-shadow: var(--e-sheet);
   display: flex;
   flex-direction: column;
   overflow: hidden;
   padding-bottom: var(--safe-bottom);
-  animation: ti-rise 0.24s cubic-bezier(0.2, 1.2, 0.4, 1);
-  border: 3px solid #fff;
+  animation: ti-rise var(--d-3) var(--spring-soft);
+  border: var(--edge);
+  border-bottom-width: 0;
+  will-change: transform;
+}
+/* With the keyboard up the home indicator is covered: no need to pad for it. */
+html[data-kb] .ti-panel {
+  padding-bottom: 0;
 }
 @media (min-width: 760px) {
   .ti-panel {
-    border-radius: var(--radius);
+    border-radius: var(--r-lg);
+    border-bottom-width: 3px;
+    box-shadow: var(--shadow);
     padding-bottom: 0;
     /* Leave a strip above the centered dialog for toasts (undo stays reachable without covering the header). */
     max-height: min(calc(100dvh - 160px - var(--kb-inset, 0px)), 820px);
   }
 }
 .ti-panel__head {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 14px 14px 10px 20px;
-  border-bottom: 2px dashed var(--c-line);
+  gap: 8px;
+  padding: 16px 12px 10px 18px;
+  border-bottom: var(--seam);
+  flex: none;
+}
+/* The grab tab: the sheet can be pulled down by its header (phones only; kit.tsx). */
+.ti-panel__grab {
+  position: absolute;
+  top: 5px;
+  left: 50%;
+  width: 40px;
+  height: 5px;
+  margin-left: -20px;
+  border-radius: 3px;
+  background: var(--c-line);
+  pointer-events: none;
+}
+@media (min-width: 760px) {
+  .ti-panel__grab {
+    display: none;
+  }
+  .ti-panel__head {
+    padding-top: 12px;
+  }
 }
 .ti-panel__title {
-  font-size: 22px;
-  font-weight: 900;
+  font: var(--t-title);
+  letter-spacing: var(--track-display);
   margin: 0;
   flex: 1;
+  min-width: 0;
 }
 .ti-panel__body {
-  padding: 14px 18px 18px;
+  padding: 14px 16px 18px;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
   flex: 1;
+  min-height: 0;
 }
 .ti-panel__foot {
-  padding: 12px 18px 14px;
-  border-top: 2px dashed var(--c-line);
+  padding: 12px 16px 14px;
+  border-top: var(--seam);
   display: flex;
   gap: 10px;
   justify-content: flex-end;
+  flex: none;
 }
 
 /* Short landscape phones: let panels use the full height and slim the chrome so content stays visible. */
@@ -257,7 +464,7 @@ select {
     max-height: calc(100dvh - 12px - var(--kb-inset, 0px));
   }
   .ti-panel__head {
-    padding: 6px 10px 6px 18px;
+    padding: 10px 10px 6px 18px;
   }
   .ti-panel__title {
     font-size: 19px;
@@ -275,24 +482,36 @@ select {
   display: flex;
   gap: 6px;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
+  touch-action: pan-x;
   padding: 2px 2px 10px;
   scrollbar-width: none;
+}
+.ti-tabs::-webkit-scrollbar {
+  display: none;
 }
 .ti-tab {
   appearance: none;
   border: none;
+  flex: none;
   min-height: var(--tap);
   padding: 0 14px;
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   background: var(--c-panel-2);
   font-weight: 800;
   cursor: pointer;
   white-space: nowrap;
   color: var(--c-ink-soft);
+  transition: background var(--d-2) ease, color var(--d-2) ease, transform var(--d-1) var(--ease-out), box-shadow var(--d-2) ease;
+  touch-action: manipulation;
+}
+.ti-tab:active {
+  transform: scale(0.96);
 }
 .ti-tab[aria-selected='true'] {
   background: var(--c-mint);
-  color: #24433d;
+  color: var(--c-on-mint);
+  box-shadow: var(--e-1);
 }
 
 /* ---- kit: chips, cards, inputs ---- */
@@ -301,15 +520,15 @@ select {
   align-items: center;
   gap: 6px;
   padding: 4px 10px;
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   background: var(--c-panel-2);
   font-size: 14px;
   font-weight: 800;
 }
 .ti-card {
-  background: #fff;
-  border-radius: var(--radius-sm);
-  box-shadow: var(--shadow-sm);
+  background: var(--c-card);
+  border-radius: var(--r-sm);
+  box-shadow: var(--e-2);
   padding: 12px;
 }
 .ti-field {
@@ -327,15 +546,25 @@ select {
 .ti-input {
   width: 100%;
   min-height: var(--tap);
-  border-radius: var(--radius-sm);
+  border-radius: var(--r-sm);
   border: 2px solid var(--c-line);
-  background: #fff;
+  background: var(--c-card);
   padding: 8px 12px;
+  /* 16 px: anything smaller makes iOS zoom the page when the field takes focus. */
   font-size: 16px;
   outline: none;
+  transition: border-color var(--d-2) ease, box-shadow var(--d-2) ease;
+}
+.ti-input::placeholder {
+  color: var(--c-ink-soft);
+  opacity: 1;
 }
 .ti-input:focus {
   border-color: var(--c-mint-deep);
+  box-shadow: 0 0 0 3px rgba(47, 138, 123, 0.18);
+}
+.ti-input:disabled {
+  opacity: 0.6;
 }
 textarea.ti-input {
   min-height: 84px;
@@ -355,8 +584,16 @@ textarea.ti-input {
 }
 @keyframes ti-rise {
   from {
-    transform: translateY(40px) scale(0.98);
+    transform: translateY(56px);
     opacity: 0;
+  }
+}
+@media (min-width: 760px) {
+  @keyframes ti-rise {
+    from {
+      transform: translateY(18px) scale(0.97);
+      opacity: 0;
+    }
   }
 }
 
@@ -396,7 +633,7 @@ textarea.ti-input {
 .ti-crash__card {
   max-width: 420px;
   background: var(--c-panel);
-  border: 3px solid #fff;
+  border: var(--edge);
   border-radius: var(--radius);
   box-shadow: var(--shadow);
   padding: 22px;
