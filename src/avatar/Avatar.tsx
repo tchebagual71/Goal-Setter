@@ -6,14 +6,14 @@ import { useFrame } from '@react-three/fiber';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { getSettings } from '../core/settings';
 import type { AvatarAnim, AvatarLook, EquippedOutfit } from '../core/types';
-import { animDuration, blendPose, blinkAmount, phaseSpeed, REST_POSE, targetPose, type Pose } from './anim';
+import { animDuration, blendPose, blinkAmount, phaseSpeed, REST_POSE, targetPose, type AvatarMotion, type Pose } from './anim';
 import { EYES, MOUTH } from './face';
 import { AvatarRig, type Stage } from './rig';
 import type { Dyes } from './wear';
 
 /** Mutable animation driver (read every frame; never put this in React state). */
 export interface AvatarController {
-  anim: AvatarAnim;
+  anim: AvatarMotion;
   /** 1 = normal; >= 2 = big celebration. */
   intensity: number;
   /** Bump to restart the current one-shot animation. */
@@ -60,7 +60,7 @@ export const Avatar = memo(function Avatar({ look, equipped, dyes, anim, scale =
   const st = useRef({
     pose: { ...REST_POSE } as Pose,
     target: { ...REST_POSE } as Pose,
-    anim: anim as AvatarAnim,
+    anim: anim as AvatarMotion,
     token: -1,
     startedAt: 0,
     phase: 0,

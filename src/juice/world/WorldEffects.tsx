@@ -11,6 +11,7 @@ import * as THREE from 'three';
 import { getSettings } from '../../core/settings';
 import { toonMaterial } from '../../core/three/toon';
 import { playerRuntime } from '../../world';
+import { costEnd, costStart } from '../fx/cost';
 import { worldFxRuntime } from './fxRuntime';
 
 const SPARKS = 96;
@@ -166,6 +167,7 @@ export function WorldEffects() {
       worldFxRuntime.settle = false;
       return;
     }
+    const began = costStart();
     if (worldFxRuntime.settle) {
       // a completion was undone: its celebration leaves quietly
       worldFxRuntime.settle = false;
@@ -179,7 +181,8 @@ export function WorldEffects() {
       }
     }
 
-    const dt = Math.min(0.05, rawDt);
+    // real time down to 4 fps, like the 2D stage (fx/stage.ts); only a longer stall is skipped
+    const dt = Math.min(0.25, rawDt);
     const settings = getSettings();
     const reduced = settings.reducedMotion;
     const low = settings.quality === 'low';
@@ -286,6 +289,7 @@ export function WorldEffects() {
       writePool(sparkRef.current, sparks, KIND_SPARK, dt, py, reduced, dummy) +
       writePool(coinRef.current, coins, KIND_COIN, dt, py, reduced, dummy) +
       writePool(dustRef.current, dust, KIND_DUST, dt, py, reduced, dummy);
+    costEnd('world', began);
   });
 
   return (

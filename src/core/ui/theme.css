@@ -462,6 +462,8 @@ html[data-kb] .ti-panel {
 @media (max-height: 480px) and (orientation: landscape) {
   .ti-panel {
     max-height: calc(100dvh - 12px - var(--kb-inset, 0px));
+    /* The sheet nearly touches the bottom edge here at every width: clear the home indicator. */
+    padding-bottom: var(--safe-bottom);
   }
   .ti-panel__head {
     padding: 10px 10px 6px 18px;

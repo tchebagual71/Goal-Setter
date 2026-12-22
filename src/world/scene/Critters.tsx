@@ -5,7 +5,7 @@
  * looks the same at the idle 30 fps. Not rendered with reduced motion, at night, or (butterflies) in the snow.
  */
 import { useFrame } from '@react-three/fiber';
-import { useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { mulberry32 } from '../../core/rng';
 import { useSettings } from '../../core/settings';
@@ -79,7 +79,9 @@ const CRITTER_PATCH: ToonShaderPatch = {
         // Flap: wing tips swing up and down about the body axis. Birds beat slowly and glide in between.
         float cBeat = cBird > 0.5 ? sin(uTime * 5.5 + aFlight.x) * (0.35 + 0.3 * sin(cT * 1.9)) : sin(uTime * 15.0 + aFlight.x * 7.0) * 1.05;
         float cSide = abs(position.x);
-        vec3 cLocal = vec3(position.x * cos(cBeat), cSide * sin(cBeat), position.z * (cBird > 0.5 ? 0.45 : 1.0)) * aFlight.z * uCritterVis;
+        // Birds: narrow, swept-back wings that taper to a point, so from above they read as gulls.
+        float cZ = cBird > 0.5 ? position.z * 0.5 * (1.0 - 0.8 * cSide) - cSide * 0.42 : position.z;
+        vec3 cLocal = vec3(position.x * cos(cBeat), cSide * sin(cBeat), cZ) * aFlight.z * uCritterVis;
         // Face along the flight direction (model forward = +z).
         transformed = cPos + vec3(cLocal.x * cVel.y + cLocal.z * cVel.x, cLocal.y, -cLocal.x * cVel.x + cLocal.z * cVel.y);`
       );
@@ -122,6 +124,8 @@ export function Critters({ islandId }: { islandId: IslandId }) {
     g.setAttribute('aFlight', new THREE.InstancedBufferAttribute(flight, 4));
     return g;
   }, [data, count, butterflies]);
+  // A disposed geometry is uploaded again if it is ever drawn again, so StrictMode's extra cleanup is harmless.
+  useEffect(() => () => geo.dispose(), [geo]);
 
   const colors = useMemo(() => {
     const c = new THREE.Color();

@@ -239,14 +239,26 @@ const KEY_CONTEXTS: DialogueContext[] = [
 ];
 const HEX = /^#[0-9a-f]{6}$/i;
 
-function checkModel(where: string, m: ModelSpec | undefined, minParts: number, maxParts: number, problems: string[]): void {
+/** Triangles per primitive shape, as the renderer builds them (see core/three/PrimitiveModel). */
+const SHAPE_TRIANGLES: Record<PrimitiveShape, number> = { box: 12, roundedBox: 300, sphere: 252, cylinder: 56, cone: 28, torus: 320, capsule: 180, icosahedron: 20, dodecahedron: 36 };
+/** Every part merges into one mesh per light/transparency group, so a model costs triangles and groups, not parts. */
+const MAX_ITEM_TRIANGLES = 10_500;
+const MAX_LANDMARK_TRIANGLES = 11_000;
+const MAX_MODEL_GROUPS = 5;
+export const modelTriangles = (m: ModelSpec): number => m.parts.reduce((n, p) => n + (SHAPE_TRIANGLES[p.shape] ?? 0), 0);
+
+function checkModel(where: string, m: ModelSpec | undefined, minParts: number, maxTriangles: number, problems: string[]): void {
   if (!m) {
     problems.push(`${where}: missing model`);
     return;
   }
   const [fx, fz] = m.footprint;
   if (!Number.isInteger(fx) || !Number.isInteger(fz) || fx < 1 || fz < 1 || fx > 4 || fz > 4) problems.push(`${where}: bad footprint ${fx}x${fz}`);
-  if (m.parts.length < minParts || m.parts.length > maxParts) problems.push(`${where}: has ${m.parts.length} parts (expected ${minParts}-${maxParts})`);
+  if (m.parts.length < minParts) problems.push(`${where}: has ${m.parts.length} parts (expected at least ${minParts})`);
+  const triangles = modelTriangles(m);
+  if (triangles > maxTriangles) problems.push(`${where}: has ${triangles} triangles (budget ${maxTriangles})`);
+  const groups = new Set(m.parts.map((p) => `${p.emissive ?? ''}|${p.opacity ?? 1}`)).size;
+  if (groups > MAX_MODEL_GROUPS) problems.push(`${where}: needs ${groups} draw calls (budget ${MAX_MODEL_GROUPS}); share its glow colors`);
   m.parts.forEach((p: Primitive, i) => {
     const arity = SHAPE_ARITY[p.shape];
     if (arity === undefined) problems.push(`${where} part ${i}: unknown shape ${String(p.shape)}`);
@@ -372,7 +384,7 @@ export function validateContent(pack: ContentPack = CONTENT, social: SocialConte
 
     if (PLACEABLE.includes(it.category)) {
       placeables++;
-      checkModel(w, it.model, 3, 14, problems);
+      checkModel(w, it.model, 3, MAX_ITEM_TRIANGLES, problems);
     }
     if (it.category === 'outfit') {
       outfits++;
@@ -389,12 +401,12 @@ export function validateContent(pack: ContentPack = CONTENT, social: SocialConte
     if (it.category === 'tool') {
       if (!it.tool) problems.push(`${w}: tool item without tool data`);
       else if (TOOL_ITEM_IDS[it.tool.kind] !== it.id) problems.push(`${w}: tool kind ${it.tool.kind} does not match TOOL_ITEM_IDS`);
-      checkModel(w, it.model, 3, 14, problems);
+      checkModel(w, it.model, 3, MAX_ITEM_TRIANGLES, problems);
     } else if (it.tool) problems.push(`${w}: non-tool item has tool data`);
     if (it.category === 'collectible') {
       if (!it.spot) problems.push(`${w}: collectible without spot`);
       else spots.set(it.spot, (spots.get(it.spot) ?? 0) + 1);
-      checkModel(w, it.model, 3, 14, problems);
+      checkModel(w, it.model, 3, MAX_ITEM_TRIANGLES, problems);
     } else if (it.spot) problems.push(`${w}: non-collectible has spot`);
   }
   if (placeables < CONTENT_TARGETS.placeables) problems.push(`expected >= ${CONTENT_TARGETS.placeables} placeable items, got ${placeables}`);
@@ -431,7 +443,7 @@ export function validateContent(pack: ContentPack = CONTENT, social: SocialConte
     const w = `landmark ${l.id}`;
     if (!l.id.startsWith('lm_')) problems.push(`${w}: id must start with lm_`);
     if (!l.description || l.description.length > 120) problems.push(`${w}: description must be 1-120 chars`);
-    checkModel(w, l.model, 15, 40, problems);
+    checkModel(w, l.model, 15, MAX_LANDMARK_TRIANGLES, problems);
     const [fx, fz] = l.model.footprint;
     if (fx !== fz || fx < 3 || fx > 4) problems.push(`${w}: footprint must be 3x3 or 4x4`);
   }

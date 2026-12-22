@@ -52,6 +52,8 @@ export interface NativePlatform {
    * Called with the whole save as JSON when the app goes to the background after changes.
    */
   mirrorSave?: (json: string) => Promise<void>;
+  /** The copy `mirrorSave` kept, or null. Read at boot only when the web view's storage holds no save. */
+  readSaveMirror?: () => Promise<string | null>;
   /** True once storage cannot be evicted by the system (always, for an app's own container). */
   storagePersisted?: () => Promise<boolean>;
 }
@@ -198,6 +200,16 @@ export async function mirrorSave(json: string): Promise<void> {
     await native?.mirrorSave?.(json);
   } catch (err) {
     console.warn('[platform] the save copy could not be stored', err);
+  }
+}
+
+/** The shell's copy of the save, or null (always on the web). Never rejects. */
+export async function readSaveMirror(): Promise<string | null> {
+  try {
+    return (await native?.readSaveMirror?.()) ?? null;
+  } catch (err) {
+    console.warn('[platform] the save copy could not be read', err);
+    return null;
   }
 }
 

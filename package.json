@@ -14,6 +14,8 @@
     "test:watch": "vitest",
     "e2e": "playwright test",
     "perf": "playwright test -c e2e/perf.config.ts --trace off",
+    "perf:full": "PERF_FULL=1 npm run perf",
+    "perf:soak": "PERF_SOAK=1 npm run perf",
     "icons": "node scripts/gen-icons.mjs",
     "cycles": "node scripts/check-cycles.mjs",
     "bundle-report": "node scripts/bundle-report.mjs"

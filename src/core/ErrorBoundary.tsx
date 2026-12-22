@@ -17,20 +17,20 @@ interface State {
 }
 
 export class ErrorBoundary extends Component<Props, State> {
-  state: State = { failed: false };
+  override state: State = { failed: false };
 
   static getDerivedStateFromError(): State {
     return { failed: true };
   }
 
-  componentDidCatch(error: Error, info: ErrorInfo): void {
+  override componentDidCatch(error: Error, info: ErrorInfo): void {
     console.error('[tidy-isles] recovered from a crash', error, info.componentStack);
     this.props.onError?.(error);
   }
 
   private reset = () => this.setState({ failed: false });
 
-  render(): ReactNode {
+  override render(): ReactNode {
     if (!this.state.failed) return this.props.children;
     const { fallback } = this.props;
     return typeof fallback === 'function' ? fallback(this.reset) : fallback;

@@ -57,7 +57,13 @@ const C = {
   stamp: hex('#ffd166'), stampDark: hex('#f2b93b'), ink: hex('#3f3329')
 };
 
-function sdEllipse(px, py, cx, cy, rx, ry) { const k = Math.hypot((px - cx) / rx, (py - cy) / ry); return (k - 1) * Math.min(rx, ry); }
+/** Close to a true distance near the outline, so the white edge is equally wide all the way round a flat ellipse. */
+function sdEllipse(px, py, cx, cy, rx, ry) {
+  const x = (px - cx) / rx, y = (py - cy) / ry;
+  const k = Math.hypot(x, y);
+  const g = Math.hypot(x / rx, y / ry);
+  return g === 0 ? -Math.min(rx, ry) : (k * (k - 1)) / g;
+}
 function sdCircle(px, py, cx, cy, r) { return Math.hypot(px - cx, py - cy) - r; }
 function sdSegment(px, py, ax, ay, bx, by, r) {
   const pax = px - ax, pay = py - ay, bax = bx - ax, bay = by - ay;
@@ -70,10 +76,11 @@ const DROP = 0.034; // how far the hard shadow is cut below a sticker
 
 const SX = 0.615, SY = 0.37, SR = 0.215; // the stamp sits off-centre, like a sun coming up behind the hill
 const stamp = (u, v) => sdCircle(u, v, SX, SY, SR);
-const sand = (u, v) => sdEllipse(u, v, 0.5, 0.775, 0.37, 0.068);
-/** A round hill, cut flat where it meets the sand. */
-const hillAt = (u, v, cy) => Math.max(sdEllipse(u, v, 0.385, cy, 0.25, 0.22), v - 0.782);
-const hill = (u, v) => hillAt(u, v, 0.79);
+const sand = (u, v) => sdEllipse(u, v, 0.5, 0.785, 0.375, 0.08);
+/** A round hill that sits on the sand: a dome above its base line, a shallow curve below it. */
+const dome = (u, v, base, ry) => Math.min(Math.max(sdEllipse(u, v, 0.4, base, 0.245, ry), v - base), sdEllipse(u, v, 0.4, base, 0.245, 0.04));
+const hill = (u, v) => dome(u, v, 0.782, 0.212);
+const hillTop = (u, v) => dome(u, v, 0.764, 0.194);
 const island = (u, v) => Math.min(sand(u, v), hill(u, v));
 const tick = (u, v) => Math.min(sdSegment(u, v, SX - 0.095, SY - 0.002, SX - 0.032, SY + 0.064, 0.033), sdSegment(u, v, SX - 0.032, SY + 0.064, SX + 0.098, SY - 0.08, 0.033));
 
@@ -92,7 +99,7 @@ function layers(u, v) {
     [island(u, v) - EDGE, C.edge],
     [sand(u, v), C.sand],
     [hill(u, v), C.grassDark],
-    [Math.max(hill(u, v), hillAt(u, v, 0.772)), C.grass]
+    [hillTop(u, v), C.grass]
   ];
 }
 
@@ -127,7 +134,7 @@ writeFileSync(join(outDir, 'icon-512.png'), render(512, { pad: 0.1 })); // maska
 writeFileSync(join(outDir, 'apple-touch-icon.png'), render(180)); // iOS rounds the corners itself; no transparency
 writeFileSync(
   join(outDir, 'icon.svg'),
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><defs><clipPath id="a"><rect width="100" height="100" rx="22"/></clipPath><clipPath id="b"><rect width="100" height="78.2"/></clipPath><clipPath id="c"><rect width="100" height="84.2"/></clipPath></defs><g clip-path="url(#a)"><rect width="100" height="100" fill="#8fd3c7"/><ellipse cx="50" cy="106" rx="85" ry="30" fill="#74c2b6"/><circle cx="61.500" cy="40.400" r="24.100" fill="#4f9d91"/><circle cx="61.500" cy="37" r="24.100" fill="#fff"/><circle cx="61.500" cy="37" r="21.500" fill="#f2b93b"/><circle cx="61.500" cy="36" r="20.900" fill="#ffd166"/><path d="M52 36.800l6.300 6.600 13-14.400" fill="none" stroke="#3f3329" stroke-width="6.600" stroke-linecap="round" stroke-linejoin="round"/><g fill="#4f9d91"><ellipse cx="50" cy="80.900" rx="39.600" ry="9.400"/><ellipse cx="38.500" cy="82.400" rx="27.600" ry="24.600" clip-path="url(#c)"/></g><g fill="#fff"><ellipse cx="50" cy="77.500" rx="39.600" ry="9.400"/><ellipse cx="38.500" cy="79" rx="27.600" ry="24.600" clip-path="url(#c)"/></g><ellipse cx="50" cy="77.500" rx="37" ry="6.800" fill="#f9e4b7"/><ellipse cx="38.500" cy="79" rx="25" ry="22" fill="#7cc265" clip-path="url(#b)"/><ellipse cx="38.500" cy="77.200" rx="24.700" ry="21.200" fill="#9bd77a" clip-path="url(#b)"/></g></svg>\n`.replace(/(\.\d)00/g, '$1')
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><defs><clipPath id="a"><rect width="100" height="100" rx="22"/></clipPath></defs><g clip-path="url(#a)"><rect width="100" height="100" fill="#8fd3c7"/><ellipse cx="50" cy="106" rx="85" ry="30" fill="#74c2b6"/><circle cx="61.500" cy="40.400" r="24.100" fill="#4f9d91"/><circle cx="61.500" cy="37" r="24.100" fill="#fff"/><circle cx="61.500" cy="37" r="21.500" fill="#f2b93b"/><circle cx="61.500" cy="36" r="20.900" fill="#ffd166"/><path d="M52 36.800l6.300 6.600 13-14.400" fill="none" stroke="#3f3329" stroke-width="6.600" stroke-linecap="round" stroke-linejoin="round"/><g fill="#4f9d91" stroke="#4f9d91" stroke-width="5.2" stroke-linejoin="round" transform="translate(0 3.4)"><ellipse cx="50" cy="78.5" rx="37.5" ry="8"/><path d="M15.5 78.2a24.5 21.2 0 0 1 49 0a24.5 4 0 0 1-49 0z"/></g><g fill="#fff" stroke="#fff" stroke-width="5.2" stroke-linejoin="round"><ellipse cx="50" cy="78.5" rx="37.5" ry="8"/><path d="M15.5 78.2a24.5 21.2 0 0 1 49 0a24.5 4 0 0 1-49 0z"/></g><ellipse cx="50" cy="78.5" rx="37.5" ry="8" fill="#f9e4b7"/><path d="M15.5 78.2a24.5 21.2 0 0 1 49 0a24.5 4 0 0 1-49 0z" fill="#7cc265"/><path d="M15.5 76.4a24.5 19.4 0 0 1 49 0a24.5 4 0 0 1-49 0z" fill="#9bd77a"/></g></svg>\n`.replace(/(\.\d)00/g, '$1')
 );
 const storeAt = process.argv.indexOf('--store');
 if (storeAt > 0 && process.argv[storeAt + 1]) {

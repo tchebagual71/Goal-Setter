@@ -15,6 +15,10 @@ interface PerfRecorder {
   frames: number[];
   sampling: boolean;
   last: number;
+  /** Everything posted to a worker (the save worker is the only one). */
+  posts: unknown[];
+  /** Timer callbacks that ran, by where they were set. */
+  timers: Record<string, number>;
 }
 declare global {
   interface Window {
@@ -25,7 +29,7 @@ declare global {
 /** Installs the recorder before any page script runs: long tasks from the start, frame deltas on demand. */
 export async function installRecorder(page: Page): Promise<void> {
   await page.addInitScript(() => {
-    const rec: PerfRecorder = { longTasks: [], frames: [], sampling: false, last: 0 };
+    const rec: PerfRecorder = { longTasks: [], frames: [], sampling: false, last: 0, posts: [], timers: {} };
     window.__perf = rec;
     try {
       new PerformanceObserver((list) => {
@@ -33,6 +37,25 @@ export async function installRecorder(page: Page): Promise<void> {
       }).observe({ type: 'longtask', buffered: true });
     } catch {
       /* no long task timing here */
+    }
+    if (typeof Worker !== 'undefined') {
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function (this: Worker, ...args: unknown[]) {
+        // Kept by reference (snapshots are immutable), and only the last few: no cost while timing.
+        rec.posts.push(args[0]);
+        if (rec.posts.length > 20) rec.posts.shift();
+        return Reflect.apply(post, this, args) as void;
+      };
+    }
+    for (const kind of ['setTimeout', 'setInterval'] as const) {
+      const original = window[kind].bind(window) as (fn: () => void, ms?: number) => number;
+      (window as unknown as Record<string, unknown>)[kind] = (fn: (...a: unknown[]) => void, ms?: number, ...args: unknown[]) => {
+        const from = `${kind} ${ms ?? 0} ms ${(new Error().stack ?? '').split('\n')[2]?.trim().replace(/^at |https?:\/\/[^/]*\/(assets\/)?/g, '') ?? ''}`;
+        return original(() => {
+          rec.timers[from] = (rec.timers[from] ?? 0) + 1;
+          fn(...args);
+        }, ms);
+      };
     }
     const tick = (t: number) => {
       if (rec.sampling && rec.last > 0) rec.frames.push(t - rec.last);
@@ -200,6 +223,21 @@ export async function freeze(page: Page, hour: number): Promise<void> {
     d.setHours(h, 0, 0, 0);
     (window.__tidy as unknown as Tidy).setFrozenTime(d.getTime());
   }, hour);
+}
+
+/** What the game does by itself in `ms`: timers that fire and saves that are written. */
+export async function activity(page: Page, ms: number): Promise<{ ms: number; timers: number; from: Record<string, number>; writes: number }> {
+  return page.evaluate(async (wait) => {
+    const t = window.__tidy as unknown as { saveStats?: { writes: number } };
+    const rec = window.__perf!;
+    const w0 = t.saveStats?.writes ?? 0;
+    const t0 = performance.now();
+    rec.timers = {};
+    await new Promise((r) => setTimeout(r, wait));
+    // Not the timer this waits on itself.
+    const from = Object.fromEntries(Object.entries(rec.timers).filter(([k]) => !k.startsWith(`setTimeout ${wait} ms`)));
+    return { ms: performance.now() - t0, timers: Object.values(from).reduce((a, b) => a + b, 0), from, writes: (t.saveStats?.writes ?? 0) - w0 };
+  }, ms);
 }
 
 export async function renderInfo(page: Page): Promise<RenderInfo> {

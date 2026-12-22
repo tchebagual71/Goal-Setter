@@ -162,6 +162,7 @@ export const worldMock = {
 
 export const avatarMock = {
   ItemThumb: ({ fallback }: { fallback?: ReactNode }) => fallback ?? null,
+  ModelThumb: ({ fallback }: { fallback?: ReactNode }) => fallback ?? null,
   isEquipped: (id: string) => mockState.equipped.has(id),
   wearSlotOf: (item: ItemDef | undefined) => item?.outfit?.wear ?? item?.outfit?.slot ?? null
 };

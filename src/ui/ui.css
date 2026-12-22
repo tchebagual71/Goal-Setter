@@ -678,7 +678,8 @@
 /* ---------- toasts ---------- */
 .ui-toasts {
   position: fixed;
-  top: calc(var(--safe-top) + 142px);
+  /* Clear of the Next-up card (it ends at 158 px on a phone), so finishing one task never hides the next. */
+  top: calc(var(--safe-top) + 164px);
   left: 50%;
   transform: translateX(-50%);
   z-index: 55;
@@ -918,25 +919,32 @@
   background: var(--c-panel-2);
 }
 .ql-reorder {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.ql-reorder__btn {
   appearance: none;
   border: none;
-  width: 44px;
-  height: 26px;
-  border-radius: 8px;
-  background: var(--c-panel-2);
+  flex: none;
+  width: var(--tap);
+  height: var(--tap);
+  border-radius: var(--r-sm);
+  background: transparent;
   display: grid;
   place-items: center;
-  cursor: pointer;
+  cursor: grab;
   color: var(--c-ink-soft);
+  /* The grip is ours in every direction: a drag from here never scrolls the list by itself. */
+  touch-action: none;
 }
-.ql-reorder__btn:disabled {
-  opacity: 0.35;
-  cursor: default;
+.ql-reorder:active {
+  cursor: grabbing;
+  background: var(--c-panel-2);
+}
+/* Lifted off the table: a longer cut shadow, above its neighbours. */
+.ql-row[data-dragging] {
+  z-index: 2;
+  content-visibility: visible;
+}
+.ql-row[data-dragging] .ql-row__card {
+  box-shadow: var(--e-3);
+  transform: scale(1.02);
 }
 .ql-subs {
   list-style: none;
@@ -1296,6 +1304,37 @@
 .ql-chip--cat svg {
   color: var(--cat);
 }
+@media (max-width: 380px) {
+  /* A finished row keeps its time, coins and stars on one line beside Undo. */
+  .ql-row--done .ql-row__chips {
+    gap: 2px 4px;
+  }
+  .ql-row--done .ql-chip--reward {
+    padding: 1px 5px;
+    gap: 2px;
+  }
+}
+@media (max-width: 430px) {
+  .ql-chip--overdue ~ .ql-chip--cat .ql-chip__word {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+/* Smallest phones: beside a date the category keeps only its picture (still read aloud), so rows stay two lines. */
+@media (max-width: 380px) {
+  .ql-chip--due ~ .ql-chip--cat .ql-chip__word {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
 .ql-chip--goal {
   color: #9c5a33;
 }
@@ -1394,8 +1433,17 @@
   padding: 0 18px;
   flex: none;
 }
-.qa-status {
+.qa-note {
   min-height: 20px;
+}
+.qa-tip {
+  margin: 0;
+  font-weight: 700;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--c-ink-soft);
+}
+.qa-status {
   font-weight: 800;
   font-size: 14px;
   line-height: 20px;
@@ -1480,15 +1528,26 @@
 }
 
 
+/* Buttons in a row (Undo on a done quest) are full-size targets: rows sit too close for an overhanging hit area. */
+.ql-row .ti-btn--small {
+  min-height: var(--tap);
+}
+.ql-row .ti-btn--small::after {
+  content: none;
+}
+
 /* task row: "more" button + quick menu */
 .ql-more {
   appearance: none;
   border: none;
   background: none;
-  position: relative;
-  width: 36px;
+  /* The pressed wash stays clear of its neighbours. */
+  background-clip: content-box;
+  padding: 3px;
+  /* A true 44 px box. It takes back the row's 2 px gaps, so the title loses little and no neighbour is covered. */
+  width: var(--tap);
+  margin: 0 -2px;
   height: var(--tap);
-  min-width: 36px;
   border-radius: 14px;
   display: grid;
   place-items: center;
@@ -1496,15 +1555,9 @@
   color: var(--c-ink-soft);
   flex: none;
 }
-/* 36 px wide to leave the title room; the hit area is still 44. */
-.ql-more::after {
-  content: '';
-  position: absolute;
-  inset: 0 -4px;
-}
 .ql-more:hover,
 .ql-more[aria-expanded='true'] {
-  background: var(--c-panel-2);
+  background-color: var(--c-panel-2);
   color: var(--c-ink);
 }
 .ql-row__body {
@@ -1833,13 +1886,12 @@
   color: var(--cat);
 }
 .te-cat[aria-checked='true'] {
-  background: var(--cat);
+  background: color-mix(in srgb, var(--cat) 26%, #fff);
   border-color: var(--cat);
-  color: #fff;
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--e-1);
 }
 .te-cat[aria-checked='true'] svg {
-  color: #fff;
+  color: var(--c-ink);
 }
 .te-size {
   appearance: none;
@@ -2134,7 +2186,7 @@
   height: 100%;
   border-radius: 999px;
   background: linear-gradient(90deg, var(--c-mint), var(--c-mint-deep));
-  transition: width 0.5s ease;
+  transition: transform var(--d-5) var(--ease-out);
 }
 .gl-badge {
   flex: none;
@@ -2515,7 +2567,7 @@
   height: 100%;
   background: var(--cat);
   border-radius: 999px;
-  transition: width 0.5s ease;
+  transition: transform var(--d-5) var(--ease-out);
 }
 .sx-cat__n {
   text-align: right;
@@ -2841,6 +2893,8 @@
   border: none;
   position: relative;
   width: 100%;
+  /* Every tile of a shelf is as tall as its tallest label. */
+  height: 100%;
   min-height: 84px;
   padding: 8px 2px 6px;
   border-radius: var(--r-md);
@@ -2937,7 +2991,7 @@
   height: 10px;
   border-radius: 999px;
   background: var(--c-line);
-  transition: width 0.2s ease, background 0.2s ease;
+  transition: background 0.2s ease;
 }
 .onb-dot.is-done {
   background: var(--c-mint);
@@ -3248,8 +3302,8 @@
 body:has(.ti-backdrop) .ui-toasts {
   top: calc(var(--safe-top) + 6px);
 }
-/* The strip only fits one toast: with a sheet open show just the newest, so a stack never covers the header. */
-body:has(.ti-backdrop) .ui-toast:not(:last-child) {
+/* The strip only fits one toast: with a sheet open show just one (Controls.tsx picks it), so a stack never covers the header. */
+body:has(.ti-backdrop) .ui-toast:not([data-front]) {
   display: none;
 }
 @media (max-height: 480px) and (orientation: landscape) {
@@ -3643,4 +3697,14 @@ html[data-hand='left'] .ctl-dock__row {
 }
 .st-steps svg {
   vertical-align: -3px;
+}
+
+/* The celebrations control (src/juice) brings its own legend: set it like every other section title here. */
+.st-panel .cel-intensity__legend {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: var(--c-ink-soft);
 }

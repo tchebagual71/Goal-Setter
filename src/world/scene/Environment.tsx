@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { mulberry32 } from '../../core/rng';
 import { getSettings } from '../../core/settings';
-import { noRaycast } from '../../core/three/decals';
+import { noRaycast, shadowMaterial } from '../../core/three/decals';
 import { gradeUniforms, toonMaterial, toonUniforms, type ToonShaderPatch } from '../../core/three/toon';
 import type { IslandId } from '../../core/types';
 import { ATMOSPHERES, gradeFor, moodFor, twilight } from '../atmosphere';
@@ -67,7 +67,7 @@ export function Lights() {
     []
   );
   /** The grade the shaders are easing toward (plain numbers: ink rgb, levels, haze, mist, cloud, vignette). */
-  const grade = useRef({ ink: [1, 1, 1], lo: 0.5, hi: 0.9, amount: 0, rim: 0, haze: 0, mist: 0, cloud: 0, vignette: 0, glitter: 0, stars: 0, path: 0 });
+  const grade = useRef({ ink: [1, 1, 1], lo: 0.5, hi: 0.9, amount: 0, rim: 0, haze: 0, mist: 0, cloud: 0, vignette: 0, hatch: 0, glitter: 0, stars: 0, path: 0 });
   const timer = useRef(0);
   const first = useRef(true);
   const indoors = useRef(false);
@@ -121,7 +121,7 @@ export function Lights() {
       cols.gGround.set(g2.hemiGround);
       cols.gSun.set(g2.sunColor);
       cols.gBg.set(g2.sky);
-      const detail = settings.quality === 'low' ? 0 : 1;
+      const detail = worldRuntime.extras ? 1 : 0;
       const gr = gradeFor(ATMOSPHERES[getIslandData(world.currentIsland).def.biome], g2, { dusk: hour >= 12, indoors: inside, detail });
       const t = grade.current;
       t.ink = gr.ink;
@@ -133,6 +133,7 @@ export function Lights() {
       t.mist = gr.mist;
       t.cloud = gr.cloud;
       t.vignette = gr.vignette;
+      t.hatch = gr.hatch;
       cols.gHaze.set(gr.hazeColor);
       // The glitter path lies under the sun (to the east in the morning) or the moon; none indoors or on low.
       t.glitter = detail * (0.55 + 0.45 * twilight(g2.night));
@@ -167,6 +168,8 @@ export function Lights() {
     ink.x += (t.ink[0] - ink.x) * k;
     ink.y += (t.ink[1] - ink.y) * k;
     ink.z += (t.ink[2] - ink.z) * k;
+    // Contact shadows share the ink (their baked colour is a neutral navy).
+    shadowMaterial().color.setRGB(ink.x * 1.25, ink.y * 1.25, ink.z * 1.25);
     const lv = gradeUniforms.uTdInkLevels.value;
     lv.x += (t.lo - lv.x) * k;
     lv.y += (t.hi - lv.y) * k;
@@ -191,13 +194,14 @@ export function Lights() {
     cl.w = 0.19;
     const vg = gradeUniforms.uTdVig.value;
     vg.x += (t.vignette - vg.x) * k;
+    vg.y += (t.hatch - vg.y) * k;
     const view = waterUniforms.uSeaView.value;
     view.x = worldRuntime.camX;
     view.y = worldRuntime.camZ;
     view.z += (t.path - view.z) * k;
     view.w = worldRuntime.night;
     const fx = waterUniforms.uSeaFx.value;
-    fx.x = settings.quality === 'low' ? 0 : 1;
+    fx.x = worldRuntime.extras ? 1 : 0;
     fx.y += (t.glitter - fx.y) * k;
     fx.z += (t.stars - fx.z) * k;
     waterUniforms.uSeaGlint.value.lerp(cols.gGlint, k);

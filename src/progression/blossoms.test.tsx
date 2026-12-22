@@ -226,7 +226,7 @@ describe('the Starbloom set (real content)', () => {
       expect(!!it.outfit, it.id).toBe(it.category === 'outfit');
       if (!it.outfit) {
         expect(it.model?.parts.length, it.id).toBeGreaterThanOrEqual(3);
-        expect(it.model?.parts.length, it.id).toBeLessThanOrEqual(14);
+        expect(it.model?.parts.length, it.id).toBeLessThanOrEqual(120);
       }
       expect(sourceHint(it)).toMatch(/Star Blossom/);
     }

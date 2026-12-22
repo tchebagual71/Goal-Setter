@@ -8,7 +8,7 @@
  * The honest limit: this code only runs while the game is open, or in the background and not yet put to sleep
  * by the phone. Once the app is fully closed nothing can be sent. Settings says so in the same words.
  */
-import { showAppNotification, notificationPermission, onNotificationOpen, setAppBadge } from '../core/platform';
+import { isAppActive, notificationPermission, onAppPause, onAppResume, onNotificationOpen, setAppBadge, showAppNotification } from '../core/platform';
 import { bus } from '../core/events';
 import { getSettings } from '../core/settings';
 import { now, todayKey } from '../core/time';
@@ -131,8 +131,8 @@ export function checkDueTimes(): void {
     today
   );
   const msg = dueMessage(list);
-  if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-    useUI.getState().toast({ text: `${msg.title}. ${msg.body}`, tone: 'info', ttlMs: 9000, action: { label: 'Open', run: openQuestLog } });
+  if (isAppActive()) {
+    useUI.getState().toast({ text: `${msg.title}. ${msg.body}`, tone: 'info', notice: true, ttlMs: 9000, action: { label: 'Open', run: openQuestLog } });
   } else {
     void showAppNotification({ ...msg, tag: 'tidy-due' });
   }
@@ -151,7 +151,7 @@ function quietIfAlreadyDue(task: Task): void {
 /** One gentle note when the game comes to the front in the morning and something is waiting. Once a day. */
 export function checkMorning(): void {
   if (!remindersOn() || !getSettings().onboarded) return;
-  if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+  if (!isAppActive()) return;
   const today = todayKey();
   if (useComfort.getState().morningNotifiedDay === today) return;
   if (!isMorning(new Date(now()).getHours())) return;
@@ -190,20 +190,25 @@ export function startReminders(): void {
     bus.on('save:loaded', wake),
     bus.on('save:imported', wake),
     bus.on('save:reset', wake),
-    onNotificationOpen(openQuestLog)
+    onNotificationOpen(openQuestLog),
+    onAppResume(wake),
+    onAppPause(checkDueTimes)
   );
-  if (typeof window !== 'undefined') {
-    const timer = setInterval(checkDueTimes, TICK_MS);
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible') wake();
-      else checkDueTimes();
-    };
-    document.addEventListener('visibilitychange', onVisibility);
-    offs.push(() => {
+  // The clock ticks only while there is someone to remind: with notifications off nothing wakes the phone.
+  let timer: ReturnType<typeof setInterval> | undefined;
+  const syncClock = () => {
+    const want = useComfort.getState().notifications;
+    if (want && timer === undefined) timer = setInterval(checkDueTimes, TICK_MS);
+    else if (!want && timer !== undefined) {
       clearInterval(timer);
-      document.removeEventListener('visibilitychange', onVisibility);
-    });
-  }
+      timer = undefined;
+    }
+  };
+  syncClock();
+  offs.push(useComfort.subscribe(syncClock), () => {
+    clearInterval(timer);
+    timer = undefined;
+  });
 }
 
 export function stopReminders(): void {

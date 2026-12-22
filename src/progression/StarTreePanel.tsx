@@ -10,7 +10,7 @@ import { BlossomChoice, ClaimedBlossomRow, NextBlossomRow } from './BlossomRows'
 import { blossomProgressText } from './blossoms';
 import { allItems, itemById, landmarkById, progressionContent, villagerById } from './content-source';
 import { isHomeNodeId } from './home';
-import { ModelSvg, ToolSvg } from './ItemIcon';
+import { ModelIcon, ToolSvg } from './ItemIcon';
 import { isShopItem } from './shop-logic';
 import { blossomStatus, currentBlossomOffer, getUnlockTree, useProgress } from './store';
 import { SHOP_TIER_COSTS } from './unlocks';
@@ -69,7 +69,7 @@ function NodeGlyph({ node }: { node: UnlockNode }) {
       return <VillagerPortrait villagerId={node.targetId} size={46} />;
     case 'landmark': {
       const lm = landmarkById(node.targetId);
-      return lm ? <ModelSvg spec={lm.model} size={44} /> : <StarIcon size={28} />;
+      return lm ? <ModelIcon spec={lm.model} size={48} /> : <StarIcon size={28} />;
     }
     case 'feature': {
       if (isHomeNodeId(node.id)) return <HomeGlyph />;

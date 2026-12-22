@@ -14,7 +14,7 @@ const duck = vi.fn();
 vi.mock('../juice', () => ({ playBabble: (...a: unknown[]) => babble(...a), duckMusic: (on: boolean) => duck(on) }));
 
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { SPECIES, AVATAR_STYLES, type CompletionRecord } from '../core/types';
+import { SPECIES, type CompletionRecord } from '../core/types';
 import { inputState } from '../core/input';
 import { useSettings } from '../core/settings';
 import { setFrozenTime } from '../core/time';
@@ -24,7 +24,6 @@ import { useVillagers } from './store';
 import { DialogueBox } from './DialogueBox';
 import { VillagerQuestsPanel } from './VillagerQuestsPanel';
 import { VillagerFace } from './VillagerPortrait';
-import { SPECIES_SPECS, hatParts } from './model/parts';
 import { FIXTURE_GIFTS, FIXTURE_LINES, FIXTURE_TEMPLATES, fixtureRecord, fixtureSocialEnv, fixtureVillager } from './testFixtures';
 import { BonusQuestSummary } from './BonusQuestSummary';
 import { SpeechBubble } from './SpeechBubble';
@@ -191,20 +190,11 @@ describe('BonusQuestSummary', () => {
 });
 
 describe('models & portraits', () => {
-  it('every species has a model spec and renders a portrait', () => {
+  it('every species renders a portrait', () => {
     for (const species of SPECIES) {
-      expect(SPECIES_SPECS[species]).toBeDefined();
       const { container, unmount } = render(<VillagerFace def={fixtureVillager({ species })} size={40} />);
       expect(container.querySelector('svg')).toBeTruthy();
       unmount();
-    }
-  });
-
-  it('every hat style is drawable (none draws nothing)', () => {
-    for (const style of AVATAR_STYLES.hat) {
-      const parts = hatParts(style, 0.26);
-      if (style === 'none') expect(parts).toHaveLength(0);
-      else expect(parts.length).toBeGreaterThan(0);
     }
   });
 });

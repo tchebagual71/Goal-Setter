@@ -653,6 +653,12 @@ export interface Toast {
   /** Optional action button (e.g. Undo). */
   action?: { label: string; run: () => void };
   ttlMs: number;
+  /**
+   * News nobody asked for ("new unlock ready", "a friend wants to tag along"). While a big celebration card is up it
+   * waits and shows right after (src/ui/notices.ts). Leave it out for undo, errors, save notices and answers to
+   * something the player just did: those are never held.
+   */
+  notice?: boolean;
 }
 
 /* ------------------------------------------------------------------ */

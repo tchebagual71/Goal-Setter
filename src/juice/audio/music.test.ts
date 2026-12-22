@@ -3,6 +3,7 @@ import { FakeAudioContext, installFakeAudio } from '../testing/fakeAudio';
 
 let hidden = false;
 Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (hidden ? 'hidden' : 'visible') });
 
 function setHidden(value: boolean): void {
   hidden = value;
@@ -238,6 +239,31 @@ describe('scheduler pause and resume', () => {
       run(1);
       expect(sources() - s1).toBeLessThanOrEqual(perSecond * 2 + 8);
       expect(sources() - s1).toBeGreaterThan(0);
+    } finally {
+      uninstall();
+    }
+  });
+
+  it('believes a native shell that reports pause and resume while the web view stays visible', async () => {
+    const { music, fake, sources, run, uninstall } = await boot();
+    const { emitAppPause, emitAppResume } = await import('../../core/platform');
+    try {
+      run(2);
+      const suspend = vi.spyOn(fake, 'suspend');
+      const resume = vi.spyOn(fake, 'resume');
+      emitAppPause();
+      expect(suspend).toHaveBeenCalled();
+      expect(music.isMusicSchedulerRunning()).toBe(false);
+      const before = sources();
+      music.setMusicMood('snowy');
+      run(5);
+      expect(music.isMusicSchedulerRunning()).toBe(false);
+      expect(sources()).toBe(before);
+      emitAppResume();
+      expect(resume).toHaveBeenCalled();
+      expect(music.isMusicSchedulerRunning()).toBe(true);
+      run(5);
+      expect(sources()).toBeGreaterThan(before);
     } finally {
       uninstall();
     }

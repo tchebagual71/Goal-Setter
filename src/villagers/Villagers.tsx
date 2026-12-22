@@ -73,6 +73,8 @@ const hitMat = () => toonMaterial('#ffffff', { opacity: 0 });
 /** The player counts as "back" (worth a greeting) after this long out of sight. */
 const GREET_AGAIN_S = 40;
 const GREET_RADIUS = 3.2;
+/** How long a villager stands still for a player who walked up to them. */
+const WAIT_FOR_PLAYER_S = 6;
 const LOOK_RADIUS = 5.5;
 const CHAT_REACH = 10;
 
@@ -145,6 +147,7 @@ function VillagerAgent({ def, island, home, spots }: AgentProps) {
     face: null as number | null,
     partner: null as string | null,
     seenAt: Number.NaN,
+    nearSince: Infinity,
     warmthAt: 0,
     spot: { x: 0, z: 0 }
   });
@@ -286,6 +289,11 @@ function VillagerAgent({ def, island, home, spots }: AgentProps) {
     const x0 = rt.x;
     const z0 = rt.z;
 
+    // Someone who comes right up to a wandering villager is waited for: a few seconds to start a chat.
+    if (distP > TALK_RADIUS + 0.8) b.nearSince = Infinity;
+    else if (distP < TALK_RADIUS && b.nearSince === Infinity) b.nearSince = t;
+    const waitedFor = b.nearSince !== Infinity && t - b.nearSince < WAIT_FOR_PLAYER_S;
+
     if (t > b.warmthAt) {
       b.warmthAt = t + 1;
       rt.warmth = warmthOf(useVillagers.getState().friendship[def.id] ?? 0);
@@ -333,6 +341,12 @@ function VillagerAgent({ def, island, home, spots }: AgentProps) {
         if (t > b.sceneUntil) endScene(t, 1 + rng() * 2);
         else if (b.face !== null) rt.facing = angleLerp(rt.facing, b.face, Math.min(1, dt * 5));
       } else {
+        if (waitedFor) {
+          b.target = null;
+          b.pending = null;
+          b.partner = null;
+          b.waitUntil = Math.max(b.waitUntil, t + 0.5);
+        }
         if (!b.target && t > b.waitUntil) {
           if (!planScene(t)) {
             b.pending = null;

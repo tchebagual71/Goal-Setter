@@ -1,14 +1,19 @@
 /** The quest log's touch interactions and the hooks reward effects rely on. Uses the real quests store. */
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useSettings } from '../core/settings';
 import { addDays, setFrozenTime } from '../core/time';
 import type { Task } from '../core/types';
 import { useUI } from '../core/ui-store';
 import { resetQuests, setDropTableSource, setQuestsRng, useQuests } from '../quests';
+import { useComfort } from './comfort';
+import { startReminders, stopReminders } from './reminders';
+import { frontToastId } from './Controls';
+import { Hud } from './Hud';
 import { hudCounterEl, taskCheckEl } from './hudFx';
 import { QuestLogPanel, SWIPE_HINT } from './QuestLog';
 import { QuickAddSheet } from './QuickAdd';
+import { TaskRow } from './TaskRow';
 import { DEFAULT_PREFS, useUILocal, useUIPrefs } from './store';
 
 /** Monday 21 Dec 2026, 10:00 local. */
@@ -113,6 +118,105 @@ describe('quest log: swipe actions', () => {
   });
 });
 
+describe('quest log: manual order', () => {
+  const titles = () => screen.getAllByTestId('task-row').map((r) => r.querySelector('.ql-row__name')?.textContent);
+  const grip = (id: string) => document.querySelector(`[data-task-id="${id}"] [data-testid="task-grip"]`) as HTMLElement;
+  let ids: string[];
+  beforeEach(() => {
+    ids = ['A', 'B', 'C', 'D'].map((title) => q().addTask({ title }).id);
+    ids.forEach((id, i) => q().reorderTask(id, i));
+    useUIPrefs.setState({ questLogTab: 'all' });
+    render(<QuestLogPanel />);
+    expect(titles()).toEqual(['A', 'B', 'C', 'D']);
+  });
+
+  it('arrow keys on the grip move a quest, say where it went, and stop at the ends', () => {
+    fireEvent.keyDown(grip(ids[0]), { key: 'ArrowUp' });
+    expect(titles()).toEqual(['A', 'B', 'C', 'D']);
+    fireEvent.keyDown(grip(ids[0]), { key: 'ArrowDown' });
+    expect(titles()).toEqual(['B', 'A', 'C', 'D']);
+    expect(screen.getByText('Moved to place 2 of 4')).toBeTruthy();
+  });
+
+  it('a tap on the grip opens the menu, whose Move up / Move down need no dragging and can be repeated', () => {
+    fireEvent.click(grip(ids[3]));
+    fireEvent.click(screen.getByTestId('task-menu-up'));
+    fireEvent.click(screen.getByTestId('task-menu-up'));
+    expect(titles()).toEqual(['A', 'D', 'B', 'C']);
+    fireEvent.click(screen.getByTestId('task-menu-up'));
+    expect((screen.getByTestId('task-menu-up') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('a cancelled drag changes nothing and leaves no row out of place', () => {
+    const g = grip(ids[0]);
+    fireEvent.pointerDown(g, touch(300, 100, { button: 0 }));
+    fireEvent.pointerMove(g, touch(300, 160));
+    fireEvent.pointerCancel(g, touch(300, 160));
+    expect(titles()).toEqual(['A', 'B', 'C', 'D']);
+    expect(screen.getAllByTestId('task-row').every((r) => r.style.transform === '' && r.style.transition === '')).toBe(true);
+  });
+});
+
+describe('undo finds the control ready again', () => {
+  it('Next up: the same task can be checked, undone and checked again', () => {
+    const t = q().addTask({ title: 'Call the dentist', dueDate: TODAY });
+    render(<Hud />);
+    for (let i = 0; i < 2; i++) {
+      expect(screen.getByTestId('next-up-check').getAttribute('aria-checked')).toBe('false');
+      fireEvent.click(screen.getByTestId('next-up-check'));
+      expect(task(t.id).status).toBe('done');
+      act(() => {
+        q().uncompleteTask(t.id);
+      });
+      expect(task(t.id).status).toBe('open');
+    }
+  });
+
+  it('a row that stays listed after a swipe is back in place', () => {
+    const t = q().addTask({ title: 'Sand the shelf' });
+    const view = render(<TaskRow task={t} today={TODAY} />);
+    swipe(cardOf(t.id), 160);
+    view.rerender(<TaskRow task={task(t.id)} today={TODAY} />);
+    expect(cardOf(t.id).style.transform).toBe('');
+    act(() => {
+        q().uncompleteTask(t.id);
+      });
+    view.rerender(<TaskRow task={task(t.id)} today={TODAY} />);
+    expect(screen.getByTestId('task-check').getAttribute('aria-checked')).toBe('false');
+  });
+});
+
+describe('reminder clock', () => {
+  it('ticks only while notifications are on, and stops with the reminders', () => {
+    const start = vi.spyOn(globalThis, 'setInterval');
+    const stop = vi.spyOn(globalThis, 'clearInterval');
+    const ticks = () => start.mock.calls.filter(([, ms]) => ms === 20_000).length;
+    useComfort.setState({ notifications: false });
+    startReminders();
+    expect(ticks()).toBe(0);
+    useComfort.getState().setComfort({ notifications: true });
+    useComfort.getState().setComfort({ leftHanded: false });
+    expect(ticks()).toBe(1);
+    const timer = start.mock.results.at(-1)?.value as unknown;
+    useComfort.getState().setComfort({ notifications: false });
+    expect(stop).toHaveBeenCalledWith(timer);
+    stopReminders();
+    vi.restoreAllMocks();
+  });
+});
+
+describe('toasts over a sheet', () => {
+  it('a plain message never hides an undo that is still on offer; a warning does', () => {
+    const undo = { id: 'u', tone: 'reward', action: {} };
+    const info = { id: 'i', tone: 'info' };
+    expect(frontToastId([])).toBeUndefined();
+    expect(frontToastId([undo, info])).toBe('u');
+    expect(frontToastId([info, undo])).toBe('u');
+    expect(frontToastId([undo, { id: 'w', tone: 'warn' }])).toBe('w');
+    expect(frontToastId([{ id: 'a', tone: 'info' }, info])).toBe('i');
+  });
+});
+
 describe('quest log: long lists', () => {
   it('1,000 tasks: every row is reachable', () => {
     useQuests.setState({ tasks: Array.from({ length: 1000 }, (_, i) => ({ ...q().addTask({ title: `Task ${i}` }) })) });
@@ -120,7 +224,7 @@ describe('quest log: long lists', () => {
     fireEvent.click(screen.getByTestId('questlog-tab-all'));
     // Without IntersectionObserver (this test environment, very old browsers) nothing is held back.
     expect(screen.getAllByTestId('task-row')).toHaveLength(1000);
-  });
+  }, 30_000); // renders every row in jsdom: slow on a busy machine
 });
 
 describe('hooks for reward effects', () => {

@@ -12,6 +12,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { CoinIcon, StarIcon } from '../../core/ui/kit';
 import { useSettings } from '../../core/settings';
+import { useUI } from '../../core/ui-store';
 import type { CompletionRecord, Rarity, RewardBundle, TaskSize, ToolKind } from '../../core/types';
 import { getIsland, getItem, getLandmark, getVillager, TOOL_ITEM_IDS } from '../../content';
 import { ItemIcon } from '../../progression';
@@ -349,8 +350,9 @@ function TaskView({ card, reduced }: { card: TaskCard; reduced: boolean }) {
       )}
       {breakdown && (
         <ul className="cel-lines" aria-hidden="true">
-          {lines.slice(0, shown).map((l) => (
-            <li key={l.key} className="cel-line">
+          {/* every line has its place from the first frame, so the totals (where pieces may land) hold still */}
+          {lines.map((l, i) => (
+            <li key={l.key} className={i < shown ? 'cel-line is-in' : 'cel-line'}>
               <span className="cel-line__label">{l.label}</span>
               <Chips coins={l.coins} stars={l.stars} xp={l.xp} />
             </li>
@@ -454,7 +456,7 @@ function unlockTitle(card: UnlockCard): { kicker: string; title: string; sub: st
   const n = card.node;
   switch (n.kind) {
     case 'island': {
-      let name = n.label;
+      let name: string;
       try {
         name = getIsland(n.targetId as Parameters<typeof getIsland>[0]).name;
       } catch {
@@ -678,45 +680,81 @@ function isEditable(t: EventTarget | null): boolean {
 /** Phones held upright: the card docks to the top so the avatar (and the cheering villager) stay in view below. */
 const DOCK_QUERY = '(max-width: 600px) and (min-height: 600px) and (orientation: portrait)';
 
+interface Placement {
+  /** Phones: the card is docked to the top. */
+  docked: boolean;
+  /** Where it starts (viewport px). 0 = wherever the stylesheet puts it. */
+  top: number;
+}
+
+/** Bottom edge of the toasts the card has to stay under, or 0. If the whole stack is too tall, only Undo counts. */
+function toastFloor(share: number): number {
+  const limit = window.innerHeight * share;
+  const stack = document.querySelector('.ui-toasts');
+  const r = stack && stack.childElementCount > 0 ? stack.getBoundingClientRect() : null;
+  if (!r || r.height === 0) return 0;
+  if (r.bottom < limit) return r.bottom;
+  const undo = stack?.querySelector('[data-testid="toast-undo"]')?.closest('.ui-toast')?.getBoundingClientRect();
+  return undo && undo.height > 0 && undo.bottom < limit ? undo.bottom : 0;
+}
+
 /**
- * Where the docked card starts: just under the toast stack when one is showing (so the Undo toast stays visible
- * above the card), otherwise near the top of the screen. Null when the card is not docked (wide or short screens).
- * The offset only ever grows while cards are up, so a toast timing out never makes the card jump.
+ * Where the card starts. On phones it is docked just under the toast stack when one is showing (so the Undo toast
+ * stays visible above the card), otherwise just under the HUD's wallet (so the player sees the reward land in it).
+ * On wider screens a task card keeps clear of the toasts in the same way. The offset only ever grows while cards
+ * are up, so a toast timing out never makes the card jump.
  */
-function useDockTop(active: boolean): number | null {
-  const [top, setTop] = useState<number | null>(null);
+function useCardPlacement(active: boolean, modal: boolean): Placement {
+  const [docked, setDocked] = useState(false);
+  const [top, setTop] = useState(0);
+  // Opening or closing a sheet moves the toast stack without changing its size.
+  const sheet = useUI((s) => s.panel !== null || s.quickAddOpen);
+  const again = useRef<(() => void) | null>(null);
   useEffect(() => {
     if (!active || typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-      setTop(null);
+      setDocked(false);
+      setTop(0);
       return;
     }
     const mq = window.matchMedia(DOCK_QUERY);
     let best = 0;
     const measure = () => {
-      if (!mq.matches) {
-        setTop(null);
-        return;
+      if (mq.matches) {
+        const wallet = document.querySelector('[data-testid="hud-coins"]')?.getBoundingClientRect();
+        if (wallet && wallet.height > 0 && wallet.bottom < window.innerHeight * 0.2) best = Math.max(best, Math.round(wallet.bottom + 10));
       }
-      const stack = document.querySelector('.ui-toasts');
-      const r = stack && stack.childElementCount > 0 ? stack.getBoundingClientRect() : null;
-      // Only a stack sitting in the top part of the screen pushes the card down.
-      if (r && r.height > 0 && r.bottom < window.innerHeight * 0.36) best = Math.max(best, Math.round(r.bottom + 8));
+      // Only toasts sitting in the upper part of the screen push the card down.
+      const floor = mq.matches ? toastFloor(0.36) : modal ? 0 : toastFloor(0.5);
+      if (floor > 0) best = Math.max(best, Math.round(floor + 8));
+      setDocked(mq.matches);
       setTop(best);
     };
     measure();
-    const id = window.setInterval(measure, 200);
+    again.current = measure;
+    // Layout is read only when something that decides the place has changed: the window, the wallet, the toasts
+    // (one coming or going, or finishing its slide in).
+    const stack = document.querySelector('.ui-toasts');
+    const sizes = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
+    for (const el of [document.documentElement, stack, document.querySelector('[data-testid="hud-coins"]')]) if (el) sizes?.observe(el);
+    const list = stack && typeof MutationObserver === 'function' ? new MutationObserver(measure) : null;
+    if (stack) list?.observe(stack, { childList: true });
+    stack?.addEventListener('animationend', measure);
     mq.addEventListener?.('change', measure);
     return () => {
-      window.clearInterval(id);
+      again.current = null;
+      sizes?.disconnect();
+      list?.disconnect();
+      stack?.removeEventListener('animationend', measure);
       mq.removeEventListener?.('change', measure);
     };
-  }, [active]);
-  return top;
+  }, [active, modal]);
+  useEffect(() => again.current?.(), [sheet]);
+  return { docked, top };
 }
 
 /** Controls a big card must never keep the player from: adding a task and checking one off (CONTRACTS §7). */
 const ESSENTIAL =
-  '[data-testid="fab-add"], [data-testid="btn-questlog"], [data-testid="task-check"], [data-testid="next-up-check"], [data-testid="panel-add-task"], [data-testid="panel-questlog"], [data-testid="decorate-add-task"], [data-testid="decorate-quests"]';
+  '[data-testid="fab-add"], [data-testid="btn-questlog"], [data-testid="task-check"], [data-testid="next-up-check"], [data-testid="panel-add-task"], [data-testid="panel-questlog"], [data-testid="decorate-add-task"], [data-testid="decorate-quests"], button[aria-label="Add a task"], [data-testid="quickadd-submit"], [data-testid="quickadd-input"]';
 
 /**
  * What a tap on a big card should also press: a toast button anywhere under the finger (Undo, mostly), or the
@@ -750,7 +788,7 @@ export function CelebrationOverlay() {
   const reduced = useSettings((s) => s.settings.reducedMotion);
   const active = current !== null;
   const modal = active && current.kind !== 'task' && current.kind !== 'bigTask';
-  const dockTop = useDockTop(active);
+  const { docked, top } = useCardPlacement(active, modal);
 
   const dismissRef = useRef<HTMLButtonElement>(null);
 
@@ -760,6 +798,8 @@ export function CelebrationOverlay() {
   useEffect(() => {
     if (!modal) return;
     const prev = document.activeElement as HTMLElement | null;
+    // Someone is typing their next task: leave the field (and the phone's keyboard) alone.
+    if (isEditable(prev)) return;
     dismissRef.current?.focus({ preventScroll: true });
     return () => {
       if (prev && prev.isConnected && prev !== document.body) {
@@ -777,7 +817,7 @@ export function CelebrationOverlay() {
     if (!active) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Tab') {
-        if (!modal) return;
+        if (!modal || isEditable(e.target)) return;
         e.preventDefault();
         e.stopPropagation();
         dismissRef.current?.focus({ preventScroll: true });
@@ -806,8 +846,8 @@ export function CelebrationOverlay() {
         data-testid="celebration"
         data-kind={current.kind}
         data-modal={modal ? 'true' : 'false'}
-        data-docked={dockTop !== null ? 'true' : undefined}
-        style={dockTop !== null ? ({ '--cel-dock-top': `${dockTop}px` } as CSSProperties) : undefined}
+        data-docked={docked ? 'true' : undefined}
+        style={docked || top > 0 ? ({ '--cel-dock-top': `${top}px` } as CSSProperties) : undefined}
       >
         {modal && (
           <button
@@ -816,10 +856,15 @@ export function CelebrationOverlay() {
             className="cel-dismiss"
             data-testid="celebration-dismiss"
             aria-label="Continue"
+            onMouseDown={(e) => {
+              // a tap that continues does not take the keyboard away from a field someone is typing in
+              if (isEditable(document.activeElement)) e.preventDefault();
+            }}
             onClick={(e) => {
               const under = controlUnder(e);
               dismissCelebration();
-              under?.click();
+              if (isEditable(under)) under?.focus();
+              else under?.click();
             }}
           />
         )}

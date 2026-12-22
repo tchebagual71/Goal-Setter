@@ -4,10 +4,12 @@ import { bus } from '../core/events';
 import { getSettings } from '../core/settings';
 import type { Task } from '../core/types';
 import { useUI } from '../core/ui-store';
+import { pressFeel, releaseFeel } from '../juice';
 import { describeRecurrence, dueLabel, hasNextOccurrence, isOverdue, isPinnedToday, snoozePatch, useQuests, type SnoozeAction } from '../quests';
 import { CATEGORY_LABEL, SIZE_LABEL } from './hooks';
 import { CATEGORY_ICON, Icon, type IconName } from './icons';
 import { animate, EASE_IN, EASE_OUT, SPRING_SOFT, swipeAction, swipeIntent, swipeOffset } from './motion';
+import { useRowDrag } from './reorder';
 import { useUIPrefs } from './store';
 import { tick } from './touchFeel';
 
@@ -91,7 +93,7 @@ export function TaskCheckbox({ checked, label, onCheck, testId, big, disabled, t
 export interface TaskRowProps {
   task: Task;
   today: string;
-  /** Position in a manually ordered list (All tab): shows the move up / down buttons. */
+  /** Position in a manually ordered list (All tab): shows the grip, and Move up / down in the menu. */
   reorderIndex?: number;
   /** With `reorderIndex`: how many rows the list has. */
   reorderCount?: number;
@@ -239,6 +241,14 @@ function TaskRowImpl({ task, today, reorderIndex, reorderCount = 0, hideGoal }: 
     // The gesture has been found: the hint about it can go.
     useUIPrefs.getState().dismissHint('swipe-rows');
     const card = cardRef.current;
+    if (action === 'done') {
+      // The same press feel as the checkbox, and the place the reward bursts from (the box is about to leave).
+      const box = card?.querySelector<HTMLElement>('[data-fx="task-check"]');
+      if (box) {
+        pressFeel(box);
+        releaseFeel(false);
+      }
+    }
     const out = action === 'done' ? s.width + 24 : -s.width - 24;
     if (card) card.style.transform = `translateX(${out}px)`;
     const slide = animate(card, [{ transform: `translateX(${dx}px)` }, { transform: `translateX(${out}px)` }], { duration: 170, easing: EASE_IN });
@@ -259,11 +269,32 @@ function TaskRowImpl({ task, today, reorderIndex, reorderCount = 0, hideGoal }: 
     else finish();
   };
 
+  // A row that stays listed once done (inside its goal) settles back into place, and an undo finds it at rest.
+  useEffect(() => {
+    if (!done) return;
+    setLeaving(false);
+    setSwipeLook(0, null);
+  }, [done]);
+
   const canReorder = reorderIndex !== undefined;
-  const move = (to: number) => {
+  const [placeText, setPlaceText] = useState('');
+  /** Move by this many places in the manual order (the drag, the arrow keys and the menu all end up here). */
+  const moveBy = (by: number) => {
+    if (reorderIndex === undefined) return;
+    const to = Math.max(0, Math.min(reorderCount - 1, reorderIndex + by));
+    if (to === reorderIndex) return;
     bus.emit('ui:sfx', { name: 'tap' });
+    const focused = document.activeElement;
     useQuests.getState().reorderTask(task.id, to);
+    setPlaceText(`Moved to place ${to + 1} of ${reorderCount}`);
+    // Moving the row's element can drop keyboard focus: give it back, and keep the row in view.
+    requestAnimationFrame(() => {
+      if (!mounted.current || !(focused instanceof HTMLElement) || !rowRef.current?.contains(focused)) return;
+      if (document.activeElement !== focused) focused.focus({ preventScroll: true });
+      rowRef.current.scrollIntoView?.({ block: 'nearest' });
+    });
   };
+  const grip = useRowDrag(rowRef, moveBy);
 
   return (
     <li
@@ -347,7 +378,7 @@ function TaskRowImpl({ task, today, reorderIndex, reorderCount = 0, hideGoal }: 
               )}
               <span className="ql-chip ql-chip--cat" style={{ ['--cat' as string]: `var(--cat-${task.category})` }}>
                 <Icon name={CATEGORY_ICON[task.category]} size={14} />
-                {CATEGORY_LABEL[task.category]}
+                <span className="ql-chip__word">{CATEGORY_LABEL[task.category]}</span>
               </span>
               {task.recurrence && (
                 <span className="ql-chip">
@@ -388,17 +419,34 @@ function TaskRowImpl({ task, today, reorderIndex, reorderCount = 0, hideGoal }: 
             </button>
           )}
           {canReorder && (
-            <span className="ql-reorder">
-              <button type="button" className="ql-reorder__btn" aria-label={`Move “${task.title}” up`} disabled={reorderIndex <= 0} onClick={() => move(reorderIndex - 1)}>
-                <Icon name="up" size={16} />
-              </button>
-              <button type="button" className="ql-reorder__btn" aria-label={`Move “${task.title}” down`} disabled={reorderIndex >= reorderCount - 1} onClick={() => move(reorderIndex + 1)}>
-                <Icon name="down" size={16} />
-              </button>
-            </span>
+            <button
+              type="button"
+              className="ql-reorder"
+              data-testid="task-grip"
+              aria-label={`Reorder “${task.title}”, place ${reorderIndex + 1} of ${reorderCount}`}
+              aria-keyshortcuts="ArrowUp ArrowDown"
+              title="Drag to reorder (or use the arrow keys)"
+              {...grip.handlers}
+              onClick={() => {
+                if (grip.dragged.current) grip.dragged.current = false;
+                else if (!menuOpen) openMenu();
+              }}
+              onKeyDown={(e) => {
+                if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+                e.preventDefault();
+                moveBy(e.key === 'ArrowUp' ? -1 : 1);
+              }}
+            >
+              <Icon name="grip" size={20} />
+            </button>
           )}
         </div>
-        {menuOpen && !done && <TaskRowMenu task={task} today={today} onClose={closeMenu} />}
+        {menuOpen && !done && <TaskRowMenu task={task} today={today} onClose={closeMenu} moveBy={canReorder ? moveBy : undefined} atTop={reorderIndex === 0} atBottom={reorderIndex === reorderCount - 1} />}
+        {canReorder && (
+          <span className="sr-only" role="status">
+            {placeText}
+          </span>
+        )}
         {expanded && subTotal > 0 && (
           <ul className="ql-subs" aria-label={`Subtasks of ${task.title}`}>
             {task.subtasks.map((s) => (
@@ -431,7 +479,7 @@ function TaskRowImpl({ task, today, reorderIndex, reorderCount = 0, hideGoal }: 
 /** Memoized: a row re-renders when its own task (or its place in a manual order) changes, not when the list does. */
 export const TaskRow = memo(TaskRowImpl);
 
-type MenuItemId = 'today' | 'tomorrow' | 'nextweek' | 'clear' | 'skip' | 'edit';
+type MenuItemId = 'today' | 'tomorrow' | 'nextweek' | 'clear' | 'skip' | 'up' | 'down' | 'edit';
 
 /** What a quick scheduling move did, in a few friendly words (shown in a toast with "Put back"). */
 const MOVED_COPY: Record<SnoozeAction, string> = {
@@ -476,7 +524,17 @@ export function skipTask(task: Task, today: string): boolean {
  * The quick menu under a task row: pin for today, snooze, clear the date, skip an occurrence, or open the editor.
  * Arrow keys / Home / End move between items, Escape closes it and returns focus to the "more" button.
  */
-function TaskRowMenu({ task, today, onClose }: { task: Task; today: string; onClose: (refocus: boolean) => void }) {
+interface TaskRowMenuProps {
+  task: Task;
+  today: string;
+  onClose: (refocus: boolean) => void;
+  /** Manual order: adds Move up / Move down. The menu stays open, so a quest can go up several places in a row. */
+  moveBy?: (by: number) => void;
+  atTop?: boolean;
+  atBottom?: boolean;
+}
+
+function TaskRowMenu({ task, today, onClose, moveBy, atTop, atBottom }: TaskRowMenuProps) {
   const ref = useRef<HTMLDivElement>(null);
   const pinnedToday = isPinnedToday(task, today);
   const hasDate = task.dueDate !== null || task.pinnedDay === today;
@@ -512,6 +570,12 @@ function TaskRowMenu({ task, today, onClose }: { task: Task; today: string; onCl
               onClose(true);
             }
           }
+        ]
+      : []),
+    ...(moveBy
+      ? [
+          { id: 'up' as const, label: 'Move up', hint: 'Move up one place:', icon: 'up' as const, disabled: atTop, run: () => moveBy(-1) },
+          { id: 'down' as const, label: 'Move down', hint: 'Move down one place:', icon: 'down' as const, disabled: atBottom, run: () => moveBy(1) }
         ]
       : []),
     {

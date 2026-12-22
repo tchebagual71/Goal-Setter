@@ -1,7 +1,7 @@
 /** Wardrobe sets themed on seasons and on moods: home, garden, rain, parties, dress-up, everyday and head wraps. OWNER: content agent. */
 import {
   ball, belt, bloom, body, box, brim, buttons, ALONG, collar, cone, dome, facing, FEET, FLAT, foot, gem, HAND, hips, hoodEdge, wrapHem, jacket, leaf, legs, onStick, orb,
-  pill, ring, shaft, skirt, sleeve, sole, sparkle, stick, strap, tube, wrapHood, type V3, type WardrobeSetDef, type WearablePart
+  pill, ring, shaft, skirt, sleeve, sole, sparkle, stick, strap, temples, headStrap, tube, wrapHood, type V3, type WardrobeSetDef, type WearablePart
 } from './wardrobe-model';
 
 const Q = Math.PI / 2;
@@ -83,7 +83,7 @@ const SUMMER: WardrobeSetDef = {
       model: {
         dye: { main: 'Rays', accent: 'Lenses' },
         parts: [tube(0.07, 0.07, 0.012, 'main', [0.092, -0.018, 0.246], { at: 'head', r: [Q, 0, -0.34], sym: true }, 6), tube(0.07, 0.07, 0.011, 'main', [0.092, -0.018, 0.246], { at: 'head', r: [Q, Math.PI / 6, -0.34], sym: true }, 3), tube(0.047, 0.047, 0.02, 'accent', [0.093, -0.018, 0.249], { at: 'head', r: [Q, 0, -0.34], sym: true }, 14),
-          pill(0.007, 0.04, 'main', [0, -0.01, 0.27], { at: 'head', r: [0, 0, Q] }), tube(0.006, 0.006, 0.19, 'main', [0.215, -0.015, 0.12], { at: 'head', r: [Q, 0, 0], sym: true }, 6)]
+          pill(0.007, 0.04, 'main', [0, -0.01, 0.27], { at: 'head', r: [0, 0, Q] }), temples('main')]
       }
     },
     {
@@ -191,7 +191,7 @@ const SLOW_MORNING: WardrobeSetDef = {
     {
       kind: 'glasses', key: 'sleep_mask', name: 'Moonlight Sleep Mask', desc: 'Pushed up on your forehead, for naps on standby.',
       like: 'sunglasses', color: '#6f6fb8', accent: '#ffe9a8', rarity: 'common', price: 75, stars: 6, sources: ['shop', 'gift'],
-      model: { dye: { main: 'Mask', accent: 'Lashes and edge' }, parts: [ball(0.075, 'main', [0.07, 0.115, 0.238], { at: 'head', r: [-0.4, 0.3, 0], s: [1.15, 0.72, 0.4], sym: true }), ring(0.03, 0.006, 'accent', [0.075, 0.12, 0.27], { at: 'head', r: [-0.4, 0.3, Math.PI], sym: true }, Math.PI), tube(0.29, 0.29, 0.022, 'accent', [0, 0.115, -0.03], { at: 'head' }, 24)] }
+      model: { dye: { main: 'Mask', accent: 'Lashes and edge' }, parts: [ball(0.075, 'main', [0.07, 0.115, 0.238], { at: 'head', r: [-0.4, 0.3, 0], s: [1.15, 0.72, 0.4], sym: true }), ring(0.03, 0.006, 'accent', [0.075, 0.12, 0.27], { at: 'head', r: [-0.4, 0.3, Math.PI], sym: true }, Math.PI), headStrap('accent', 0.112, 0.259)] }
     },
     {
       kind: 'held', key: 'bedtime_bear', name: 'Patches the Nap Bear', desc: 'A well-loved plush bear. Expert listener, terrible at chess.',
@@ -345,7 +345,7 @@ const DRESS_UP: WardrobeSetDef = {
     {
       kind: 'glasses', key: 'curly_disguise', name: 'Very Good Disguise', desc: 'Round specs and a curly moustache. Nobody will ever know.',
       like: 'glasses', color: '#4a3f45', accent: '#dff3fb', rarity: 'uncommon', price: 140, stars: 35, sources: ['shop', 'gift'],
-      model: { dye: { main: 'Frames and moustache' }, parts: [ring(0.052, 0.009, 'main', [0.088, -0.015, 0.25], { at: 'head', r: [0, 0.34, 0], sym: true }), tube(0.05, 0.05, 0.014, 'glass', [0.088, -0.015, 0.247], { at: 'head', r: [Q, 0, -0.34], sym: true }, 14), pill(0.007, 0.03, 'main', [0, -0.005, 0.268], { at: 'head', r: [0, 0, Q] }), ball(0.03, 'main', [0.032, -0.072, 0.252], { at: 'head', r: [0, 0, -0.25], s: [1.35, 0.6, 0.5], sym: true }), ball(0.015, 'main', [0.08, -0.068, 0.24], { at: 'head', sym: true })] }
+      model: { dye: { main: 'Frames and moustache' }, parts: [ring(0.052, 0.009, 'main', [0.088, -0.015, 0.25], { at: 'head', r: [0, 0.34, 0], sym: true }), tube(0.05, 0.05, 0.014, 'glass', [0.088, -0.015, 0.247], { at: 'head', r: [Q, 0, -0.34], sym: true }, 14), pill(0.007, 0.03, 'main', [0, -0.005, 0.268], { at: 'head', r: [0, 0, Q] }), ball(0.03, 'main', [0.032, -0.072, 0.252], { at: 'head', r: [0, 0, -0.25], s: [1.35, 0.6, 0.5], sym: true }), ball(0.015, 'main', [0.08, -0.068, 0.24], { at: 'head', sym: true }), temples('main')] }
     }
   ]
 };
@@ -412,17 +412,17 @@ const GENTLE_WRAPS: WardrobeSetDef = {
     {
       kind: 'headwear', key: 'twist_front_wrap', name: 'Twist-Front Wrap', desc: 'Two soft bands meet in a twist. Ready in under a minute.',
       like: 'headband', color: '#d98f6a', accent: '#f7e3c8', rarity: 'common', price: 85, stars: 2, sources: ['shop', 'gift'],
-      model: { hair: 'flatten', dye: { main: 'Wrap', accent: 'Twist' }, parts: [orb(0.3, 'main', [0, 0.145, -0.05]), wrapHem('main', -0.034), leaf(0.13, 'main', [0.12, 0.155, 0.208], [-0.45, 0.55, 1.25], { s: [0.5, 1, 0.35] }), leaf(0.13, 'main', [-0.12, 0.155, 0.208], [-0.45, -0.55, -1.25], { s: [0.5, 1, 0.35] }), ball(0.064, 'accent', [0, 0.16, 0.262], { s: [0.75, 1.1, 0.7] })] }
+      model: { hair: 'flatten', dye: { main: 'Wrap', accent: 'Twist' }, parts: [orb(0.295, 'main', [0, 0.155, -0.053]), wrapHem('main', 0.011), leaf(0.13, 'main', [0.12, 0.155, 0.208], [-0.45, 0.55, 1.25], { s: [0.5, 1, 0.35] }), leaf(0.13, 'main', [-0.12, 0.155, 0.208], [-0.45, -0.55, -1.25], { s: [0.5, 1, 0.35] }), ball(0.064, 'accent', [0, 0.16, 0.262], { s: [0.75, 1.1, 0.7] })] }
     },
     {
       kind: 'headwear', key: 'high_knot_headwrap', name: 'High Knot Headwrap', desc: 'Bold cloth wound high and tied with a flourish.',
       like: 'chefHat', color: '#7a4a9c', accent: '#ffc84f', pattern: 'flowers', rarity: 'uncommon', price: 170, stars: 12,
-      model: { hair: 'flatten', dye: { main: 'Cloth', accent: 'Pattern and knot' }, parts: [orb(0.3, 'main', [0, 0.145, -0.05]), wrapHem('main', -0.034), ball(0.2, 'main', [0, 0.38, -0.05], { s: [1, 0.6, 1] }), leaf(0.12, 'main', [0.09, 0.49, 0.03], [0.2, 0, -0.7], { s: [0.65, 1, 0.35] }), leaf(0.12, 'main', [-0.09, 0.49, 0.03], [0.2, 0, 0.7], { s: [0.65, 1, 0.35] }), ball(0.06, 'accent', [0, 0.41, 0.13], { s: [1, 0.85, 0.8] }), ring(0.19, 0.018, 'accent', [0, 0.375, -0.045], { r: FLAT })] }
+      model: { hair: 'hide', dye: { main: 'Cloth', accent: 'Pattern and knot' }, parts: [orb(0.295, 'main', [0, 0.155, -0.053]), wrapHem('main', 0.011), ball(0.2, 'main', [0, 0.38, -0.05], { s: [1, 0.6, 1] }), leaf(0.12, 'main', [0.09, 0.49, 0.03], [0.2, 0, -0.7], { s: [0.65, 1, 0.35] }), leaf(0.12, 'main', [-0.09, 0.49, 0.03], [0.2, 0, 0.7], { s: [0.65, 1, 0.35] }), ball(0.06, 'accent', [0, 0.41, 0.13], { s: [1, 0.85, 0.8] }), ring(0.19, 0.018, 'accent', [0, 0.375, -0.045], { r: FLAT })] }
     },
     {
       kind: 'headwear', key: 'folded_turban', name: 'Neatly Folded Turban', desc: 'Crisp, overlapping folds, wound with care every morning.',
       like: 'beanie', color: '#3f7f9c', accent: '#e8eef2', rarity: 'common', price: 100, stars: 4,
-      model: { hair: 'flatten', dye: { main: 'Turban', accent: 'Inner band' }, parts: [ball(0.26, 'main', [0, 0.215, -0.04], { s: [1.02, 0.7, 1.05] }), ring(0.25, 0.062, 'main', [0, 0.17, -0.03], { r: [Q - 0.22, 0.2, 0] }), ring(0.25, 0.062, 'main', [0, 0.19, -0.03], { r: [Q - 0.22, -0.24, 0] }), ring(0.2, 0.06, 'main', [0, 0.27, -0.045], { r: [Q - 0.1, 0.16, 0] }), orb(0.291, 'main', [0, 0.14, -0.035]), wrapHem('main', -0.022, 0.25), tube(0.292, 0.298, 0.05, 'accent', [0, 0.118, -0.02], { r: [0.08, 0, 0] }, 20)] }
+      model: { hair: 'hide', dye: { main: 'Turban', accent: 'Inner band' }, parts: [ball(0.26, 'main', [0, 0.215, -0.04], { s: [1.02, 0.7, 1.05] }), ring(0.25, 0.062, 'main', [0, 0.17, -0.03], { r: [Q - 0.22, 0.2, 0] }), ring(0.25, 0.062, 'main', [0, 0.19, -0.03], { r: [Q - 0.22, -0.24, 0] }), ring(0.2, 0.06, 'main', [0, 0.27, -0.045], { r: [Q - 0.1, 0.16, 0] }), orb(0.295, 'main', [0, 0.155, -0.053]), wrapHem('accent', 0.011)] }
     },
     {
       kind: 'top', key: 'long_breeze_tunic', name: 'Long Breeze Tunic', desc: 'Knee-length with full sleeves and an embroidered front.',

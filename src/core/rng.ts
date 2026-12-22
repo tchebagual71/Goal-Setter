@@ -27,7 +27,7 @@ export function pick<T>(rng: Rng, arr: readonly T[]): T {
   return arr[Math.floor(rng() * arr.length) % arr.length];
 }
 
-export function randRange(rng: Rng, min: number, max: number): number {
+function randRange(rng: Rng, min: number, max: number): number {
   return min + (max - min) * rng();
 }
 

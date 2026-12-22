@@ -13,6 +13,7 @@ import { __resetControllerForTests, captureOrigin, purchaseFeedback, startCelebr
 import { hasPendingTask, pushCelebration, removeCelebrationRecord, resetCelebrations, useCelebration } from './celebration/store';
 import { sparkleAt } from './fx/confetti';
 import { activePayouts, hudCounterShown, reversePayout } from './fx/payout';
+import { takeCost } from './fx/cost';
 import { attachPressFeel, sincePress } from './fx/press';
 import { clearStage, confettiAlive, stageRunning } from './fx/stage';
 import { celebrationIntensity, setCelebrationIntensity } from './prefs';
@@ -62,7 +63,8 @@ function installJuiceTestHooks(): void {
     particles: confettiAlive,
     stageRunning,
     activePayouts,
-    counterShown: hudCounterShown
+    counterShown: hudCounterShown,
+    takeCost
   };
 }
 

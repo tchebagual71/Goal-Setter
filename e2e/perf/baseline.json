@@ -1,0 +1,33 @@
+{
+  "note": "Written with PERF_UPDATE_BASELINE=1. See docs/PERF.md.",
+  "when": "2026-12-22T11:36:10.417Z",
+  "metrics": {
+    "hidden.saves": 0,
+    "hidden.timers.per10s": 3.5,
+    "load.css.gzip.kB": 24.1,
+    "load.js.gzip.kB": 750.2,
+    "load.js.kB": 2424.7,
+    "load.requests": 16,
+    "load.total.gzip.kB": 776.3,
+    "rest.saves.per10s": 0,
+    "rest.timers.perSecond": 2.2,
+    "save.oneTask.sent.kB": 43,
+    "save.oneTask.wholeCopies": 0,
+    "save.oneTask.writes": 1,
+    "save.size.kB": 4257,
+    "scene.drawCalls": 38,
+    "scene.geometries": 42,
+    "scene.largestTexture.px": 1536,
+    "scene.programs": 23,
+    "scene.textureBytes.MB": 4.59,
+    "scene.textures": 3,
+    "scene.triangles": 138951,
+    "soak.domNodes.growthPerLap": 7.5,
+    "soak.geometries.growthPerLap": 8,
+    "soak.heap.growthPerLap.kB": 210,
+    "soak.heap.start.MB": 30.64,
+    "soak.listeners.growthPerLap": -9,
+    "soak.programs.growthPerLap": 0,
+    "soak.textures.growthPerLap": 0
+  }
+}

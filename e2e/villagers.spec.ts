@@ -43,11 +43,14 @@ async function walkUpAndTalk(page: Page): Promise<string> {
           return n?.kind === 'villager' ? n.id : null;
         },
         null,
-        { timeout: 8000 }
+        // Generous: on a busy machine the world runs in slow motion.
+        { timeout: 20_000 }
       )
       .catch(() => null);
     if (!near) continue;
-    await page.getByTestId('action-btn').click();
+    // The villager may stroll off just before the tap: then walk up to the next one.
+    const tapped = await page.getByTestId('action-btn').click({ timeout: 8000 }).then(() => true, () => false);
+    if (!tapped) continue;
     await expect(page.getByTestId('dialogue-box')).toBeVisible();
     // Neighbours stand together for a chat now and then, so the nearest one can change between the check above and
     // the tap: whoever the dialogue is with is the one we met.
@@ -100,6 +103,7 @@ async function satisfy(page: Page, q: Quest): Promise<string[]> {
 const questById = async (page: Page, id: string) => (await quests(page)).find((q) => q.id === id);
 
 test('villagers: bonus quests track by themselves, credit tasks done before the first chat, and are claimed from the villager', async ({ page }) => {
+  test.slow();
   await freshGame(page, { fast: true });
   await freezeAtNoon(page, 0, 9); // morning, so "before noon" quests can be met too
 

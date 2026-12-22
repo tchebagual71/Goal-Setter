@@ -51,7 +51,7 @@ describe('companion rules', () => {
   });
 });
 
-describe('progression save v1 → v2', () => {
+describe('saves from before the companion', () => {
   it('adds the companion and counts landmarks already built as goals', () => {
     const old = { coins: 12, stars: 40, landmarks: [{ id: 'a' }, { id: 'b' }, { id: 'c' }], home: { tasksBest: 30, wall: 0, floor: 0 } };
     const up = migrateCompanionV1(old) as typeof old & { companion: CompanionState };

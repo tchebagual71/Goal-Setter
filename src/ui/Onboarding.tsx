@@ -354,7 +354,7 @@ function StepStarTree() {
             )}
           </p>
           <div className="gl-progress" role="progressbar" aria-label={`Stars for ${island.label}`} aria-valuemin={0} aria-valuemax={island.starCost} aria-valuenow={Math.min(stars, island.starCost)}>
-            <span className="gl-progress__fill" style={{ width: `${pct}%` }} />
+            <span className="gl-progress__fill" style={{ transform: `translateX(${pct - 100}%)` }} />
           </div>
           {left > 0 && <p className="onb-star__sub">Every real task you finish brings {island.label} closer.</p>}
         </div>

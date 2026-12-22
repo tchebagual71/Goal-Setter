@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { mergedModel } from '../core/three/PrimitiveModel';
 import { AVATAR_STYLES, ISLAND_IDS, PERSONALITIES, SPECIES, type ContentPack } from '../core/types';
 import {
+  modelTriangles,
   CATALOG_MILESTONES,
   CONTENT,
   CONTEXT_TOKENS,
@@ -259,5 +261,13 @@ describe('friendship milestones and birthdays', () => {
     // An item with the keepsake source that no villager gives is caught too.
     expect(has('quest source but not a catalog milestone or a keepsake')).toBe(true);
     expect(validateContent(CONTENT, SOCIAL)).toEqual([]);
+  });
+});
+
+describe('model budgets', () => {
+  it('the validator counts triangles exactly as the renderer builds them', () => {
+    const models = [...CONTENT.items.flatMap((i) => (i.model ? [i.model] : [])), ...CONTENT.landmarks.map((l) => l.model)];
+    // Every shape in use is measured; a sample of whole models keeps this quick.
+    for (const m of models.filter((_, i) => i % 23 === 0)) expect(modelTriangles(m)).toBe(mergedModel({ ...m }).all.getAttribute('position').count / 3);
   });
 });

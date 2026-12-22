@@ -7,7 +7,7 @@ vi.mock('../content', async () => {
 });
 import { toonMaterial } from '../core/three/toon';
 import { AVATAR_STYLES, type OutfitPattern } from '../core/types';
-import { animDuration, blendPose, blinkAmount, REST_POSE, targetPose, type Pose } from './anim';
+import { animDuration, blendPose, blinkAmount, POSE_KEYS, REST_POSE, targetPose, type Pose } from './anim';
 import {
   ACCESSORY_BUILDERS,
   accessoryParts,
@@ -31,6 +31,7 @@ import { HAT_ICONS, OUTFIT_ICON_TABLES } from './OutfitIcon';
 import { DEFAULT_LOOK, EMPTY_OUTFIT, HAIR_LABELS } from './looks';
 import { EYES, MOUTH } from './face';
 import { eyesFor, mouthFor } from './Avatar';
+import { EMOTES, motionOf } from './emotes';
 import { hairParts as hairFor } from './hair';
 import { AvatarRig, hairModeFor } from './rig';
 import { outfitVisual } from './wear';
@@ -204,6 +205,23 @@ describe('animation math', () => {
     expect(targetPose('sit', ctx(), { ...REST_POSE }).sit).toBe(1);
     expect(targetPose('wave', ctx(), { ...REST_POSE }).armRZ).toBeLessThan(-1.5);
     expect(targetPose('talk', ctx({ animTime: 0.1 }), { ...REST_POSE }).mouth).toBeGreaterThan(0.5);
+  });
+
+  it('every emote moves the body, stays finite and settles back before it ends', () => {
+    for (const { kind } of EMOTES) {
+      const dur = animDuration(motionOf(kind));
+      const still = targetPose('idle', ctx(), { ...REST_POSE });
+      let most = 0;
+      for (let t = 0; t <= Math.min(dur, 5); t += 0.1) {
+        const p = targetPose(motionOf(kind), ctx({ animTime: t }), { ...REST_POSE });
+        expect(Object.values(p).every(Number.isFinite), kind).toBe(true);
+        most = Math.max(most, ...POSE_KEYS.map((k) => Math.abs(p[k] - still[k])));
+      }
+      expect(most, kind).toBeGreaterThan(0.4);
+      if (dur === Infinity || kind === 'cheer') continue;
+      const end = targetPose(motionOf(kind), ctx({ animTime: dur }), { ...REST_POSE });
+      for (const k of POSE_KEYS) expect(Math.abs(end[k] - still[k]), `${kind} ${k}`).toBeLessThan(0.05);
+    }
   });
 
   it('blending converges smoothly and unwinds spins', () => {

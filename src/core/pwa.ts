@@ -3,6 +3,7 @@
  * helpers live in ./platform.ts (re-exported here); they are kept apart so they can be imported without the
  * build-time `virtual:pwa-register` module.
  */
+import { isNativeApp } from './platform';
 import { saveNow } from './save';
 import { useUI } from './ui-store';
 
@@ -23,6 +24,8 @@ export async function reloadForUpdate(): Promise<void> {
 }
 
 export function registerServiceWorker(): void {
+  // The native app carries its files with it; updates come from the App Store (docs/IOS.md).
+  if (isNativeApp()) return;
   if (import.meta.env.DEV || typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
   void import('virtual:pwa-register').then(({ registerSW }) => {
     const update = registerSW({

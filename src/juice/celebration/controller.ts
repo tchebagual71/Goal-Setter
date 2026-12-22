@@ -172,7 +172,7 @@ export function taskImpact(record: CompletionRecord, moments: readonly Moment[])
 function payFromCard(L: Layers, reward: Pick<RewardBundle, 'coins' | 'stars' | 'xp'> | null): void {
   if (!reward || (reward.coins <= 0 && reward.stars <= 0)) return;
   const c = cardCenter();
-  startPayout({ recordId: null, x: c.x, y: c.y, coins: reward.coins, stars: reward.stars, xp: 0, maxFlyers: L.flyers, flight: L.flight, delay: 0.55 });
+  startPayout({ recordId: null, x: c.x, y: c.y, coins: reward.coins, stars: reward.stars, xp: 0, maxFlyers: L.flyers, flight: L.flight, delay: 0.55, from: cardCenter });
 }
 
 /** A card that is not a task came up: play its rung. (Task cards were already played by `taskImpact`.) */

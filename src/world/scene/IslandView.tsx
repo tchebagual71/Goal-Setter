@@ -7,6 +7,8 @@ import { toonMaterial } from '../../core/three/toon';
 import type { IslandId, Season } from '../../core/types';
 import { useGameClock } from '../clock';
 import { registerObstacle, unregisterObstacle } from '../collision';
+import { landLayers } from '../atmosphere';
+import type { GrowthLevel } from '../growth';
 import type { NeighbourSpot } from '../archipelago';
 import type { PropType } from '../gen/biomes';
 import { getIslandData, type IslandData, type PropInstance } from '../gen/island';
@@ -48,7 +50,7 @@ export function isSnowy(data: IslandData, season: Season): boolean {
   return data.rules.alwaysSnow || season === 'winter';
 }
 
-const Terrain = memo(function Terrain({ data, snowy }: { data: IslandData; snowy: boolean }) {
+const Terrain = memo(function Terrain({ data, snowy, growth }: { data: IslandData; snowy: boolean; growth: GrowthLevel }) {
   const geo = terrainGeo(data, snowy);
   // One island is on screen at a time, so its ground and sea tones are plain shared uniforms.
   useLayoutEffect(() => {
@@ -60,7 +62,10 @@ const Terrain = memo(function Terrain({ data, snowy }: { data: IslandData; snowy
     waterUniforms.uSeaShallow.value.copy(tones.shallow);
     waterUniforms.uSeaMid.value.copy(tones.mid);
     waterUniforms.uSeaDeep.value.copy(tones.deep);
-  }, [data, snowy]);
+    landLayers(data.def.biome, snowy).forEach((c, i) => groundUniforms.uGroundLayers.value[i].set(c));
+    groundUniforms.uGroundAccent.value.set(data.def.palette.accent);
+    groundUniforms.uGroundRose.value = growth;
+  }, [data, snowy, growth]);
   return <mesh geometry={geo} material={groundMat()} name="ground" />;
 });
 
@@ -220,7 +225,7 @@ export function IslandView({ islandId }: { islandId: IslandId }) {
   }, [growth.lanterns, islandId]);
   return (
     <group>
-      <Terrain data={data} snowy={snowy} />
+      <Terrain data={data} snowy={snowy} growth={growth.level} />
       <GroundDecals data={data} lanterns={growth.lanterns} neighbours={neighbours} />
       <Water data={data} />
       <Structures data={data} snowy={snowy} />

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CONTENT } from '../content';
 import { SEASONS_CONTENT } from '../content';
-import type { Personality } from '../core/types';
+import { AVATAR_STYLES, SPECIES, type Personality } from '../core/types';
 import { MANNERS, REST, animLength, blendPose, blinkEyes, strideRate, targetPose, type AnimCtx, type VPose, type VillagerAnim } from './model/anim';
 import { blueprint } from './model/blueprint';
 import { designFor, pastimesFor } from './model/designs';
@@ -108,6 +108,15 @@ describe('villager designs', () => {
         expect(bp.frame.top).toBeGreaterThan(0.6);
         expect(bp.frame.top).toBeLessThan(1.9);
       }
+    }
+  });
+
+  it('every species can wear every hat (none draws nothing)', () => {
+    const base = CONTENT.villagers[0];
+    for (const species of SPECIES) {
+      const count = (hat: (typeof AVATAR_STYLES.hat)[number]) => blueprint({ ...base, species, outfit: { ...base.outfit, hat } }, designFor(base)).parts.length;
+      const bare = count('none');
+      for (const hat of AVATAR_STYLES.hat) if (hat !== 'none') expect(count(hat), `${species} ${hat}`).toBeGreaterThan(bare);
     }
   });
 

@@ -102,7 +102,8 @@ export function sanitizeCompanion(v: unknown): CompanionState {
 }
 
 /**
- * Save migration (progression v1 → v2): the companion did not exist. Landmarks already built count as goals, so
+ * Saves from before the companion (same slice version: the field is only added, so an older release can still read
+ * a newer save). Landmarks already built count as goals, so
  * long-time players meet Pebble (and Nimbus) on their next visit instead of starting from nothing.
  */
 export function migrateCompanionV1(data: unknown): unknown {

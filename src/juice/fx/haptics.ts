@@ -1,12 +1,14 @@
 /**
- * Haptic feedback through navigator.vibrate.
+ * Haptic feedback: which patterns there are, when they are allowed and how often. Playing them is the platform's
+ * job (core/platform.ts): the web vibrates with the pattern, a native shell plays the system haptic of that name.
  *
- * Always safe to call: it does nothing where the Vibration API is missing (every iOS browser, most
- * desktops), when the player switched haptics off, and when the browser blocks vibration by policy.
+ * Always safe to call: it does nothing where there is no haptics (every iOS browser, most desktops), when the
+ * player switched haptics off, and when the browser blocks vibration by policy.
  */
+import { hapticsSupported, playHaptic, type HapticKind } from '../../core/platform';
 import { getSettings } from '../../core/settings';
 
-export type HapticPattern = 'tick' | 'select' | 'success' | 'big' | 'error';
+export type HapticPattern = HapticKind;
 
 /** Vibration patterns in ms (on, off, on, …). The light ones stay under 20 ms so they read as a tap, not a buzz. */
 export const HAPTIC_PATTERNS: Record<HapticPattern, number | number[]> = {
@@ -55,7 +57,7 @@ export function haptic(pattern: HapticPattern): void {
   const p = HAPTIC_PATTERNS[pattern];
   if (p === undefined) return;
   if (!hapticsEnabled()) return;
-  if (typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return;
+  if (!hapticsSupported()) return;
   const t = clock();
   if (typeof p === 'number') {
     if (t - lastLight < LIGHT_HAPTIC_GAP_MS || t < busyUntil) return;
@@ -63,11 +65,7 @@ export function haptic(pattern: HapticPattern): void {
   } else {
     busyUntil = t + p.reduce((a, b) => a + b, 0);
   }
-  try {
-    navigator.vibrate(p);
-  } catch {
-    /* some browsers throw when vibration is blocked by policy */
-  }
+  playHaptic(pattern, p);
 }
 
 /** Test helper: forget the light-pattern throttle. */

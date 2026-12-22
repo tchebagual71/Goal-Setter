@@ -103,7 +103,7 @@ export function initProgression(): void {
       settleWallPieces();
     }),
     bus.on('home:stageChanged', ({ stage }) => {
-      useUI.getState().toast({ text: STAGE_TOAST[stage], tone: 'success', ttlMs: 6000 });
+      useUI.getState().toast({ text: STAGE_TOAST[stage], tone: 'success', ttlMs: 6000, notice: true });
     }),
     bus.on('save:loaded', ({ fresh }) => {
       if (fresh) setupFreshSave();

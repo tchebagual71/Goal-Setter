@@ -122,6 +122,37 @@ describe('save delta', () => {
     expect(() => applyPatch(null, post(diff({ a: { b: 1 } }, { a: { b: 2 } })))).toThrow();
   });
 
+  it('keeps two places apart that started out as one shared object', () => {
+    const none = { n: 0 };
+    const a = { home: none, work: none };
+    const b = { home: { n: 1 }, work: none };
+    let mirror: unknown = post(a);
+    mirror = applyPatch(mirror, post(diff(a, b)));
+    expect(mirror).toEqual({ home: { n: 1 }, work: { n: 0 } });
+    // The same for an object that arrives twice in one patch.
+    const twice = { ...b, x: none, y: none };
+    const later = { ...twice, x: { n: 7 } };
+    mirror = applyPatch(mirror, post(diff(b, twice)));
+    mirror = applyPatch(mirror, post(diff(twice, later)));
+    expect(mirror).toEqual({ home: { n: 1 }, work: { n: 0 }, x: { n: 7 }, y: { n: 0 } });
+  });
+
+  it('leaves the copy it started from untouched', () => {
+    const a = { s: { list: [1, 2], o: { v: 1 } } };
+    const copy = post(a);
+    applyPatch(copy, diff(a, { s: { list: [2], o: { v: 2 } } }));
+    expect(copy).toEqual(a);
+  });
+
+  it('never drops a value it cannot compare by key, or a key with a special name', () => {
+    const at = (ms: number) => ({ when: new Date(ms) });
+    expect(roundTrip(at(1), at(2)).result).toEqual(at(2));
+    const named = (n: number) => JSON.parse(`{"counts":{"__proto__":${n},"constructor":${n}}}`) as { counts: object };
+    const { result } = roundTrip(JSON.parse('{"counts":{}}'), named(3));
+    expect(JSON.stringify(result)).toBe(JSON.stringify(named(3)));
+    expect(JSON.stringify(roundTrip(named(3), named(4)).result)).toBe(JSON.stringify(named(4)));
+  });
+
   it('compaction hands out the same slimmed record every time, so it is not sent again', () => {
     const done = (i: number) => ({ id: `t${i}`, title: `T${i}`, status: 'done', goalId: null });
     const completions = Array.from({ length: 300 }, (_, i) => ({ id: `c${i}`, taskId: `t${i}`, spawnedTaskId: null, spawnedFingerprint: 'x'.repeat(40) }));

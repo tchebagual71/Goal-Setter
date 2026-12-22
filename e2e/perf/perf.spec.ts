@@ -1,20 +1,24 @@
 /**
  * Performance harness. Runs on a production build in headless Chromium at a phone viewport, with the CPU slowed
- * 4× and 6× through the DevTools protocol, and writes perf-results/perf.json and perf-results/perf.md.
+ * through the DevTools protocol, and writes perf-results/perf.json and perf-results/perf.md.
  * The last test compares the run with e2e/perf/baseline.json under the budgets of e2e/perf/budgets.ts.
  *
- *   npm run perf                          # build first: this measures dist/
- *   PERF_UPDATE_BASELINE=1 npm run perf   # accept the run as the new baseline
- *   PERF_SOAK_MS=60000 npm run perf       # a shorter soak while iterating (the default is five minutes)
+ *   npm run perf         # about a minute: one pass over everything that is counted, CPU 4×
+ *   npm run perf:full    # about ten minutes: every island and panel, CPU 1×, 4× and 6×, medians of three
+ *   npm run perf:soak    # the leak hunt: five minutes of travel and panels (PERF_SOAK_MS changes that)
  *
- * What the numbers mean, and what software WebGL does to them: docs/PERF.md.
+ * Build first: all three measure dist/. Counts (bytes, draw calls, writes, leaks) fail the run when they are over
+ * budget; timings are only judged with PERF_TIMINGS=1, on a quiet machine. PERF_UPDATE_BASELINE=1 stores the run's
+ * counts in the baseline (and its timings too, together with PERF_TIMINGS=1). See docs/PERF.md.
  */
 import { expect, test, type Page } from '@playwright/test';
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { loadavg } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { check, type Verdict } from './budgets';
+import { check, isTiming, type Verdict } from './budgets';
 import {
+  activity,
   becomeHeavyPlayer,
   boot,
   clearOverlays,
@@ -40,8 +44,14 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const OUT = resolve(process.env.PERF_OUT ?? join(HERE, '..', '..', 'perf-results'));
 const BASELINE = join(HERE, 'baseline.json');
 const SOAK_MS = Number(process.env.PERF_SOAK_MS ?? 300_000);
-const REPS = Number(process.env.PERF_REPS ?? 3);
-const THROTTLES = [4, 6] as const;
+const SOAK = !!process.env.PERF_SOAK;
+const FULL = !!process.env.PERF_FULL;
+/** Timings are worth judging (and storing) only when nothing else runs on the machine. */
+const TIMINGS = !!process.env.PERF_TIMINGS;
+const REPS = Number(process.env.PERF_REPS ?? (FULL ? 3 : 1));
+const THROTTLES = FULL ? [4, 6] : [4];
+/** The load average (1 min) beside every group of timings: above the number of CPUs they say little. */
+test.afterEach(({}, info) => note(`load after "${info.title}"`, round(loadavg()[0]!)));
 
 /**
  * Results are kept in a file as they arrive, not in memory: after a failed test Playwright starts a new worker, and
@@ -89,8 +99,8 @@ async function coldLoad(page: Page, c: Cpu, rate: number) {
 }
 
 test('cold load', async ({ browser }) => {
+  test.skip(SOAK, 'soak only');
   test.setTimeout(600_000);
-  write({ metrics: {}, detail: {} });
   for (const rate of THROTTLES) {
     const runs = [];
     for (let i = 0; i < REPS; i++) {
@@ -123,6 +133,7 @@ test('cold load', async ({ browser }) => {
 });
 
 test('repeat visit (service worker, saved game)', async ({ browser }) => {
+  test.skip(!FULL, 'full run only');
   test.setTimeout(300_000);
   const context = await browser.newContext();
   const page = await context.newPage();
@@ -161,11 +172,13 @@ test.describe('a long-time player', () => {
   });
 
   test('scene cost per island', async () => {
+    test.skip(SOAK, 'soak only');
     test.setTimeout(600_000);
     const islands: Record<string, unknown> = {};
     let most = -1;
     let heaviest = 'sprout-cove';
-    for (const id of ISLANDS) {
+    // The decorated home island has been the heaviest one by far; the full run checks that it still is.
+    for (const id of FULL ? ISLANDS : ISLANDS.slice(0, 1)) {
       await travelTo(page, id);
       await page.waitForTimeout(1500);
       await clearOverlays(page);
@@ -181,7 +194,7 @@ test.describe('a long-time player', () => {
     note('islands', islands);
     note('heaviestIsland', heaviest);
     await travelTo(page, heaviest);
-    await page.waitForTimeout(2000);
+    await page.waitForTimeout(FULL ? 2000 : 0);
     const info = await renderInfo(page);
     put('scene.drawCalls', info.calls);
     put('scene.triangles', info.triangles);
@@ -195,18 +208,21 @@ test.describe('a long-time player', () => {
   });
 
   test('frame times walking the heaviest island', async () => {
+    test.skip(SOAK, 'soak only');
     test.setTimeout(600_000);
     const island = heaviest();
     await travelTo(page, island);
     await clearOverlays(page);
-    for (const [name, hour] of [['noon', 12], ['night', 23]] as const) {
+    const settle = FULL ? 5000 : 2500;
+    const sampled = FULL ? 10_000 : 4000;
+    for (const [name, hour] of FULL ? ([['noon', 12], ['night', 23]] as const) : ([['noon', 12]] as const)) {
       await freeze(page, hour);
       await page.waitForTimeout(1500);
-      for (const rate of [1, ...THROTTLES]) {
+      for (const rate of FULL ? [1, ...THROTTLES] : THROTTLES) {
         await c.throttle(rate);
         // Let adaptive quality settle at this speed before measuring.
-        await walkAround(page, island, 5000);
-        const stats = await sampleFrames(page, c, () => walkAround(page, island, 10_000));
+        await walkAround(page, island, settle);
+        const stats = await sampleFrames(page, c, () => walkAround(page, island, sampled));
         await c.throttle(1);
         const info = await renderInfo(page);
         const k = `frame.${name}.cpu${rate}x`;
@@ -219,6 +235,7 @@ test.describe('a long-time player', () => {
         put(`${k}.script.ms`, stats.scriptMs);
       }
     }
+    if (!FULL) return;
     await freeze(page, 12);
     // Standing still: the governor should settle at about 30 fps, and the script side should be nearly idle.
     await page.waitForTimeout(6000);
@@ -237,26 +254,37 @@ test.describe('a long-time player', () => {
     const p1 = (await renderInfo(page)).frame;
     put('frame.covered.rendered.fps', round((p1 - p0) / covered.seconds));
     await clearOverlays(page);
-    // Hidden: nothing should be drawn at all.
-    await c.cdp.send('Emulation.setFocusEmulationEnabled', { enabled: false }).catch(() => undefined);
-    const hidden = await page.evaluate(async () => {
-      const info = () => (window.__tidy as unknown as { renderInfo: () => { frame: number } }).renderInfo().frame;
+  });
+
+  test('at rest and hidden: nothing is saved, no timer runs', async () => {
+    test.skip(SOAK, 'soak only');
+    await clearOverlays(page);
+    await page.waitForTimeout(1500);
+    // Standing still, nobody touching anything: every write here is battery and flash wear for nothing.
+    const rest = await activity(page, FULL ? 10_000 : 3000);
+    put('rest.saves.per10s', round((rest.writes * 10_000) / rest.ms));
+    put('rest.timers.perSecond', round((rest.timers * 1000) / rest.ms));
+    // The browser itself stops animation frames in a hidden page, but not timers. The page is told it is hidden
+    // (headless Chromium has no way to really hide one), and whatever timer still fires has not noticed.
+    await page.evaluate(() => {
       Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
       Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
       document.dispatchEvent(new Event('visibilitychange'));
-      await new Promise((r) => setTimeout(r, 300));
-      const a = info();
-      await new Promise((r) => setTimeout(r, 2000));
-      const b = info();
+    });
+    await page.waitForTimeout(1000);
+    const hidden = await activity(page, FULL ? 12_000 : 5500);
+    note('hidden.timers', hidden.from);
+    put('hidden.timers.per10s', round((hidden.timers * 10_000) / hidden.ms));
+    put('hidden.saves', hidden.writes);
+    await page.evaluate(() => {
       delete (document as unknown as Record<string, unknown>).visibilityState;
       delete (document as unknown as Record<string, unknown>).hidden;
       document.dispatchEvent(new Event('visibilitychange'));
-      return b - a;
     });
-    put('frame.hidden.rendered.in2s', hidden);
   });
 
   test('tap to response', async () => {
+    test.skip(SOAK, 'soak only');
     test.setTimeout(600_000);
     await clearOverlays(page);
     await c.throttle(4);
@@ -301,8 +329,9 @@ test.describe('a long-time player', () => {
     const menu: Tap[] = [];
     const first: Record<string, Tap> = {};
     const again: Record<string, Tap> = {};
+    const some = FULL ? panels : panels.filter(([entry]) => entry === 'questLog' || entry === 'starTree');
     for (const round of [first, again]) {
-      for (const [entry, panel] of panels) {
+      for (const [entry, panel] of some) {
         menu.push(await tapLatency(page, c, tap('menu-btn'), sel('menu-sheet')));
         round[entry] = await tapLatency(page, c, tap(`menu-${entry}`), sel(panel));
         await clearOverlays(page);
@@ -340,11 +369,12 @@ test.describe('a long-time player', () => {
   });
 
   test('island travel', async () => {
+    test.skip(SOAK, 'soak only');
     test.setTimeout(300_000);
     await clearOverlays(page);
     await c.throttle(4);
     const worst = { ms: 0, total: 0 };
-    for (const id of ['blossom-key', 'ember-mesa', 'sprout-cove']) {
+    for (const id of FULL ? ['blossom-key', 'ember-mesa', 'sprout-cove'] : ['ember-mesa', 'sprout-cove']) {
       const since = await page.evaluate(() => performance.now());
       await travelTo(page, id);
       await page.waitForTimeout(1000);
@@ -358,6 +388,7 @@ test.describe('a long-time player', () => {
   });
 
   test('saving a heavy save', async () => {
+    test.skip(SOAK, 'soak only');
     test.setTimeout(300_000);
     await clearOverlays(page);
     type SaveHooks = {
@@ -386,13 +417,35 @@ test.describe('a long-time player', () => {
         rec.sampling = false;
         return { serialize, write, longestFrame: Math.max(0, ...rec.frames), mainThread: t.saveStats?.lastMainThreadMs ?? -1, viaWorker: t.saveStats?.viaWorker ?? 0 };
       });
-    // The first write after loading sends the worker the whole save; it is not what the following ones cost.
+    // The first write after an import sends everything that was imported; it is not what the following ones cost.
     await measure();
     await page.waitForTimeout(400);
-    for (const rate of [1, 4]) {
+    // How much of the save one finished task sends to the save worker, and how often it is written for it.
+    const one = await page.evaluate(async () => {
+      const t = window.__tidy as unknown as Omit<SaveHooks, 'quests'> & { quests: { getState: () => { tasks: { id: string; status: string }[]; completeTask: (id: string) => void } } };
+      const rec = window.__perf!;
+      const writes = t.saveStats?.writes ?? 0;
+      // Characters of JSON, plus the typed arrays (list orders) at their real size.
+      const size = (m: unknown): number => {
+        let binary = 0;
+        const text = JSON.stringify(m, (_k, v: unknown) => (ArrayBuffer.isView(v) ? ((binary += v.byteLength), 0) : v));
+        return text.length + binary;
+      };
+      rec.posts = [];
+      const q = t.quests.getState();
+      q.completeTask(q.tasks.find((x) => x.status === 'open')!.id);
+      await new Promise((r) => setTimeout(r, 1500));
+      return { writes: (t.saveStats?.writes ?? 0) - writes, chars: rec.posts.reduce((n: number, m) => n + size(m), 0), whole: rec.posts.filter((m) => (m as { full?: unknown }).full !== undefined).length };
+    });
+    note('save.oneTask', one);
+    put('save.oneTask.writes', one.writes);
+    put('save.oneTask.sent.kB', round(one.chars / 1000));
+    put('save.oneTask.wholeCopies', one.whole);
+    await clearOverlays(page);
+    for (const rate of FULL ? [1, 4] : [4]) {
       await c.throttle(rate);
       const runs = [];
-      for (let i = 0; i < 5; i++) {
+      for (let i = 0; i < (FULL ? 5 : 3); i++) {
         runs.push(await measure());
         await page.waitForTimeout(400);
       }
@@ -407,6 +460,7 @@ test.describe('a long-time player', () => {
   });
 
   test('memory over a soak of travel and panels', async () => {
+    test.skip(!SOAK, 'soak run only');
     test.setTimeout(SOAK_MS + 600_000);
     await clearOverlays(page);
     const sample = async () => {
@@ -447,24 +501,34 @@ test.describe('a long-time player', () => {
     put('soak.heap.growthPerLap.kB', round(((last.heapMB - first.heapMB) * 1000) / laps, 0));
     put('soak.domNodes.growthPerLap', round((last.nodes - first.nodes) / laps, 1));
     put('soak.listeners.growthPerLap', round((last.listeners - first.listeners) / laps, 1));
-    put('soak.geometries.leaked', last.geometries - first.geometries);
-    put('soak.textures.leaked', last.textures - first.textures);
-    put('soak.programs.leaked', last.programs - first.programs);
+    put('soak.geometries.growthPerLap', round((last.geometries - first.geometries) / laps, 1));
+    put('soak.textures.growthPerLap', round((last.textures - first.textures) / laps, 1));
+    put('soak.programs.growthPerLap', round((last.programs - first.programs) / laps, 1));
   });
 });
+
+/** "2.1 to 6.4": the load average over the run. */
+function loadsOf(detail: Record<string, unknown>): string {
+  const xs = Object.entries(detail).filter(([k]) => k.startsWith('load after')).map(([, v]) => v as number);
+  return xs.length ? `${Math.min(...xs)} to ${Math.max(...xs)}` : 'unknown';
+}
 
 test('report and budgets', async () => {
   const baseline = existsSync(BASELINE) ? (JSON.parse(readFileSync(BASELINE, 'utf8')) as { metrics: Record<string, number> }) : null;
   const { metrics, detail } = read();
-  const verdicts: Verdict[] = check(metrics, baseline?.metrics ?? null);
-  const run = { when: new Date().toISOString(), soakSeconds: SOAK_MS / 1000, reps: REPS, metrics, detail, verdicts };
+  const verdicts: Verdict[] = check(metrics, baseline?.metrics ?? null, TIMINGS);
+  const mode = SOAK ? `soak, ${SOAK_MS / 1000} s` : FULL ? 'full' : 'quick';
+  const run = { when: new Date().toISOString(), mode, timingsJudged: TIMINGS, loadavg: loadavg().map((x) => round(x)), reps: REPS, metrics, detail, verdicts };
   mkdirSync(OUT, { recursive: true });
   writeFileSync(join(OUT, 'perf.json'), `${JSON.stringify(run, null, 2)}\n`);
-  const text = table(verdicts);
+  const text = table(verdicts, { mode, load: Object.values(detail).length ? loadsOf(detail) : '', timings: TIMINGS });
   writeFileSync(join(OUT, 'perf.md'), text);
   console.log(`\n${text}`);
   if (process.env.PERF_UPDATE_BASELINE) {
-    writeFileSync(BASELINE, `${JSON.stringify({ note: 'Written by PERF_UPDATE_BASELINE=1 npm run perf. See docs/PERF.md.', when: run.when, metrics }, null, 2)}\n`);
+    // Merged: the three kinds of run each know a part of it. Timings only when they were taken to be kept.
+    const kept = Object.entries(metrics).filter(([name]) => TIMINGS || !isTiming(name));
+    const merged = Object.fromEntries(Object.entries({ ...baseline?.metrics, ...Object.fromEntries(kept) }).sort(([a], [b]) => a.localeCompare(b)));
+    writeFileSync(BASELINE, `${JSON.stringify({ note: 'Written with PERF_UPDATE_BASELINE=1. See docs/PERF.md.', when: run.when, metrics: merged }, null, 2)}\n`);
     return;
   }
   const failed = verdicts.filter((v) => v.status === 'over');

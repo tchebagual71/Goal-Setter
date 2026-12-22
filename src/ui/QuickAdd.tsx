@@ -149,7 +149,7 @@ export function QuickAddForm({ onAdded, allowMore = true, submitLabel = 'Add', s
           autoFocus
           data-testid="quickadd-input"
           className="ti-input qa-input"
-          placeholder="What would you like to get done?"
+          placeholder="What needs doing?"
           value={title}
           maxLength={MAX_TITLE + 20}
           autoComplete="off"
@@ -167,16 +167,20 @@ export function QuickAddForm({ onAdded, allowMore = true, submitLabel = 'Add', s
           {submitLabel}
         </Button>
       </div>
-      <div className="qa-status" aria-live="polite">
-        {error ? (
-          <span id="qa-error" className="qa-error">
-            {error}
-          </span>
-        ) : pulse ? (
-          <span key={pulse} className="qa-added">
-            <Icon name="check" size={16} /> Added to your quest log! Add another?
-          </span>
-        ) : null}
+      <div className="qa-note">
+        <div className="qa-status" aria-live="polite">
+          {error ? (
+            <span id="qa-error" className="qa-error">
+              {error}
+            </span>
+          ) : pulse ? (
+            <span key={pulse} className="qa-added">
+              <Icon name="check" size={16} /> Added to your quest log! Add another?
+            </span>
+          ) : null}
+        </div>
+        {/* Says what the field can do, in the line the status uses; gone with the first letter, and nothing moves. */}
+        {takeDraft && !title && !error && !pulse && <p className="qa-tip">Dates work too: “call Mom Friday 3pm”</p>}
       </div>
 
       {/* "When": a date read from the words typed comes first and wins; otherwise one tap on Today / Tomorrow. */}

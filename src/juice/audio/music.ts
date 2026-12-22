@@ -7,6 +7,8 @@
  *                                                               ├─► room (low-pass + trim: indoors) ─► engine.music
  *   (previous island, fading out) ─────────────────────────────┘
  */
+import { onAppPause, onAppResume } from '../../core/platform';
+import { appHidden, bindAppState } from './appState';
 import { onAudioUnlocked, peekEngine, setMusicDuck, type AudioEngine } from './engine';
 import { MUSIC_MIX } from './mix';
 import { MOODS, type MusicMood } from './moods';
@@ -94,10 +96,6 @@ export function signatureOf(mood: MusicMood): Signature {
     signatures.set(mood, sig);
   }
   return sig;
-}
-
-function isHidden(): boolean {
-  return typeof document !== 'undefined' && document.hidden;
 }
 
 function readPhase(): DayPhase {
@@ -332,7 +330,7 @@ function scheduleLayer(e: AudioEngine, layer: Layer, now: number, horizon: numbe
 function tick(): void {
   timer = null;
   const e = peekEngine();
-  if (!e || isHidden()) return;
+  if (!e || appHidden()) return;
   const { ctx } = e;
   if (ctx.state === 'running') {
     const now = ctx.currentTime;
@@ -351,7 +349,7 @@ function tick(): void {
 }
 
 function ensureRunning(): void {
-  if (timer === null && started && !isHidden()) timer = setTimeout(tick, 0);
+  if (timer === null && started && !appHidden()) timer = setTimeout(tick, 0);
 }
 
 /** Stop the scheduler tick (document hidden). Nothing is scheduled and no timer stays armed. */
@@ -375,12 +373,9 @@ export function isMusicSchedulerRunning(): boolean {
 function bindVisibility(): void {
   if (visibilityBound || typeof document === 'undefined') return;
   visibilityBound = true;
-  const sync = (): void => {
-    if (document.hidden) pauseMusicScheduler();
-    else resumeMusicScheduler();
-  };
-  document.addEventListener('visibilitychange', sync);
-  if (typeof window !== 'undefined') window.addEventListener('pageshow', sync);
+  bindAppState();
+  onAppPause(pauseMusicScheduler);
+  onAppResume(resumeMusicScheduler);
 }
 
 function startMusic(): void {

@@ -86,7 +86,6 @@ export function hairModeFor(hat: OutfitVisual | null): HairMode {
 export type Stage = 'world' | 'studio';
 
 const studioLift = { value: 0 };
-const materials = new Map<string, THREE.MeshToonMaterial>();
 
 function patch(m: THREE.MeshToonMaterial, stage: Stage, key: string, extra?: (s: THREE.WebGLProgramParametersWithUniforms) => void): void {
   m.onBeforeCompile = (s) => {
@@ -107,16 +106,49 @@ function tuckPatch(s: THREE.WebGLProgramParametersWithUniforms, fixed?: number):
   );
 }
 
-function bodyMaterial(stage: Stage, map: THREE.Texture | null, glass: boolean): THREE.MeshToonMaterial {
-  const key = `${stage}|${map?.uuid ?? ''}|${glass ? 1 : 0}`;
-  let m = materials.get(key);
-  if (!m) {
-    m = new THREE.MeshToonMaterial({ vertexColors: true, map, gradientMap: toonGradient(), side: THREE.DoubleSide, transparent: glass, opacity: glass ? 0.2 : 1, depthWrite: !glass });
-    patch(m, stage, 'avatar', (s) => tuckPatch(s));
-    materials.set(key, m);
+/**
+ * Materials (and the textures they use) for one renderer. A renderer leaves a listener on everything it draws, so a
+ * preview that comes and goes must not draw with shared objects: they would keep its dead renderer and page nodes
+ * alive. The world's kit lives as long as the game; every studio rig has its own and throws it away with itself.
+ */
+class MaterialKit {
+  private readonly materials = new Map<string, THREE.MeshToonMaterial>();
+  private readonly textures = new Map<string, THREE.Texture>();
+  readonly gradient: THREE.Texture;
+
+  constructor(private readonly stage: Stage) {
+    this.gradient = this.own(toonGradient());
   }
-  return m;
+
+  private own(t: THREE.Texture): THREE.Texture {
+    if (this.stage === 'world') return t;
+    let c = this.textures.get(t.uuid);
+    if (!c) {
+      c = t.clone();
+      c.needsUpdate = true;
+      this.textures.set(t.uuid, c);
+    }
+    return c;
+  }
+
+  body(map: THREE.Texture | null, glass: boolean): THREE.MeshToonMaterial {
+    const key = `${map?.uuid ?? ''}|${glass ? 1 : 0}`;
+    let m = this.materials.get(key);
+    if (!m) {
+      m = new THREE.MeshToonMaterial({ vertexColors: true, map: map && this.own(map), gradientMap: this.gradient, side: THREE.DoubleSide, transparent: glass, opacity: glass ? 0.2 : 1, depthWrite: !glass });
+      patch(m, this.stage, 'avatar', (s) => tuckPatch(s));
+      this.materials.set(key, m);
+    }
+    return m;
+  }
+
+  dispose(): void {
+    if (this.stage === 'world') return;
+    for (const m of this.materials.values()) m.dispose();
+    for (const t of this.textures.values()) t.dispose();
+  }
 }
+const worldKit = new MaterialKit('world');
 
 /* ---------------- baking ---------------- */
 
@@ -232,6 +264,7 @@ export class AvatarRig {
   private readonly skeleton: THREE.Skeleton;
   private readonly rest = {} as Record<BoneName, THREE.Vector3>;
   private readonly stage: Stage;
+  private readonly kit: MaterialKit;
   private readonly castShadow: boolean;
   private meshes: THREE.SkinnedMesh[] = [];
   private face: THREE.SkinnedMesh | null = null;
@@ -247,6 +280,7 @@ export class AvatarRig {
 
   constructor(o: RigOptions = {}) {
     this.stage = o.stage ?? 'world';
+    this.kit = this.stage === 'world' ? worldKit : new MaterialKit(this.stage);
     this.castShadow = !!o.castShadow;
     this.bones = Object.fromEntries(
       BONES.map((n) => {
@@ -264,7 +298,7 @@ export class AvatarRig {
     this.skeleton = new THREE.Skeleton(BONES.map((n) => this.bones[n]));
     this.root.add(this.body);
     this.faceTex = createFaceTexture(o.faceRes ?? 256);
-    this.faceMat = new THREE.MeshToonMaterial({ map: this.faceTex, gradientMap: toonGradient(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
+    this.faceMat = new THREE.MeshToonMaterial({ map: this.faceTex, gradientMap: this.kit.gradient, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
     const cols = this.faceCols;
     patch(this.faceMat, this.stage, 'avatar-face', (s) => {
       // Stay a hair in front of the head it is drawn on, and behind anything over it.
@@ -355,7 +389,7 @@ export class AvatarRig {
       m.geometry.dispose();
     }
     this.meshes = [];
-    for (const { b, map, glass } of buckets.values()) this.meshes.push(this.mesh(toBuffer(b), bodyMaterial(this.stage, map, glass), glass ? 3 : 0));
+    for (const { b, map, glass } of buckets.values()) this.meshes.push(this.mesh(toBuffer(b), this.kit.body(map, glass), glass ? 3 : 0));
     this.setFaceShape(look, ph);
     if (this.face) this.face.visible = body;
     const sig = faceKey(look);
@@ -511,6 +545,7 @@ export class AvatarRig {
     this.face?.geometry.dispose();
     this.faceMat.dispose();
     this.faceTex.dispose();
+    this.kit.dispose();
     this.skeleton.dispose();
     this.root.removeFromParent();
   }

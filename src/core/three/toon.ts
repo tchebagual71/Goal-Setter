@@ -65,7 +65,8 @@ export interface ToonShaderPatch {
  *  - uTdHaze / uTdHazeColor: aerial perspective. x = view depth where it starts, y = 1 / range, z = most haze,
  *    w = extra low-lying mist (fades out 3 m above the sea).
  *  - uTdCloud: drifting cloud shadows. xy = drift offset, z = strength, w = pattern scale.
- *  - uTdVig: soft edge darkening, drawn in the materials themselves (no post pass). x = strength.
+ *  - uTdVig: x = soft edge darkening, drawn in the materials themselves (no post pass); y = strength of the
+ *    engraver's hatching drawn inside every shaded area (world-locked, fades out before the lines get too fine).
  */
 export const gradeUniforms = {
   uTdOn: { value: 0 },
@@ -97,6 +98,19 @@ float tdCloud(vec2 xz) {
 float tdHazeAt(float depth, float y) {
   float d = clamp((depth - uTdHaze.x) * uTdHaze.y, 0.0, 1.0);
   return clamp(d * d * uTdHaze.z + d * uTdHaze.w * (1.0 - smoothstep(0.2, 3.0, y)), 0.0, 1.0);
+}
+/**
+ * Parallel pen strokes, locked to the world: 1 on a stroke. Up close the strokes split in two so they stay fine;
+ * far away they fade out before they get thinner than two pixels.
+ */
+float tdStroke(float u, float fw) {
+  return smoothstep(0.66 - fw, 0.66 + fw, abs(fract(u) - 0.5) * 2.0);
+}
+float tdHatch(vec3 w) {
+  float u = (w.x + w.z * 0.55 - w.y * 0.9) * 4.6;
+  float fw = fwidth(u) + 0.0001;
+  float near = 1.0 - smoothstep(0.075, 0.115, fw);
+  return mix(tdStroke(u, fw), tdStroke(u * 2.0, fw * 2.0), near) * (1.0 - smoothstep(0.22, 0.42, fw));
 }
 float tdVignette() {
   vec2 q = vTdClip.xy / vTdClip.z;
@@ -151,8 +165,13 @@ export const GRADE_PATCH: ToonShaderPatch = {
             float tdFacing = saturate(dot(normalize(vViewPosition), normal));
             tdShade = max(tdShade, (1.0 - smoothstep(0.02, 0.3, tdFacing)) * uTdInkLevels.w);
           #endif
-          tdShade = max(tdShade, tdCloud(vTdW.xz) * uTdCloud.z);
           tdLitCol = mix(tdLitCol, tdLitCol * uTdInk, tdShade * uTdOn);
+          // Cloud shadow: a half-neutral ink that only ever darkens, or it would stain pale ground.
+          float tdCl = tdCloud(vTdW.xz) * uTdCloud.z;
+          tdLitCol *= mix(vec3(1.0), min(uTdInk, vec3(0.98)) * 0.45 + 0.4, tdCl * uTdOn);
+          #ifndef TD_CHARACTER
+            tdLitCol *= 1.0 - tdHatch(vTdW) * max(tdShade, tdCl) * uTdVig.y * uTdOn;
+          #endif
           outgoingLight = tdLitCol + totalEmissiveRadiance;
           outgoingLight = mix(outgoingLight, uTdHazeColor, tdHazeAt(vViewPosition.z, vTdW.y) * uTdOn);
           outgoingLight = mix(outgoingLight, outgoingLight * uTdInk * 0.82, tdVignette() * uTdOn);

@@ -83,6 +83,8 @@ export const worldRuntime = {
   /** Camera look-at point. */
   camX: 0,
   camZ: 0,
+  /** Shader extras on (hatching, cloud shadows, sea marks and glitter): off on the low tier and when 'auto' runs out of steps. */
+  extras: true,
   /** Current (animated) camera distance from the look-at point; the haze and the frame are scaled by it. */
   camDist: 26,
   /** performance.now() of the last pinch gesture (taps right after a pinch are ignored). */

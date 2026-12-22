@@ -1,12 +1,15 @@
 /** UI bus listeners and keyboard shortcuts. */
 import { bus } from '../core/events';
 import { inputState } from '../core/input';
+import { isAppActive, onAppPause, onAppResume } from '../core/platform';
 import { getSettings } from '../core/settings';
 import { todayKey } from '../core/time';
 import { useUI } from '../core/ui-store';
+import { availableUnlocks, useProgress } from '../progression';
 import { isGoalReady, isHabit, isUnpaidRepeat, STAR_TASKS_PER_DAY, useQuests } from '../quests';
 import { useWorld } from '../world';
 import { useComfort } from './comfort';
+import { startNotices, stopNotices } from './notices';
 import { startReminders, stopReminders } from './reminders';
 import { useUILocal, useUIPrefs } from './store';
 import { tick } from './touchFeel';
@@ -81,7 +84,9 @@ function announceReadyGoal(goalId: string | null): void {
   if (!isGoalReady(qs, goalId)) return;
   const goal = qs.goals.find((g) => g.id === goalId);
   if (!goal) return;
-  useUI.getState().toast({
+  dropReadyToast(goalId);
+  const id = useUI.getState().toast({
+    notice: true,
     text: `Every step of “${goal.title}” is done. Ready to build?`,
     tone: 'success',
     ttlMs: 9000,
@@ -93,6 +98,56 @@ function announceReadyGoal(goalId: string | null): void {
       }
     }
   });
+  readyToastFor.set(goalId, id);
+}
+
+/** goalId → its "ready to build" toast: it may have waited for a celebration, so it goes once it is not true. */
+const readyToastFor = new Map<string, string>();
+function dropReadyToast(goalId: string): void {
+  const id = readyToastFor.get(goalId);
+  if (id) useUI.getState().dismissToast(id);
+  readyToastFor.delete(goalId);
+}
+
+/* One toast speaks for every unlock that became ready while it is waiting or showing. */
+let unlockToast: string | null = null;
+let unlockNews: { id: string; label: string }[] = [];
+
+function unlockText(): string {
+  const [first] = unlockNews;
+  return unlockNews.length === 1 && first ? `New unlock ready in the Star Tree: ${first.label}!` : `${unlockNews.length} new unlocks ready in the Star Tree`;
+}
+
+function announceUnlock(node: { id: string; label: string }): void {
+  const ui = useUI.getState();
+  const open = unlockToast !== null && [...ui.toasts, ...ui.heldToasts].some((t) => t.id === unlockToast);
+  if (!open) unlockNews = [];
+  unlockNews = [...unlockNews.filter((n) => n.id !== node.id), { id: node.id, label: node.label }];
+  if (open && unlockToast) {
+    ui.updateToast(unlockToast, { text: unlockText() });
+    return;
+  }
+  unlockToast = ui.toast({
+    text: unlockText(),
+    tone: 'success',
+    notice: true,
+    ttlMs: 5000,
+    action: { label: 'Open', run: () => useUI.getState().openPanel('starTree') }
+  });
+}
+
+/** An unlock was claimed, or an undo took its stars back: the toast must not promise it any more. */
+function recheckUnlocks(): void {
+  if (!unlockToast) return;
+  const ready = new Set(availableUnlocks().map((n) => n.id));
+  const left = unlockNews.filter((n) => ready.has(n.id));
+  if (left.length === unlockNews.length) return;
+  unlockNews = left;
+  if (left.length > 0) useUI.getState().updateToast(unlockToast, { text: unlockText() });
+  else {
+    useUI.getState().dismissToast(unlockToast);
+    unlockToast = null;
+  }
 }
 
 function isEditable(el: Element | null): boolean {
@@ -132,15 +187,16 @@ const RESUME_WINDOW_MS = 5000;
 let lastHiddenAt = -Infinity;
 let lastShownAt = -Infinity;
 
-function onVisibilityForDay(): void {
-  if (document.visibilityState === 'visible') lastShownAt = performance.now();
-  else lastHiddenAt = performance.now();
+function noteShown(): void {
+  lastShownAt = performance.now();
+}
+function noteHidden(): void {
+  lastHiddenAt = performance.now();
 }
 
 /** The game was away (hidden now, or back only a moment ago after being hidden). */
 function cameBackFromAway(): boolean {
-  if (typeof document === 'undefined') return false;
-  if (document.visibilityState !== 'visible') return true;
+  if (!isAppActive()) return true;
   return lastHiddenAt > -Infinity && performance.now() - lastShownAt < RESUME_WINDOW_MS;
 }
 
@@ -198,16 +254,16 @@ export function initUI(): void {
     bus.on('celebration:end', onCelebrationEnd),
     bus.on('task:uncompleted', ({ task }) => {
       dropUndoToast(task.id);
+      if (task.goalId && !isGoalReady(useQuests.getState(), task.goalId)) dropReadyToast(task.goalId);
       toast({ text: `Undone. “${task.title}” is back in your quest log.`, tone: 'info', ttlMs: 2500 });
     }),
-    bus.on('unlock:available', ({ node }) => {
-      toast({
-        text: `New unlock ready in the Star Tree: ${node.label}!`,
-        tone: 'success',
-        ttlMs: 5000,
-        action: { label: 'Open', run: () => useUI.getState().openPanel('starTree') }
-      });
+    bus.on('unlock:available', ({ node }) => announceUnlock(node)),
+    // Claimed (a node, a Star Blossom) or taken back by an undo.
+    useProgress.subscribe(() => {
+      if (unlockToast) queueMicrotask(recheckUnlocks);
     }),
+    bus.on('unlock:claimed', () => queueMicrotask(recheckUnlocks)),
+    bus.on('goal:completed', ({ goal }) => dropReadyToast(goal.id)),
     bus.on('save:imported', () => {
       toast({ text: 'Save loaded. Your island is just as you left it!', tone: 'success' });
       markDayOpened(false);
@@ -234,15 +290,14 @@ export function initUI(): void {
     })
   );
   applyHand(useComfort.getState().leftHanded);
+  startNotices();
   startReminders();
-  offs.push(stopReminders);
+  offs.push(stopReminders, stopNotices, onAppResume(noteShown), onAppPause(noteHidden));
 
   if (typeof window !== 'undefined') {
     window.addEventListener('keydown', onKeyDown);
-    document.addEventListener('visibilitychange', onVisibilityForDay);
     offs.push(() => {
       window.removeEventListener('keydown', onKeyDown);
-      document.removeEventListener('visibilitychange', onVisibilityForDay);
     });
   }
 }
@@ -254,6 +309,9 @@ export function __resetUIForTests(): void {
   undoTimers.clear();
   deferredUndo.clear();
   undoToastFor.clear();
+  readyToastFor.clear();
+  unlockToast = null;
+  unlockNews = [];
   celebrating = false;
   initialized = false;
   lastHiddenAt = -Infinity;

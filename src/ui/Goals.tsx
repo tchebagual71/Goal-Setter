@@ -34,7 +34,7 @@ function ProgressBar({ done, total, label }: { done: number; total: number; labe
   const pct = total === 0 ? 0 : Math.round((done / total) * 100);
   return (
     <div className="gl-progress" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={total} aria-valuenow={done} aria-valuetext={`${done} of ${total} steps done`}>
-      <span className="gl-progress__fill" style={{ width: `${pct}%` }} />
+      <span className="gl-progress__fill" style={{ transform: `translateX(${pct - 100}%)` }} />
     </div>
   );
 }

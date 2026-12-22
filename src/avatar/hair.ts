@@ -275,7 +275,7 @@ export const HAIR_STYLES: Record<HairStyle, Build> = {
       const az = ((i * golden) / RAD) % 360;
       const front = Math.abs(((az + 180) % 360) - 180);
       if (front < 62 && th > 58) continue;
-      out.push(hair(curl, { pos: onHead(az, th, 0.026), scl: [1, 0.92, 1], rot: [i, i * 2, 0], top: y > 0.28, shade: 0.92 + (i % 3) * 0.08 }));
+      out.push(hair(curl, { pos: onHead(az, th, 0.026), scl: [1, 0.92, 1], rot: [i, i * 2, 0], top: y > 0.02, shade: 0.92 + (i % 3) * 0.08 }));
     }
     for (const [az, th] of [[-36, 58], [-14, 61], [9, 59], [31, 61], [50, 66], [-54, 67]]) out.push(hair(curl, { pos: onHead(az, th, 0.012), scl: [0.82, 0.8, 0.7], rot: [0, az * RAD, 0], top: true, fringe: true }));
     return out;
@@ -409,7 +409,7 @@ export const HAIR_STYLES: Record<HairStyle, Build> = {
       const L = 0.1 + 0.13 * back + ((i * 7) % 5) * 0.012;
       out.push(
         hair(
-          sweep([onHead(az, 42, 0.024), onHead(az, 76, 0.034), [Math.sin(a) * r, -0.08, Math.cos(a) * r], [Math.sin(a) * r + wob, -0.09 - L, Math.cos(a) * r - 0.01]], {
+          sweep([...(mode === 'flatten' ? [onHead(az, 104, 0.004)] : [onHead(az, 42, 0.024), onHead(az, 76, 0.034)]), [Math.sin(a) * r, -0.08, Math.cos(a) * r], [Math.sin(a) * r + wob, -0.09 - L, Math.cos(a) * r - 0.01]], {
             seg: 6, steps: 9, width: (t) => 0.0225 * (1 + 0.12 * Math.sin(t * 34 + i)) * (t > 0.95 ? 0.7 : 1), thick: (t) => 0.0225 * (1 + 0.12 * Math.sin(t * 34 + i)) * (t > 0.95 ? 0.7 : 1), tone: (t) => 0.95 + 0.1 * Math.sin(t * 34 + i)
           }),
           { shade: 0.93 + (i % 3) * 0.06 }

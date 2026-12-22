@@ -120,7 +120,7 @@ export function StatsPanel() {
               {CATEGORY_LABEL[c]}
             </span>
             <span className="sx-cat__bar" aria-hidden="true">
-              <span style={{ width: `${(stats.byCategory[c] / maxCat) * 100}%` }} />
+              <span style={{ transform: `translateX(${(stats.byCategory[c] / maxCat) * 100 - 100}%)` }} />
             </span>
             <span className="sx-cat__n">{stats.byCategory[c]}</span>
           </li>

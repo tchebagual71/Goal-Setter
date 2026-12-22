@@ -1,7 +1,7 @@
 /**
  * The performance harness (e2e/perf/perf.spec.ts): one phone-sized Chromium, one worker, no retries, a private
  * server. It measures the build in PERF_DIST (default dist/) and is kept out of the ordinary e2e run.
- *   npm run build && npm run perf
+ *   npm run build && npm run perf        (also perf:full and perf:soak, see perf.spec.ts)
  */
 import { defineConfig, devices } from '@playwright/test';
 import base from '../playwright.config';
@@ -12,6 +12,7 @@ const DIST = process.env.PERF_DIST ?? 'dist';
 export default defineConfig({
   ...base,
   testDir: './perf',
+  globalSetup: './perf/start.ts',
   testIgnore: [],
   retries: 0,
   timeout: 600_000,

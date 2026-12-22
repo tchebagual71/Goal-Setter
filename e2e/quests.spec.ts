@@ -58,13 +58,13 @@ test('Today vs Anytime: pick up to 3 for today, then pin and snooze from the row
   await expect(page.getByTestId('questlog-tab-today')).toHaveText('Today');
   expect(await ids(page, 'Anytime tasks')).toEqual([delta, gamma, beta, alpha]);
   await expect(taskRow(page, alpha).getByTestId('task-check')).toBeVisible();
-  // Today's auto-tracked bonus quests (if the villagers set any) sit above the card, inside the Today tab.
+  // Today's auto-tracked bonus quests (if the villagers set any) sit under the player's own tasks, inside the Today tab.
   const tracked = await readStore<number>(page, 'villagers', `s.quests.filter((q) => q.status === 'complete' || q.status === 'active').length`);
   const summary = page.getByTestId('vquest-summary');
   await expect(summary).toHaveCount(tracked > 0 ? 1 : 0);
   if (tracked > 0) {
     await expect(summary.getByTestId('vquest-summary-item')).toHaveCount(tracked);
-    expect((await summary.boundingBox())?.y ?? 0).toBeLessThan((await card.boundingBox())?.y ?? 0);
+    expect((await summary.boundingBox())?.y ?? 0).toBeGreaterThan((await card.boundingBox())?.y ?? 0);
     const sb = await summary.boundingBox();
     const lb = await log.boundingBox();
     expect((sb?.x ?? 0) + (sb?.width ?? 0)).toBeLessThanOrEqual((lb?.x ?? 0) + (lb?.width ?? 0));

@@ -170,7 +170,7 @@ function HomeChip() {
       className="hud-home"
       data-testid="home-hint"
       data-remaining={p.toFinish}
-      aria-label={`${hint} until your home is finished`}
+      aria-label={`${p.tasks}/${p.tasks + p.toFinish}: ${hint} until your home is finished`}
       title={hint}
       onClick={() => useUI.getState().toast({ text: `${homeProgressText(tasks)}. Every finished task builds it!`, tone: 'info', ttlMs: 4000 })}
     >
@@ -231,6 +231,12 @@ function NextUp() {
   const setQuickAdd = useUI((s) => s.setQuickAdd);
   const [checking, setChecking] = useState<string | null>(null);
   const next = useMemo(() => selectNextUp({ tasks }, today), [tasks, today]);
+
+  // Forget the stamp once its task has left the card: an undo can bring the same task back, ready to be checked again.
+  const nextId = next?.id ?? null;
+  useEffect(() => {
+    setChecking((id) => (id === nextId ? id : null));
+  }, [nextId]);
 
   if (!next) {
     return (

@@ -207,6 +207,10 @@ export function AvatarPreview(props: { look?; equipped?; dyes?; size?: number; a
 export function CharacterCreator(props: { onDone(): void }): JSX.Element; // DOM: name and every look option (used by onboarding)
 export function WardrobePanel(): JSX.Element;    // Panel; wear, try on, dye, look, saved outfits
 export function ItemThumb(props: { itemId: ItemId; size?: number; dyes?: Dyes; fallback?: ReactNode }): JSX.Element; // DOM, lazy: picture from the real model; fallback until drawn and without WebGL
+export function ModelThumb(props: { model: ModelSpec; size?: number; fallback?: ReactNode }): JSX.Element; // DOM, lazy: the same for furniture and landmarks
+export function playEmote(kind: PlayerEmote): void;                     // wave | cheer | dance | clap | bow | sit; nothing is saved or earned
+export function onPlayerEmote(fn: (kind: PlayerEmote) => void): () => void;
+export const useEmoteWheel: UseBoundStore<StoreApi<{ open: boolean; setOpen(open: boolean): void }>>; // the wheel itself is drawn by PlayerAvatar
 export function wearSlotOf(item: ItemDef | undefined): WearSlot | null;
 export function isEquipped(itemId: ItemId): boolean;
 export const STARTER_OUTFIT: Partial<EquippedOutfit>;
@@ -224,6 +228,11 @@ garment, one for glass and one for the drawn face, so a character costs 2–5 dr
 content) are authored in the *original* body dimensions; `bodySpace.ts` warps them to the current build and height. Anchors:
 `root, torso, head, armL, armR, legL, legR, handL, handR` (`hand*`: palm center, +Y up the arm, +Z forward). Each frame only moves
 bones and one face uniform: no React commits, no allocations. Wardrobe pictures come from one hidden shared renderer (`thumbs.tsx`).
+A renderer leaves a listener on every material and texture it draws, so anything drawn by a renderer that comes and goes (previews,
+thumbnails) must own its materials: `stage: 'studio'` rigs do, and dispose them with themselves. Never hand them a shared one.
+
+**Emotes.** Tapping the player's own avatar, or F, opens six buttons around them (`data-testid="emote-wheel"`, in `.ui-root`; closed by
+walking, Escape, a tap elsewhere, any panel, a chat or a celebration). Villagers within 6 m answer; the companion joins a cheer or dance.
 
 ### 4.4 Villagers — `src/villagers/index.tsx`
 
@@ -246,7 +255,8 @@ interface VillagersState {
   endTalk(): void;
 }
 export function Villagers(): JSX.Element;               // r3f: unlocked villagers on current island (+ reaction bubbles)
-export function VillagerModel(props: { def: VillagerDef; anim?: 'idle' | 'walk' | 'hop' | 'talk' | 'sleep' }): JSX.Element;
+export function VillagerModel(props: VillagerModelProps): JSX.Element; // r3f: def, anim? or a per-frame controller; 2 draw calls (body, face) + shadow
+export function react(who: VillagerId | 'nearest' | 'all', kind: ReactionKind, at?: { x; z; radius? }): VillagerId[]; // cheer | wave | surprise | laugh | gift | nod | admire
 export function DialogueBox(): JSX.Element;             // DOM: typewriter + babble, choices (claim reward / later)
 export function VillagerQuestsPanel(): JSX.Element;     // Panel: ready-to-claim quests + today's quests with progress
 export function BonusQuestSummary(): JSX.Element | null; // DOM: compact list of the same quests for other surfaces; null when none
@@ -288,6 +298,14 @@ Name tags (`.dlg-tag`, `.vl-bubble__name`) take their text colour from `labelInk
 Reaction bubbles size to their text (`max-content`, max 264 px / 72vw), stay inside the viewport while their villager
 is on screen and slide below the UI's toast stack (`.ui-toasts`, read from the DOM) instead of sitting under it.
 Wandering villagers do not stop within 1.4 m of today's tool spots (`useWorld().spots`).
+
+**Models** (`model/`): `species` + `designs` + `hats` + `extras` → `blueprint` (pure data) → `rig` (one skinned mesh with vertex
+colours, one drawn face). Up to 9k triangles each. `anim.ts` is pure pose math; far villagers animate at a reduced rate.
+**Island life** (`logic/scenes.ts`, pure): `pickScene` by hour, personality and props; `greetingFor(warmthOf(friendship))`;
+`visitingFriends` lets 1 / 2 / 3 friends from other islands drop by from 15 / 60 / 150 lifetime stars (`VISIT_STARS`), fixed for
+the day. Nothing here is saved.
+**Companion** (`Companion.tsx`, mounted by `<Villagers/>`; picker in the Friends tab): the rules and the saved state live in
+progression (`COMPANIONS`, `followingCompanion`, `setCompanion`; slice field `companion`).
 
 **Friendship milestones.** Friendship only grows from real play: +5 for the first chat of a day, +10 for a claimed
 bonus quest; it never drops. `FRIENDSHIP_TIERS` (content): Friends at 3 hearts, Close friends at 6, Best friends at 10.
@@ -366,7 +384,7 @@ export function CatalogPanel(): JSX.Element;
 export function InventoryPanel(): JSX.Element;                  // pick item → enters decorate mode
 export function StarTreePanel(): JSX.Element;
 export function DecorateToolbar(): JSX.Element;                 // DOM: nudge / rotate / place / store, undo / redo / store all, home style, task shortcuts, done
-export function ItemIcon(props: { itemId: ItemId; size?: number }): JSX.Element; // DOM icon (SVG from model colors or outfit swatch)
+export function ItemIcon(props: { itemId: ItemId; size?: number }): JSX.Element; // DOM: picture of the real model (flat SVG until drawn and without WebGL)
 export function initProgression(): void;
 ```
 Villagers and nodes with cost 0 are unlocked automatically on a fresh save (auto-claimed, no ceremony).
@@ -451,6 +469,11 @@ export const WARDROBE_SETS: WardrobeSet[];                               // { id
 export function wardrobeSetOf(id: ItemId): WardrobeSet | undefined;
 export function wearableKind(id: ItemId): WearableKind | undefined;      // 'outerwear' | 'bag' | 'held' | ... finer than the wear slot
 ```
+**Placeable models** are plain data too: item files compose shared pieces (`builders.ts`: chairs, beds, lamps, pots; `craft.ts`: roofs,
+doors, lattices, flowers) or name a one-off (`itemModels.ts`, `landmarkModels.ts`). Parts merge at runtime, so the budget is triangles
+and draw calls, not parts: `validateContent` allows 10,500 triangles per item, 11,000 per landmark and 5 emissive/opacity groups.
+Lit panes and lanterns share one glow colour (`GLOW`). `LANDMARK_LIFE` holds each landmark's smoke, flags, spinning parts and lights.
+
 A `WearableModel` is plain data (content never imports three.js): `parts` of `{ shape, size, mat, anchor?, pos?, rot?, scl?, sym? }`
 in the avatar's authoring space, where `shape`/`size` are the avatar's `G.<shape>(...size)` helpers and `mat` is `main`,
 `accent`, a shared material name or a fixed hex color. `hair` says how headwear treats hair, `dye` labels the dyeable parts.
@@ -508,7 +531,7 @@ bag no longer holds what is needed. The toolbar always carries "Add a task" and 
 |-----|-------|----------|
 | `settings` | core | `Settings` |
 | `quests` | quests | tasks (optional `pinnedDay`), goals, completions (cap 5000, oldest trimmed but day counts kept in `dailyCounts`), streak |
-| `progression` | progression | wallet, inventory, discovered, claimedUnlocks, placed, landmarks, gift counters, home, blossoms, and optional `setsClaimed`, `wishlist`, `bagNew`, `shopSeenStars` |
+| `progression` | progression | v1: wallet, inventory, discovered, claimedUnlocks, placed, landmarks, gift counters, home, blossoms, companion (best-ever streak and goals, who follows; optional, saves without it count the landmarks they already have), and optional `setsClaimed`, `wishlist`, `bagNew`, `shopSeenStars` |
 | `avatar` | avatar | v2: look, equipped (by wear slot), dyes, outfits. v1 saves keep their look and clothes: new look fields get defaults, and each piece moves to its own wear slot (a dress from `top` to `dress`, a scarf from `accessory` to `neck`) |
 | `villagers` | villagers | quests, friendship, lastTalkDay, lastQuestDay, dailyOfferDay, milestones, birthdayQuestDay. Saves without `milestones` get the tiers their hearts already earned in one quiet batch on load. Old saves: `'offered'` quests load as `'active'`; today's quests are recounted from today's completions on load; a stored `declined` list is ignored |
 | `seasons` | seasons | v1: tokens, tokensEarned, since, seed, lines (by occurrence id), visits, diary, weekStart, issues, readIssue. A save without the slice gets `since` = a week ago when it has older completions, so its first gazette is about the week just gone. |
@@ -593,7 +616,7 @@ Avatar: `wardrobe-panel`, `wardrobe-item-<itemId>` (owned), `wardrobe-locked-<it
 `wardrobe-dye-part-main|accent`, `wardrobe-dye-<#hex>|auto|any`, `outfit-save`, `outfit-card`, `outfit-wear`, `outfit-name`, `outfit-delete`,
 `avatar-zoom`, `avatar-random`, `avatar-undo`, `creator-name`, `creator-done`, `creator-blush`, `creator-freckles`,
 `creator-<skin|haircolor|eyes|browcolor|blushcolor|cover>-<#hex>`, `creator-hair-<style>`, `creator-<look option>-<value>`.
-Villagers: `dialogue-box`, `dialogue-advance`, `dialogue-choice-<n>`, `vquests-panel`, `vquest-card` (+ `data-quest-id`,
+Villagers: `emote-wheel` (avatar), `companions`, `companion-row`, `dialogue-box`, `dialogue-advance`, `dialogue-choice-<n>`, `vquests-panel`, `vquest-card` (+ `data-quest-id`,
 `data-status`), `vquest-progress` (inside a card, text `n/target`), `vquest-claim-<questId>`, `vquest-summary`,
 `vquest-summary-item` (+ `data-quest-id`, `data-status`), `villager-bubble`, `villager-emote` (+ `data-kind`
 `star|heart|note`), `dialogue-bond` (+ `data-tier`, `data-hearts`), `dialogue-birthday`, `vquests-tabs` (+ `data-tab`;
@@ -696,6 +719,11 @@ Furnishing exports: `wishGoal` (a stable store selector: `useProgress(wishGoal)`
 
 **UI (quest log)** — the Today tab lists Today, then previews up to 5 Anytime rows (`ANYTIME_PREVIEW`; "See all" opens the Anytime tab) so any task is still completable in two taps. When Today is empty and Anytime is not, a "Pick up to 3 for today?" card is offered; picking or "Not today" stores `pickTodayHandledDay` and it is not shown again that day. The quest-log badge and the Today tab count are Today only. Task rows have a "more" button (also long-press / context menu) opening an inline `role="menu"`: Today / Not today, Tomorrow, Next week, Clear date, Edit; each move toasts with "Put back". Quick-add has exclusive "Due today" / "Tomorrow" chips (`quickAddDue`, replacing the boolean `quickAddToday`). Stats "Coins earned" = task rewards + goal rewards + level-up coins, floored at the wallet balance (progression exposes no lifetime-coins figure yet).
 
+**UI (notices)** — a toast with news nobody asked for sets `notice: true`: while a milestone or spectacle card is up or
+queued (`isBigCelebrationShowing()` from juice) it waits in `useUI.heldToasts`, or steps aside if already shown, and
+appears after the card, at most two at a time and never held longer than 30 s (`src/ui/notices.ts`). Never set it on undo, errors,
+save notices or answers to a tap. `updateToast(id, patch)` changes a toast in place; ready unlocks share one toast that way.
+
 **UI** — toasts at z 55 (above panels). Onboarding hides while a celebration is showing. Kit `Panel` takes `shortcuts: 'all' | 'add' | 'none'` (header Add-task / Quest-log buttons, test ids `panel-add-task`, `panel-questlog`) so the two-tap rule holds inside every panel; only the topmost panel handles Escape/Tab.
 
 **Core** — `src/core/integration.ts`: opening a panel or quick-add ends a conversation; starting a conversation closes panels.
@@ -729,11 +757,11 @@ Furnishing exports: `wishGoal` (a stable store selector: `useProgress(wishGoal)`
   `settleWallPieces()` runs on load, import and room upgrades: it keeps what fits, re-hangs the rest at the nearest free
   slot and bags what no wall has room for.
 - **Outside colors**: `home.roof` / `home.door` (optional) index `HOME_ROOF_STYLES` / `HOME_DOOR_STYLES`;
-  `homeExterior()` returns `{ roof, door }` colors and falls back to today's wallpaper-derived ones. The picker stays
-  hidden behind `HOME_EXTERIOR_READY` until `world/scene/HomePlot.tsx` reads `homeExterior()`.
+  `homeExterior()` returns `{ roof, door }` colors and falls back to today's wallpaper-derived ones;
+  `world/scene/HomePlot.tsx` paints the cottage with them.
 - **Sets** (`progression/sets.ts`): the 15 `FURNISH_SETS` and the 19 `WARDROBE_SETS`. Finding every piece pays 8% of the
   set's price once (50–300 coins, `setsClaimed`); undo never pays it twice.
-- **Icons**: `ItemIcon` draws wearables with the avatar's `ItemThumb` (flat outline until ready or without WebGL).
+- **Icons**: `ItemIcon` draws wearables with the avatar's `ItemThumb` and everything placeable with `ModelThumb` (flat outline until ready or without WebGL).
   The Outfits tab filters by `wearSlotOf`. Festival items (`source: 'quest'`, price 0) are never sold or pinned; the
   catalog shows `eventItemHint(id)` for them.
 - **World**: `useWorld().location` (saved in the world slice), `enterHome()`, `exitHome()`, `homeDoorFront(home)`,
@@ -815,7 +843,7 @@ Owner: UI (`src/ui/WelcomeBack.tsx`, `welcome.ts`, `reminders.ts`, `launch.ts`, 
   (`selectTodayTasks`), on every task change, `day:changed`, load / import / reset, and when the page becomes
   visible; cleared at zero.
 - **Notifications** (opt-in, `comfort.notifications` + browser permission, requested only by the Settings switch
-  `settings-notifications`): every 20 s and on visibility changes `checkDueTimes()` looks for open tasks with
+  `settings-notifications`): every 20 s (only while they are on) and when the app pauses or resumes `checkDueTimes()` looks for open tasks with
   `dueDate === today` and a `dueTime` ("HH:MM") that arrived within the last 60 minutes and was not announced
   (`notifiedDue`, key `<taskId>@<day>T<HH:MM>`). Page visible → a toast with "Open"; hidden → a system notification
   (tag `tidy-due`). A task added or edited with a time already past is marked announced, silently. `checkMorning()`:
@@ -940,7 +968,18 @@ export function currentFestival(day?), nextFestivals(day?, limit?), visitToday(s
   star and glint meshes are gone (now in the sea shader). New meshes: `neighbours` (other islands, one merged mesh),
   `halos` (night only, one merged mesh), a `starbloom` prop batch once an island has grown. `ShaderWarmup` calls
   `gl.compile(scene, camera)` whenever the place (island or home interior) changes.
-- **Quality.** `settings.quality === 'low'`: no cloud shadows, vignette, mist, sea glyphs/glitter/stars, ground ticks,
+- **Land.** `landLayers(biome, snowy)` and `LAYER_EDGES` (`world/atmosphere.ts`, pure) are the four paper layers of an
+  island and where they begin; the ground shader paints them, so the `grass` tones of an island's palette only show in
+  the miniatures and maps. Terrain vertices carry `aMat` and `aField` = (metres inland, metres to the path edge, metres
+  across the path, metres along it). `groundUniforms.uGroundRose` = growth level (how much of the compass rose is inked).
+- **Hatching.** `gradeUniforms.uTdVig.y` is the strength of the pen strokes in shaded areas (never on characters,
+  0 indoors and on the low tier).
+- **Adaptive quality** (`world/quality.ts`, pure; applied by `AdaptiveQuality`). 'auto' judges 2 s windows of frame times:
+  slower than 20 ms lowers DPR and particles a step, and at the floor switches the shader extras off
+  (`worldRuntime.extras`, also false on the low tier; read by the grade). It rises again at most twice, below 17.5 ms and
+  after a wait that doubles with each drop. Frames drawn while the frame governor is throttled, single hitches and time
+  spent in the background never count.
+- **Quality.** `settings.quality === 'low'`: no hatching, cloud shadows, vignette, mist, sea glyphs/glitter/stars, ground ticks,
   halos or neighbour islands; weather particles follow `worldRuntime.particleScale`.
 - **Props.** New `PropType`s: `cypress` (harbour), `willow` (atoll), `fern` (forest), `parasol` (beach), `dandelion`
   (meadow), `starbloom` (growth). `cypress` and `willow` take the cloud tree's place and footprint on their islands;
@@ -953,14 +992,15 @@ export function currentFestival(day?), nextFestivals(day?, limit?), visitToday(s
   lands) and one `[data-fx-number]` (the number's element; for coins and stars its text is written by
   `juice.useHudCounter`). `[data-fx="task-check"][data-task-id="<id>"]` = every check-off control (`task-check`,
   `next-up-check`, `onboarding-check`). `[data-fx="next-up"]` = the Next-up card. `src/ui` also exports
-  `hudCounterEl(kind)`, `hudCounterPoint(kind)`, `taskCheckEl(taskId)`, `bumpHudCounter(kind, strength?)`.
+  `hudCounterEl(kind)` and `taskCheckEl(taskId)`; bumping and aiming at counters belong to `juice`.
 - **`<html data-phase>`** = `dawn | day | dusk | night`, set by the UI from `useGameClock().phase`; theme.css re-tints
   paper/thread/shadow tokens per phase (ink is never changed). `meta[name=theme-color]` follows.
 - **Kit.** `Button` takes `busy` (sets `aria-busy`, ignores presses). Sheets can be pulled down by the header on
   phones (`shouldDismissSheet`, `SHEET_*` constants). `keyboardInset()` is the pure part of the keyboard handling;
   `--kb-inset` and `html[data-kb]` are set while an on-screen keyboard is up. New tokens only add to the old ones:
   `--radius`, `--radius-sm`, `--shadow`, `--shadow-sm` and every `--c-*` name that existed still work.
-- **New test ids:** `questlog-filter-toggle` (shows / hides the category chips; `aria-expanded`), `swipe-hint`.
+- **New test ids:** `questlog-filter-toggle` (shows / hides the category chips; `aria-expanded`), `swipe-hint`,
+  `task-grip` (drag handle, All tab), `task-menu-up` / `task-menu-down`.
   Quick-add category chips carry `data-suggested` when offered from the typed words.
 - **Selectors that moved:** quest rows are `li.ql-row > .ql-row__card > .ql-row__main`; `.ql-row__body`,
   `.ql-row__title`, `.ql-row__pin` are unchanged. `TaskRow`'s `reorder` prop became `reorderIndex` / `reorderCount`.
@@ -971,8 +1011,13 @@ export function currentFestival(day?), nextFestivals(day?, limit?), visitToday(s
   bigTask card has `pointer-events: none`, no backdrop, takes no focus and answers only Escape and its own
   `celebration-dismiss` (a 44 px chip on the card's corner). Other cards are unchanged, except that a tap on
   them is passed on only to a toast button, or to `fab-add`, `btn-questlog`, `task-check`, `next-up-check`,
-  `panel-add-task`, `panel-questlog`, `decorate-add-task`, `decorate-quests` directly under the finger.
-  Z-layers and the docking contract are unchanged (backdrop 80 < effects canvas 85 < card 86 < onboarding 90).
+  `panel-add-task`, `panel-questlog`, `decorate-add-task`, `decorate-quests`, `quickadd-input`, `quickadd-submit` or
+  any "Add a task" button directly under the finger. No card takes focus from a text field.
+  Z-layers: backdrop 80 < effects canvas 85 < card 86 < card window 87 < onboarding 90. The canvases live inside
+  `#root`, so the order also holds while the screen pop animates it. Confetti never crosses a card; the card window
+  (`.cel-over`, a canvas the size of the card) shows only payout pieces that land on the card's totals.
+  Docking: under the toast stack, and without toasts just under the HUD wallet (never over it).
+  Task cards on wide screens also start below the toasts, so Undo is never behind a task card.
 - **Impact is synchronous.** On `task:completed` juice plays sound, haptic, burst and payout in the handler;
   only the card goes through the batched queue. On `task:uncompleted` it reverses them
   (`reversePayout`, `removeCelebrationRecord`, `settleWorldBursts`). `ui:sfx 'complete'` is the anticipation
@@ -980,17 +1025,52 @@ export function currentFestival(day?), nextFestivals(day?, limit?), visitToday(s
 - **HUD counters.** `useHudCounter(kind: 'coins' | 'stars', value, format?)` returns a ref for a child-less
   element; juice writes its text (holds while pieces fly, climbs as they land, falls straight back on undo or
   a purchase). Juice finds targets by `[data-testid="hud-coins|hud-stars|hud-level"]` and lands pieces on the
-  `[data-fx-icon]` inside when there is one. Mounted in `src/ui/Hud.tsx` (`Coins`, `Stars`).
+  `[data-fx-icon]` inside when there is one. Mounted in `src/ui/Hud.tsx` (`Coins`, `Stars`). When `.ui-toasts` or a
+  card lies over the counter (a phone with a panel open) the pieces land on the card's totals instead.
 - **Press feel.** Juice listens (capture, passive) for `pointerdown` on `task-check`, `next-up-check` and
   `onboarding-check`; `pressFeel(el)` / `releaseFeel()` are exported for controls that want to call it
   themselves. Web Animations on the control, transform only.
 - **Celebration intensity.** `CelebrationIntensity = 'calm' | 'standard' | 'party'`, exported with
   `useCelebrationIntensity()`, `setCelebrationIntensity(v)`, `CELEBRATION_INTENSITY_OPTIONS` and the ready
-  `<CelebrationIntensityControl />` (test ids `settings-celebrations`, `settings-celebrations-<value>`).
+  `<CelebrationIntensityControl />` (test ids `settings-celebrations`, `settings-celebrations-<value>`; mounted in
+  `src/ui/Settings.tsx`).
   Stored in a new save slice **`juice`** (v1: `{ celebrationIntensity }`), not in `Settings`.
 - **`duckMusic(on, reason?, level?)`** takes a level (deepest wins); `duckMusicFor(level, seconds, reason?)`
   lifts by itself. New sounds are "stings" inside juice (`playSting`), not `SfxName`s.
 - **Test mode.** `window.__tidyJuice` (`?e2e` only): `setIntensity`, `intensity`, `particles`,
-  `stageRunning`, `activePayouts`, `counterShown(kind)`. `performance.measure('juice:tap-to-sound')` is
+  `stageRunning`, `activePayouts`, `counterShown(kind)`, `takeCost()` (frames and script time of the effects since
+  the last call). `performance.measure('juice:tap-to-sound')` is
   recorded for each press in test mode.
 
+
+## 9. Performance budgets
+
+Measured by `npm run perf` / `perf:full` / `perf:soak`; how, and how to renew the baseline: `docs/PERF.md`. All limits, with the
+reasons, are in `e2e/perf/budgets.ts`. These are the ones to design against:
+
+| What | Limit |
+|---|---|
+| First visit, everything / JavaScript (gzip) | 800 kB / 760 kB |
+| Heaviest island, decorated: draw calls / triangles | 260 / 400,000 |
+| Texture memory / largest texture side | 48 MB / 2048 px |
+| Script per frame, CPU 1× / 4× / 6× | 4 / 16.7 / 33.3 ms |
+| Standing still or behind a panel | about 30 frames a second |
+| Main-thread work to open quick-add or a menu / a panel / the slowest panel, CPU 4× | 100 / 150 / 300 ms |
+| Longest freeze while sailing, CPU 4× | 600 ms |
+| Autosave of a two-year save on the main thread, CPU 1× / 4× | 8 / 25 ms |
+| One finished task: data sent to the save worker / whole copies | 60 kB / 0 |
+| Standing still, or hidden: saves | 0 |
+| Hidden: timers that keep firing | 0 |
+| Kept per lap of all islands and panels: DOM nodes / listeners / geometries / heap | 25 / 15 / 1 / 400 kB |
+
+Counts fail a run; timings are judged only on a quiet machine (`PERF_TIMINGS=1`).
+
+## 10. Platform seam and save writes
+
+- **`src/core/platform.ts`** is the only place that may differ between browser, installed web app and a native shell
+  (docs/IOS.md). Use `playHaptic(kind, pattern)`, `exportTextFile`, `setAppBadge`, the notification functions,
+  `onAppPause(fn)` / `onAppResume(fn)`, never the browser API directly. Timers and loops stop in `onAppPause`.
+- **Stores replace state, they never change it in place.** The save system compares by identity and sends only what
+  changed to its worker (`save-delta.ts`, `save-writer.ts`). Dates, Maps and other class instances do not belong in a slice.
+- **A slice version goes up only when old code could not read the new data** (§6). Raising it for an optional field makes
+  every earlier release refuse the save, so a rollback strands the player.

@@ -37,7 +37,7 @@ export function confettiAt(x: number, y: number, amount?: number): void {
 export { CelebrationOverlay } from './celebration/CelebrationOverlay';
 export { WorldEffects } from './world/WorldEffects';
 export { triggerWorldBurst } from './world/fxRuntime';
-export { useCelebration, dismissCelebration } from './celebration/store';
+export { useCelebration, dismissCelebration, isBigCelebrationShowing } from './celebration/store';
 export { initJuice } from './init';
 
 /* Reward ladder (GDD §11.1): what other modules can hook into. */

@@ -79,6 +79,9 @@ export const REST_POSE: Pose = {
 
 export const POSE_KEYS = Object.keys(REST_POSE) as (keyof Pose)[];
 
+/** Everything the avatar can act out: the shared anims plus the player's own emotes. */
+export type AvatarMotion = AvatarAnim | 'dance' | 'clap' | 'bow';
+
 export interface AnimContext {
   /** Global time in seconds (for idle cycles). */
   time: number;
@@ -92,14 +95,17 @@ export interface AnimContext {
 }
 
 /** How long one-shot animations last; looping ones return Infinity. */
-export function animDuration(anim: AvatarAnim, intensity = 1): number {
+export function animDuration(anim: AvatarMotion, intensity = 1): number {
   if (anim === 'cheer') return intensity >= 2 ? 1.7 : 1.2;
   if (anim === 'wave') return 1.6;
+  if (anim === 'dance') return 4.8;
+  if (anim === 'clap') return 2;
+  if (anim === 'bow') return 1.7;
   return Infinity;
 }
 
 /** Locomotion phase speed in radians per second. */
-export function phaseSpeed(anim: AvatarAnim): number {
+export function phaseSpeed(anim: AvatarMotion): number {
   return anim === 'run' ? 14.5 : anim === 'walk' ? 10.5 : 0;
 }
 
@@ -139,7 +145,7 @@ function hop(t: number, start: number, len: number): number {
 }
 
 /** Write the target pose for `anim` into `out` (reuses the object to avoid per-frame allocation). */
-export function targetPose(anim: AvatarAnim, ctx: AnimContext, out: Pose): Pose {
+export function targetPose(anim: AvatarMotion, ctx: AnimContext, out: Pose): Pose {
   Object.assign(out, REST_POSE);
   const { time: t, animTime: a, phase } = ctx;
   switch (anim) {
@@ -260,6 +266,69 @@ export function targetPose(anim: AvatarAnim, ctx: AnimContext, out: Pose): Pose 
       out.squash = 1 + 0.012 * breath;
       out.headRoll = 0.08 * Math.sin(t * 0.5);
       out.headPitch = 0.05;
+      break;
+    }
+    case 'dance': {
+      // Side to side on the beat: hips lead, arms roll across, a small hop on every step.
+      idleInto(out, t, ctx.reduced);
+      const k = ctx.reduced ? 0.45 : 1;
+      const env = clamp01(a / 0.25) * (1 - clamp01((a - (animDuration('dance') - 0.35)) / 0.35));
+      const beat = a * 6.6;
+      const side = Math.sin(beat);
+      const step = Math.abs(Math.cos(beat));
+      out.sway = out.sway * (1 - env) + 0.03 * side * env;
+      out.hipRoll = out.hipRoll * (1 - env) - 0.14 * side * env * k;
+      out.twist = 0.3 * side * env * k;
+      out.rootY = 0.035 * step * env * k;
+      out.squash = 1 - 0.03 * (1 - step) * env * k;
+      out.headRoll = out.headRoll * (1 - env) + 0.16 * side * env * k;
+      out.armLZ = 0.16 + (0.5 + 0.75 * Math.max(0, side)) * env;
+      out.armRZ = -0.16 - (0.5 + 0.75 * Math.max(0, -side)) * env;
+      out.armLX = -0.5 * env;
+      out.armRX = -0.5 * env;
+      out.elbowL = -0.16 - 1.25 * env;
+      out.elbowR = -0.16 - 1.25 * env;
+      out.kneeL = out.kneeL * (1 - env) + 0.5 * Math.max(0, -side) * env;
+      out.kneeR = out.kneeR * (1 - env) + 0.5 * Math.max(0, side) * env;
+      out.legLX = out.legLX * (1 - env) - 0.28 * Math.max(0, -side) * env;
+      out.legRX = out.legRX * (1 - env) - 0.28 * Math.max(0, side) * env;
+      out.mouth = 0.75 * env;
+      out.squint = 0.8 * env;
+      out.flutter = 0.1 + 0.6 * env;
+      break;
+    }
+    case 'clap': {
+      idleInto(out, t, ctx.reduced);
+      const env = clamp01(a / 0.2) * (1 - clamp01((a - (animDuration('clap') - 0.3)) / 0.3));
+      const open = 0.5 + 0.5 * Math.cos(a * (ctx.reduced ? 10 : 19));
+      out.armLX = -0.95 * env;
+      out.armRX = -0.95 * env;
+      out.armLZ = 0.16 + (0.2 * open - 0.12) * env;
+      out.armRZ = -0.16 - (0.2 * open - 0.12) * env;
+      out.elbowL = -0.16 - 0.75 * env;
+      out.elbowR = -0.16 - 0.75 * env;
+      out.elbowIn = 0.06 + (0.75 - 0.45 * open) * env;
+      out.headRoll += 0.08 * Math.sin(a * 5) * env;
+      out.mouth = 0.8 * env;
+      out.squint = 0.7 * env;
+      break;
+    }
+    case 'bow': {
+      idleInto(out, t, ctx.reduced);
+      const dip = easeInOut(clamp01(a / 0.45)) * (1 - easeInOut(clamp01((a - 1.05) / 0.5)));
+      out.lean = 0.62 * dip;
+      out.headPitch = 0.3 * dip;
+      out.headYaw *= 1 - dip;
+      // One arm across the waist, the other held out behind.
+      out.armRX = -0.7 * dip;
+      out.elbowR = -0.16 - 1.3 * dip;
+      out.elbowIn = 0.06 + 0.85 * dip;
+      out.armLX = 0.75 * dip;
+      out.armLZ = 0.16 + 0.35 * dip;
+      out.kneeL = 0.22 * dip;
+      out.legLX = -0.12 * dip;
+      out.squint = 0.7 * dip;
+      out.mouth = 0.2 * dip;
       break;
     }
     case 'talk': {

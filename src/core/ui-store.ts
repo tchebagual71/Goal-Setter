@@ -28,6 +28,8 @@ interface UIStore {
   /** Decorate mode: world taps place items; HUD shows decorate toolbar. */
   decorating: boolean;
   toasts: Toast[];
+  /** Notices waiting for a better moment (see `setToastGate`), oldest first. */
+  heldToasts: Toast[];
   openPanel: (panel: PanelId, params?: PanelParams) => void;
   /** Close the current panel, returning to the one below it in the stack if any. */
   closePanel: () => void;
@@ -35,11 +37,38 @@ interface UIStore {
   setQuickAdd: (open: boolean) => void;
   setDecorating: (on: boolean) => void;
   toast: (t: Omit<Toast, 'id' | 'ttlMs'> & { ttlMs?: number }) => string;
+  /** Remove a toast, shown or held. */
   dismissToast: (id: string) => void;
+  /** Change a toast in place, shown or held (a shown one gets its full time again). False when it is gone. */
+  updateToast: (id: string, patch: Partial<Pick<Toast, 'text' | 'action'>>) => boolean;
+  /** Take a shown toast off the screen until `showToast`. */
+  holdToast: (id: string) => void;
+  /** Put a held toast on screen; its time starts now. */
+  showToast: (id: string) => void;
 }
 
 function syncBlocked(s: Pick<UIStore, 'panel' | 'quickAddOpen'>): void {
   inputState.blocked = s.panel !== null || s.quickAddOpen;
+}
+
+type ToastGate = (t: Toast) => boolean;
+let toastGate: ToastGate | null = null;
+/** The ui decides which new toasts wait in `heldToasts`; it must release them itself. No gate: all show at once. */
+export function setToastGate(gate: ToastGate | null): void {
+  toastGate = gate;
+}
+
+const toastTimers = new Map<string, ReturnType<typeof setTimeout>>();
+function stopToastTimer(id: string): void {
+  clearTimeout(toastTimers.get(id));
+  toastTimers.delete(id);
+}
+function startToastTimer(t: Toast): void {
+  stopToastTimer(t.id);
+  toastTimers.set(
+    t.id,
+    setTimeout(() => useUI.getState().dismissToast(t.id), t.ttlMs)
+  );
 }
 
 export const useUI = create<UIStore>((set, get) => ({
@@ -49,6 +78,7 @@ export const useUI = create<UIStore>((set, get) => ({
   quickAddOpen: false,
   decorating: false,
   toasts: [],
+  heldToasts: [],
   openPanel: (panel, params = {}) => {
     const cur = get();
     const stack = cur.panel && cur.panel !== panel ? [...cur.stack, { panel: cur.panel, params: cur.params }] : cur.stack;
@@ -80,9 +110,35 @@ export const useUI = create<UIStore>((set, get) => ({
   toast: (t) => {
     const id = uid('toast');
     const toast: Toast = { ttlMs: 3500, ...t, id };
+    if (toastGate?.(toast)) {
+      set((s) => ({ heldToasts: [...s.heldToasts, toast] }));
+      return id;
+    }
     set((s) => ({ toasts: [...s.toasts.slice(-3), toast] }));
-    setTimeout(() => get().dismissToast(id), toast.ttlMs);
+    startToastTimer(toast);
     return id;
   },
-  dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }))
+  dismissToast: (id) => {
+    stopToastTimer(id);
+    set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id), heldToasts: s.heldToasts.filter((t) => t.id !== id) }));
+  },
+  updateToast: (id, patch) => {
+    const change = (list: Toast[]) => list.map((t) => (t.id === id ? { ...t, ...patch } : t));
+    set((s) => ({ toasts: change(s.toasts), heldToasts: change(s.heldToasts) }));
+    const shown = get().toasts.find((t) => t.id === id);
+    if (shown) startToastTimer(shown);
+    return shown !== undefined || get().heldToasts.some((t) => t.id === id);
+  },
+  holdToast: (id) => {
+    const toast = get().toasts.find((t) => t.id === id);
+    if (!toast) return;
+    stopToastTimer(id);
+    set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id), heldToasts: [...s.heldToasts, toast] }));
+  },
+  showToast: (id) => {
+    const toast = get().heldToasts.find((t) => t.id === id);
+    if (!toast) return;
+    set((s) => ({ toasts: [...s.toasts.slice(-3), toast], heldToasts: s.heldToasts.filter((t) => t.id !== id) }));
+    startToastTimer(toast);
+  }
 }));

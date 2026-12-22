@@ -5,11 +5,12 @@ import type { CompletionRecord, DialogueContext, Goal, VillagerId } from '../cor
 import { bus } from '../core/events';
 import { getSettings } from '../core/settings';
 import { useUI } from '../core/ui-store';
+import { onPlayerEmote, type PlayerEmote } from '../avatar';
 import { confettiRain, sparkleAt } from '../juice';
 import { playerRuntime } from '../world';
 import { env, findVillager } from './env';
 import { fillLine, reactionContext } from './logic/lines';
-import { cheer, excite, nearestVillager, react, startPartyHops, useBubbles, useEmotes, villagerRuntime, villagersNear } from './reactions';
+import { cheer, excite, nearestVillager, react, startPartyHops, useBubbles, useEmotes, villagerRuntime, villagersNear, type ReactionKind } from './reactions';
 import { baseTokens, catchUpMilestones, handleCompleted, handleUncompleted, lineFor, offerFromNewVillager, useVillagers, type MilestoneGift } from './store';
 
 /** Distance within which a villager is considered "in view" for reactions. */
@@ -56,6 +57,19 @@ function reactToCompletion(record: CompletionRecord): void {
     .filter((other) => other !== id)
     .slice(0, 3)
     .forEach((other, i) => react(other, i % 2 === 0 ? 'wave' : 'laugh'));
+}
+
+/* ---------------- the player plays an emote ---------------- */
+
+/** How close a neighbour has to be to answer an emote, and how they answer it (sitting down is just sitting down). */
+const EMOTE_RADIUS = 6;
+const EMOTE_ANSWER: Partial<Record<PlayerEmote, ReactionKind>> = { wave: 'wave', cheer: 'cheer', dance: 'cheer', clap: 'laugh', bow: 'nod' };
+
+/** Neighbours close by answer the player's emote. Returns who did. */
+export function answerEmote(kind: PlayerEmote): VillagerId[] {
+  const answer = EMOTE_ANSWER[kind];
+  if (!answer || useVillagers.getState().talkingTo) return [];
+  return react('all', answer, { x: playerRuntime.x, z: playerRuntime.z, radius: EMOTE_RADIUS });
 }
 
 /* ---------------- a goal was built ---------------- */
@@ -171,6 +185,9 @@ export function initVillagers(): void {
     setTimeout(() => reactToCompletion(record), 60);
   });
 
+  // A beat later than the player, so it reads as an answer.
+  onPlayerEmote((kind) => setTimeout(() => answerEmote(kind), 450));
+
   bus.on('task:uncompleted', ({ record }) => handleUncompleted(record));
 
   // Goals are built by the player's own confirmation, so this arrives on its own (not with a task).
@@ -211,7 +228,7 @@ export function initVillagers(): void {
       villagerSays(fromVillagerId, 'gift', { item });
       react(fromVillagerId, 'gift');
     } else {
-      useUI.getState().toast({ text: `${def.name} sent you a gift: ${item}!`, tone: 'reward' });
+      useUI.getState().toast({ text: `${def.name} sent you a gift: ${item}!`, tone: 'reward', notice: true });
     }
   });
 

@@ -255,6 +255,7 @@ Milestones at 10/25/50/100 discovered grant special furniture (items, never curr
 matching tool the player collects a collectible for the catalog. No coins — collection only.
 
 **Landmarks:** built on the goal's island at the next free landmark slot; tap a landmark to see which goal built it.
+A new one rises from the ground up in a wash of sparkles. Each has a small life of its own: smoke, flags, turning sails, lit windows at night.
 
 ## 7. Villagers
 
@@ -300,6 +301,13 @@ kept on 28 February in other years.
 **Goal built:** when the player builds a finished goal, every villager in view hops with a little star
 emote right away; after the celebration the nearest one cheers by name of the goal and a second one admires
 the new landmark.
+
+**Little lives.** Left alone, villagers garden, fish, read, sit, stretch, admire the view or chat, by time of day and personality. They look
+at the player nearby and greet more warmly as the friendship grows. From 15, 60 and 150 lifetime stars, one, two, then three friends from
+other islands may drop by for the day.
+
+**The little friend.** After 5 finished tasks a sprite starts following the player. Six kinds come with best-ever numbers (tasks, longest
+streak, goals built), are chosen in the Friends tab and stay for good: a streak that ends takes nobody away. It can be asked to rest at home.
 
 **Reactions:** on every completion the nearest villager on the island hops, plays a happy emote, and shows a
 speech bubble line (`taskCompleted`, `bigTaskCompleted` for L, `streak`, `comboHigh`, `overdueCleared`...).
@@ -385,9 +393,16 @@ the map is inked in, coloured and alive. Everything below follows from "painted 
 **Shape language.**
 - *Cut paper layers.* Ground materials (sea bed, sand, grass, path, plaza, rock) meet at a crisp edge: a thin
   ink line, a soft shadow on the lower layer, a lit lip on the upper one. Never a blended gradient.
-- *Chart symbols as texture.* Flat colour carries the image; detail is drawn the way a cartographer would:
-  tick marks for grass, stipple for sand, strata lines on rock, ring lines on the plaza, depth bands and
-  contour lines in the sea, small wave glyphs on open water.
+- *The land is stacked paper.* Every island is four sheets of cut paper, stepping up in tone from the shore to
+  its crown, with contour lines where the sheets end. This is the signature: one screenshot, at any zoom, shows
+  contour layers, and their four colours say which island it is (`layers` in `world/atmosphere.ts`).
+- *The compass rose.* Every plaza carries one, with a graded chart border. It starts as an outline; each growth
+  level (§8.2) inks in another pair of points and the last one gilds it. North is always up the screen.
+- *Chart symbols as texture.* Flat colour carries the image; detail is drawn the way a cartographer would: a
+  dotted course down every path, tick marks for grass, stipple for sand, strata lines on rock, depth bands,
+  rhumb lines and small wave glyphs at sea.
+- *Engraved shade.* Shaded sides and cloud shadows are filled with fine parallel pen strokes, locked to the
+  world so they never swim, and gone before they would get too fine to draw. Never on characters.
 - *Stacked, rounded, top-heavy silhouettes.* Trees are stacks of flattened puffs or tiered skirts; palms bow
   and droop; nothing is a single primitive. Each island owns a silhouette nobody else has (see the table).
 - *Hard light, few steps.* Light falls in bands (shade, half-light, light, plus a low step for bounce), with
@@ -404,14 +419,14 @@ ink is the complement or neighbour of the island's main colour, so the palette s
 
 | Island | Main | Ink (shade) | Haze | In the air | Signature shapes |
 |---|---|---|---|---|---|
-| Sprout Cove (meadow) | fresh green | harbour blue | mint white | dandelion seeds | cloud trees, fruit trees, dandelion clocks |
-| Blossom Key (orchard) | blossom pink | plum | blush | petals | wind-shaped blossom trees, fallen petals |
-| Pebble Shoals (beach) | sand and aqua | teal | sea-glass | sea spray | bowing palms, striped parasols |
-| Mossy Hollow (forest) | deep green | blue-green | moss mist (thickest) | glowing spores | tiered firs, giant mushrooms, ferns |
-| Lantern Bay (harbour) | cream and navy | navy | pale blue | paper-lantern motes | cypress flames, lantern strings |
-| Frostberry Isle (snow) | white and ice | cobalt | frost | snow | snow-capped firs, snowmen |
-| Ember Mesa (mesa) | terracotta | wine | apricot | embers | hoodoos, cacti, strata |
-| Starfall Atoll (crystal) | lilac | indigo | lavender | rising stardust | star willows, crystals |
+| Sprout Cove (meadow) | fresh green, lime crown | harbour blue | mint white | dandelion seeds | cloud trees, fruit trees, dandelion clocks |
+| Blossom Key (orchard) | green shore, blossom-pink crown | plum | blush | petals | wind-shaped blossom trees, fallen petals |
+| Pebble Shoals (beach) | sand dunes to pale green | teal | sea-glass | sea spray | bowing palms, striped parasols |
+| Mossy Hollow (forest) | deep pine to moss | blue-green | moss mist (thickest) | glowing spores | tiered firs, giant mushrooms, ferns |
+| Lantern Bay (harbour) | sea-teal to straw | navy | pale blue | paper-lantern motes | cypress flames, lantern strings |
+| Frostberry Isle (snow) | ice blue to white | cobalt | frost | snow | snow-capped firs, snowmen |
+| Ember Mesa (mesa) | red clay to amber | wine | apricot | embers | hoodoos, cacti, strata |
+| Starfall Atoll (crystal) | violet to pale lilac | indigo | lavender | rising stardust | star willows, crystals |
 
 **Time of day.** One grade, four moods, all from real local time:
 - *Dawn:* long peach light, the thickest haze of the day, ink at its softest.
@@ -437,7 +452,7 @@ still). Anything that imitates another game's look.
 **How it is built** (so it stays cheap): the grade is a small patch applied to every toon material
 (`src/core/three/toon.ts`), driven by a handful of shared uniforms that `world/scene/Environment.tsx` eases
 once per frame from pure data (`world/atmosphere.ts`). The sea, the ground and the weather are one draw call
-each. The low quality tier keeps the ink and the banded light and drops the extras (cloud shadows, vignette,
+each. The low quality tier keeps the ink and the banded light and drops the extras (hatching, cloud shadows, vignette,
 mist, sea glyphs and glitter, ground ticks, halos, neighbour islands, most particles).
 
 ### 8.2 Growth: the island keeps score
@@ -446,6 +461,7 @@ Each island has a growth level, **Quiet → Sprouting → Budding → Blooming �
 stars earned since it was charted (6, 16, 32, 56 and 90 stars past its star cost). Growth is what the world
 gives back for real work, so it is always visible and never taken away:
 
+- **The compass rose** on the plaza is inked in, two points per level, and gilded when the island is Radiant.
 - **Star blooms** open in drifts along the paths the player walks: 16, 34, 54, 76, then 100. They sway by
   day and glow softly at night.
 - **Path lanterns** are lit along the way from the third level (2, 4, 6, 8), each with its pool and halo.
@@ -475,6 +491,8 @@ below them is everything not found yet with how to get it, and a tap tries it on
 
 **Animation.** Idle breathing with weight shifts, blinks and glances; the head leads into turns; walk and run with arm swing and bounce;
 cheer (on completion), wave (on talk), sit. Reduced motion keeps only the small movements.
+
+**Emotes.** Tap yourself (or press F) for a ring of six: sit, bow, wave, cheer, dance, clap. Neighbours close by answer. Just for fun: no rewards.
 
 ## 10. UI & HUD
 
@@ -569,7 +587,8 @@ shadow); keyboard focus (3 px ink ring, 2 px offset); disabled (50 %, no shadow)
 `aria-busy`, walking stitches, ignores presses). Selected chips are a wash + rim of their colour with ink text,
 never white text on a pastel.
 
-**Motion rules.** Only `transform` and `opacity` animate. List changes use FLIP (rows glide to their new place);
+**Motion rules.** Only `transform` and `opacity` animate (two small painted strokes excepted: the stamp's tick and
+the strike through a finished title). List changes use FLIP (rows glide to their new place);
 a checked row stamps, strikes through, then leaves while the list closes up; undo brings it back into place.
 Reduced motion (setting or system) keeps every state change and removes travel: fades instead of slides, no
 springs, no stamp rotation.
@@ -584,7 +603,8 @@ padded on all four sides including a landscape notch), a centred dialog from 760
 close**: it follows the finger after 6 px, closes past 30 % of the sheet's height (at most 180 px) or on a flick
 (≥ 0.6 px/ms after 28 px), and springs back otherwise. Close button, Escape and the scrim always do the same.
 With the keyboard up the sheet sits on the keyboard (`--kb-inset` from `visualViewport`; on iPhone the last
-measured keyboard height is applied at focus so the sheet does not jump when the keyboard animates in).
+measured keyboard height is applied at focus so the sheet does not jump when the keyboard animates in). With no
+text field focused nothing is measured, so opening a sheet never forces a layout.
 
 **Quest log.** Tasks start as high as possible: one row of search · sort · filter, the tabs, then the list.
 Category chips are folded behind the filter button (folding them away also clears the filter). On Today the
@@ -592,8 +612,9 @@ player's own tasks come first; bonus quests follow. Sections ("TODAY 4 · Tue, D
 no rush", done days) are kickers on a seam. Rows are white cards; the checkbox is the stamp. On touch a row
 **swipes right to finish, left to tomorrow** (commits past a third of the row, direction is decided once after
 12 px so vertical scrolling is never hijacked); a one-line hint introduces it once, and the checkbox and the
-"more" menu do the same things for everyone else. Reordering stays on the up/down buttons (accessible, robust
-with long lists), animated by FLIP. Long lists render 30 rows, then 60 more each time the end comes near, and
+"more" menu do the same things for everyone else. In the manual order (All tab, Smart sort) each row
+has a **grip**: drag it and the rows it passes step aside, the list scrolls at its edges, and FLIP settles the drop;
+the arrow keys on the grip and *Move up / Move down* in the row's menu (which stays open) do the same. Long lists render 30 rows, then 60 more each time the end comes near, and
 rows off screen are skipped by the browser (`content-visibility`), so 1,000 tasks open as fast as 10.
 
 **Quick add.** The field, then one-tap rails that scroll sideways: when (a date read from the words wins, then
@@ -605,11 +626,15 @@ so the keyboard stays up for the next task.
 the menu button and the level ring; then status tags (clock, streak, combo, home…) as small quiet paper.
 Only a tag that asks for a tap ("Claim!") is filled.
 
+**Notices keep out of the way.** News nobody asked for (a ready unlock, a new companion, a claimable quest) waits while
+a big celebration card has the screen and arrives after it. Undo, warnings and answers to a tap never wait. Several
+ready unlocks are one line: "3 new unlocks ready in the Star Tree".
+
 **Hooks for reward effects** (stable DOM contract; also in CONTRACTS §7): `[data-fx="coins|stars|level|streak"]`
 on the HUD counters (each with `data-value`, a `[data-fx-icon]` to land on and a `[data-fx-number]`),
 `[data-fx="task-check"][data-task-id]` on every check-off control (rows, Next up, onboarding), and
-`[data-fx="next-up"]` on the Next-up card. `src/ui` exports `hudCounterEl`, `hudCounterPoint`, `taskCheckEl`
-and `bumpHudCounter` for code that prefers functions.
+`[data-fx="next-up"]` on the Next-up card. `src/ui` exports `hudCounterEl` and
+`taskCheckEl` for code that prefers functions; bumping and aiming at counters belong to juice.
 
 ## 11. Juice
 
@@ -651,7 +676,9 @@ numbers below are standard intensity, full motion).
    burst from the spot that was pressed: ring, glow, confetti. The sound comes first and is never delayed.
 3. **Payout**: coins, stars and XP fly from that spot to their HUD counters. The counter holds the old
    number while pieces are in the air, climbs as each lands (a soft climbing tick, the glyph hops), and ends
-   on the exact total. The card counts silently: the pieces landing are the sound of being paid.
+   on the exact total. The card counts silently: the pieces landing are the sound of being paid. Where the toast
+   and the card hide the HUD (a phone with the quest log open) the pieces land on the card's own totals instead,
+   so the payoff is always seen.
 4. **Afterglow**: the avatar cheers, the nearest villager reacts, confetti and coins rise around the
    avatar in the world, and slow motes drift up across the island for a second or three.
 
@@ -692,6 +719,8 @@ sparkle and a line on the card. Nothing marks a day without tasks, a streak that
 - **Budget.** One canvas and one fixed pool of 360 particles for everything on screen (one sprite atlas,
   no allocation while running, no React commits per frame, the loop stops when the pool is empty); in the
   world, three instanced meshes that draw nothing when idle. A celebration asks for at most 300 pieces.
+  Effects run on real time, not frames: on a phone that only manages 4 fps they skip frames rather than slow
+  down, and a counter is never held longer than 4 s whatever happens to its pieces.
 
 ## 12. Tech
 

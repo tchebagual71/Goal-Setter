@@ -1,11 +1,13 @@
 /**
- * Small pictures of hair styles, builds and clothes, rendered from the real model. OWNER: avatar.
+ * Small pictures of hair styles, builds, clothes and furnishings, rendered from the real model. OWNER: avatar.
  * One hidden renderer draws them one at a time between frames and each picture is copied to its own 2D canvas, so a
  * whole grid costs a single WebGL context. Pictures are cached; the renderer is released when nothing needs it.
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import * as THREE from 'three';
-import type { AvatarLook, EquippedOutfit, ItemId, WearSlot } from '../core/types';
+import { mergedModel } from '../core/three/PrimitiveModel';
+import { toonGradient } from '../core/three/toon';
+import type { AvatarLook, EquippedOutfit, ItemId, ModelSpec, WearSlot } from '../core/types';
 import { getItem } from '../content';
 import { canUseWebGL } from './webgl';
 import { faceKey } from './face';
@@ -14,6 +16,11 @@ import { AvatarRig } from './rig';
 import { studioLights } from './studio';
 import { putOn, wearSlotOf, type Dyes } from './wear';
 import './thumbs.css';
+
+/** A picture of a primitive model (furniture, decor, landmarks) instead of a character. */
+export interface ModelThumbSpec {
+  model: ModelSpec;
+}
 
 export interface ThumbSpec {
   show: 'all' | 'head' | 'items';
@@ -32,7 +39,7 @@ const RELEASE_AFTER_MS = 20_000;
 const cache = new Map<string, HTMLCanvasElement>();
 interface Job {
   key: string;
-  spec: ThumbSpec;
+  spec: ThumbSpec | ModelThumbSpec;
   done: Set<(c: HTMLCanvasElement) => void>;
 }
 const jobs = new Map<string, Job>();
@@ -42,6 +49,10 @@ interface Studio {
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
   rig: AvatarRig;
+  /** Holds the one primitive model being photographed. */
+  prop: THREE.Group;
+  /** Own copy of the light ramp: a shared one would keep every closed studio alive through its listeners. */
+  gradient: THREE.Texture;
 }
 let studio: Studio | null = null;
 let broken = false;
@@ -59,7 +70,11 @@ function openStudio(): Studio | null {
     for (const l of studioLights()) scene.add(l);
     const rig = new AvatarRig({ stage: 'studio', faceRes: 256 });
     scene.add(rig.root);
-    studio = { gl, scene, camera: new THREE.PerspectiveCamera(20, 1, 0.05, 30), rig };
+    const prop = new THREE.Group();
+    const gradient = toonGradient().clone();
+    gradient.needsUpdate = true;
+    scene.add(prop);
+    studio = { gl, scene, camera: new THREE.PerspectiveCamera(20, 1, 0.05, 60), rig, prop, gradient };
   } catch {
     broken = true;
   }
@@ -69,6 +84,7 @@ function openStudio(): Studio | null {
 function closeStudio(): void {
   if (!studio || jobs.size) return;
   studio.rig.dispose();
+  studio.gradient.dispose();
   studio.gl.dispose();
   studio.gl.forceContextLoss();
   studio = null;
@@ -78,7 +94,67 @@ const box = new THREE.Box3();
 const size = new THREE.Vector3();
 const mid = new THREE.Vector3();
 
-function shoot(s: Studio, spec: ThumbSpec): HTMLCanvasElement | null {
+function copyPicture(s: Studio): HTMLCanvasElement {
+  s.gl.render(s.scene, s.camera);
+  const out = document.createElement('canvas');
+  out.width = PX;
+  out.height = PX;
+  out.getContext('2d')?.drawImage(s.gl.domElement, 0, 0);
+  return out;
+}
+
+const corner = new THREE.Vector3();
+
+/** The model from a little above and to the side, framed by its real outline as the camera sees it. */
+function shootModel(s: Studio, spec: ModelThumbSpec): HTMLCanvasElement | null {
+  // A copy of the spec: the merged geometry of a furnishing that is only looked at in a list is not worth keeping.
+  const mm = mergedModel({ ...spec.model });
+  if (!mm.batches.length) return null;
+  const { yaw, pitch } = modelView(mm.all);
+  mm.all.dispose();
+  const parts = mm.batches.map((b) => {
+    const mat = b.mat.clone();
+    mat.gradientMap = s.gradient;
+    return new THREE.Mesh(b.geo, mat);
+  });
+  s.prop.add(...parts);
+  s.prop.rotation.y = yaw;
+  s.prop.updateMatrixWorld(true);
+  s.rig.root.visible = false;
+  const cp = Math.cos(pitch);
+  const sp = Math.sin(pitch);
+  // Extents along the camera's right (x), up (cp·y − sp·z) and view (sp·y + cp·z) directions.
+  let x0 = Infinity, x1 = -Infinity, u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+  for (const m of parts) {
+    const p = m.geometry.getAttribute('position');
+    for (let i = 0; i < p.count; i += 3) {
+      corner.fromBufferAttribute(p, i).applyMatrix4(m.matrixWorld);
+      const u = cp * corner.y - sp * corner.z;
+      const v = sp * corner.y + cp * corner.z;
+      x0 = Math.min(x0, corner.x); x1 = Math.max(x1, corner.x);
+      u0 = Math.min(u0, u); u1 = Math.max(u1, u);
+      v0 = Math.min(v0, v); v1 = Math.max(v1, v);
+    }
+  }
+  const half = (Math.max(x1 - x0, u1 - u0, 0.1) / 2) * 1.1;
+  const d = half / Math.tan((s.camera.fov * Math.PI) / 360) + (v1 - v0) / 2;
+  const u = (u0 + u1) / 2;
+  const v = (v0 + v1) / 2;
+  mid.set((x0 + x1) / 2, cp * u + sp * v, cp * v - sp * u);
+  s.camera.position.set(mid.x, mid.y + sp * d, mid.z + cp * d);
+  s.camera.lookAt(mid);
+  const out = copyPicture(s);
+  s.prop.remove(...parts);
+  s.rig.root.visible = true;
+  for (const m of parts) {
+    m.geometry.dispose();
+    m.material.dispose();
+  }
+  return out;
+}
+
+function shoot(s: Studio, spec: ThumbSpec | ModelThumbSpec): HTMLCanvasElement | null {
+  if ('model' in spec) return shootModel(s, spec);
   s.rig.dress(spec.look, spec.equipped, spec.dyes ?? {}, spec.show);
   s.rig.root.rotation.y = spec.yaw;
   if (spec.show === 'head') {
@@ -102,44 +178,54 @@ function shoot(s: Studio, spec: ThumbSpec): HTMLCanvasElement | null {
   const d = half / Math.tan((s.camera.fov * Math.PI) / 360) + 0.15;
   s.camera.position.set(mid.x, mid.y + d * 0.17, mid.z + d);
   s.camera.lookAt(mid);
-  s.gl.render(s.scene, s.camera);
-  const out = document.createElement('canvas');
-  out.width = PX;
-  out.height = PX;
-  out.getContext('2d')?.drawImage(s.gl.domElement, 0, 0);
-  return out;
+  return copyPicture(s);
 }
 
+/** Building one picture can take tens of milliseconds, so there is never more than one between two frames. */
 function tick(): void {
   ticking = false;
+  const wasOpen = studio !== null;
   const s = openStudio();
-  const t0 = performance.now();
-  // A few per frame at most, so scrolling and the big preview stay smooth.
-  while (s && jobs.size && performance.now() - t0 < 7) {
-    const job = jobs.values().next().value as Job;
-    jobs.delete(job.key);
-    if (job.done.size === 0) continue;
-    const pic = shoot(s, job.spec);
-    if (!pic) continue;
-    cache.set(job.key, pic);
-    if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value as string);
-    job.done.forEach((f) => f(pic));
-  }
   if (!s) jobs.clear();
+  else if (!wasOpen && jobs.size) {
+    // Setting up the studio is a frame's work by itself.
+    schedule();
+    return;
+  }
+  // Skip what scrolled away or was closed before its turn.
+  for (const job of jobs.values()) {
+    if (job.done.size) break;
+    jobs.delete(job.key);
+  }
+  const job = jobs.values().next().value;
+  if (s && job) {
+    jobs.delete(job.key);
+    const pic = shoot(s, job.spec);
+    if (pic) {
+      cache.set(job.key, pic);
+      if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value as string);
+      job.done.forEach((f) => f(pic));
+    }
+  }
   if (jobs.size) schedule();
   else {
     if (releaseTimer) clearTimeout(releaseTimer);
     releaseTimer = setTimeout(closeStudio, RELEASE_AFTER_MS);
   }
 }
+
+/** Run when the page has a moment to spare; the timeout keeps pictures coming while the world is busy drawing. */
 function schedule(): void {
   if (ticking) return;
   ticking = true;
-  requestAnimationFrame(tick);
+  requestAnimationFrame(() => {
+    if (typeof requestIdleCallback === 'function') requestIdleCallback(tick, { timeout: 120 });
+    else setTimeout(tick, 0);
+  });
 }
 
 /** Ask for a picture; returns a cancel function. */
-function request(key: string, spec: ThumbSpec, done: (c: HTMLCanvasElement) => void): () => void {
+function request(key: string, spec: ThumbSpec | ModelThumbSpec, done: (c: HTMLCanvasElement) => void): () => void {
   const hit = cache.get(key);
   if (hit) {
     // Keep recently used pictures at the end of the cache.
@@ -158,7 +244,7 @@ function request(key: string, spec: ThumbSpec, done: (c: HTMLCanvasElement) => v
 }
 
 /** Picture of a spec, drawn once it scrolls into view; `fallback` shows until then and without WebGL. */
-export function Thumb({ spec, id, size: css = 64, fallback = null }: { spec: ThumbSpec; id: string; size?: number; fallback?: ReactNode }) {
+export function Thumb({ spec, id, size: css = 64, fallback = null }: { spec: ThumbSpec | ModelThumbSpec; id: string; size?: number; fallback?: ReactNode }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const holder = useRef<HTMLSpanElement>(null);
   const [seen, setSeen] = useState(false);
@@ -226,6 +312,29 @@ export function ItemThumb({ itemId, dyes, size: css, fallback }: { itemId: ItemI
       spec={{ show: 'items', look: DEFAULT_LOOK, equipped: putOn(EMPTY_OUTFIT, slot, itemId), dyes: d ? { [itemId]: d } : undefined, yaw: ITEM_YAW[slot] ?? 0.4 }}
     />
   );
+}
+
+let modelIds = 0;
+const modelKeys = new WeakMap<ModelSpec, string>();
+
+/** A piece of furniture, a plant, a landmark: the model that stands in the world, from a friendly angle. */
+export function ModelThumb({ model, size: css, fallback }: { model: ModelSpec; size?: number; fallback?: ReactNode }) {
+  let key = modelKeys.get(model);
+  if (!key) {
+    key = `m|${++modelIds}`;
+    modelKeys.set(model, key);
+  }
+  return <Thumb id={key} size={css} fallback={fallback} spec={{ model }} />;
+}
+
+/** Flat pieces are seen from well above, wall pieces almost straight on, everything else from the side a little. */
+function modelView(g: THREE.BufferGeometry): { yaw: number; pitch: number } {
+  if (!g.boundingBox) g.computeBoundingBox();
+  const b = g.boundingBox;
+  if (!b) return { yaw: -0.5, pitch: 0.35 };
+  if (b.max.y <= 0.12) return { yaw: -0.35, pitch: 0.95 };
+  if (b.min.y < -0.05) return { yaw: -0.3, pitch: 0.12 };
+  return { yaw: -0.5, pitch: 0.35 };
 }
 
 /** For tests. */

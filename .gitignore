@@ -6,3 +6,5 @@ test-results
 playwright-report
 .DS_Store
 perf-results
+/bundle-report.json
+/bundle-report.md

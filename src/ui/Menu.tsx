@@ -9,13 +9,14 @@ import { CatalogPanel, InventoryPanel, ShopPanel, StarTreePanel, availableUnlock
 import { useQuests } from '../quests';
 import { SeasonsPanel, seasonsBadgeCount, useSeasons } from '../seasons';
 import { VillagerQuestsPanel, claimableQuestCount, useVillagers } from '../villagers';
-import { GoalsPanel } from './Goals';
 import { Icon, type IconName } from './icons';
 import { QuestLogPanel } from './QuestLog';
 import { useUILocal } from './store';
 import { TaskEditorPanel } from './TaskEditor';
 
-// Code-split (prefetched when idle); the quest log, task editor and goals stay in the main bundle.
+// Code-split (prefetched when idle); the quest log and the task editor stay in the main bundle: adding or finishing
+// a task never waits for a download.
+const GoalsPanel = lazyComponent(() => import('./Goals').then((m) => m.GoalsPanel));
 const TravelPanel = lazyComponent(() => import('./Travel').then((m) => m.TravelPanel));
 const SettingsPanel = lazyComponent(() => import('./Settings').then((m) => m.SettingsPanel));
 const StatsPanel = lazyComponent(() => import('./Stats').then((m) => m.StatsPanel));

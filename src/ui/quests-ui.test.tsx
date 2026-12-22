@@ -403,11 +403,11 @@ describe('quest log: search and sort', () => {
     const sel = screen.getByTestId('questlog-sort') as HTMLSelectElement;
     expect(sel.value).toBe('smart');
     expect(rows()).toEqual(['Small soon', 'Medium soon', 'Small undated', 'Big late']);
-    expect(screen.getByRole('button', { name: `Move “${a.title}” up` })).toBeTruthy();
+    expect(screen.getByRole('button', { name: new RegExp(`Reorder “${a.title}”`) })).toBeTruthy();
 
     fireEvent.change(sel, { target: { value: 'due' } });
     expect(rows()).toEqual(['Medium soon', 'Small soon', 'Big late', 'Small undated']);
-    expect(screen.queryByRole('button', { name: `Move “${a.title}” up` })).toBeNull();
+    expect(screen.queryByRole('button', { name: new RegExp(`Reorder “${a.title}”`) })).toBeNull();
     expect(useUIPrefs.getState().questLogSort).toBe('due');
     fireEvent.change(sel, { target: { value: 'size' } });
     expect(rows()).toEqual(['Small soon', 'Small undated', 'Medium soon', 'Big late']);

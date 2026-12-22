@@ -1,7 +1,7 @@
 /** Wardrobe sets themed on the eight islands. Every piece unlocks with (or just after) its island. OWNER: content agent. */
 import {
   ball, belt, bloom, body, box, brim, buttons, collar, cone, dome, drape, facing, FEET, FLAT, foot, gem, HAND, hips, jacket, leaf, legs, onStick, orb,
-  pill, ring, shaft, skirt, sleeve, sole, sparkle, stick, strap, tube, type WardrobeSetDef
+  pill, ring, shaft, skirt, sleeve, sole, sparkle, stick, strap, headStrap, tube, type WardrobeSetDef
 } from './wardrobe-model';
 
 const Q = Math.PI / 2;
@@ -185,7 +185,7 @@ const PEBBLE: WardrobeSetDef = {
       model: {
         dye: { main: 'Frame', accent: 'Strap' },
         parts: [ring(0.057, 0.014, 'main', [0.09, -0.015, 0.25], { at: 'head', r: [0, 0.34, 0], s: [1.08, 0.92, 1.2], sym: true }), tube(0.055, 0.055, 0.02, 'glass', [0.091, -0.015, 0.246], { at: 'head', r: [Q, 0, -0.34], s: [1.08, 1, 0.9], sym: true }, 14),
-          box(0.05, 0.022, 0.02, 'main', [0, -0.01, 0.262], { at: 'head' }), tube(0.283, 0.283, 0.028, 'accent', [0, -0.012, -0.032], { at: 'head' }, 24)]
+          box(0.05, 0.022, 0.02, 'main', [0, -0.01, 0.262], { at: 'head' }), headStrap('accent', -0.012)]
       }
     },
     {

@@ -21,18 +21,35 @@ export interface Atmosphere {
   mood: MoodKind;
   /** Colour of the island's night lights (lanterns, windows), so each island glows in its own key. */
   glow: string;
+  /**
+   * The land itself: four sheets of cut paper stacked from the shore inward (contour layers, like the height
+   * tints of a chart). The most visible thing that says which island this is.
+   */
+  layers: readonly [string, string, string, string];
 }
 
 export const ATMOSPHERES: Record<Biome, Atmosphere> = {
-  meadow: { ink: '#2f5f8f', haze: '#dff3ee', mist: 0.06, cloud: 0.55, mood: 'seeds', glow: '#ffcf7a' },
-  orchard: { ink: '#8a3f7c', haze: '#ffe9ef', mist: 0.05, cloud: 0.45, mood: 'petals', glow: '#ffc48f' },
-  beach: { ink: '#1f6f86', haze: '#e6f8fb', mist: 0.02, cloud: 0.35, mood: 'spray', glow: '#ffd08a' },
-  forest: { ink: '#23506b', haze: '#d2ead8', mist: 0.42, cloud: 0.7, mood: 'spores', glow: '#ffb86b' },
-  harbor: { ink: '#2b3f8c', haze: '#e3eefb', mist: 0.08, cloud: 0.45, mood: 'lanterns', glow: '#ffb45c' },
-  snow: { ink: '#4a64b8', haze: '#eef4ff', mist: 0.22, cloud: 0.4, mood: 'snow', glow: '#ffd9a0' },
-  mesa: { ink: '#8c3a5a', haze: '#ffe3c9', mist: 0.03, cloud: 0.3, mood: 'embers', glow: '#ff9f5a' },
-  crystal: { ink: '#4b3aa8', haze: '#e9e1ff', mist: 0.16, cloud: 0.35, mood: 'stardust', glow: '#bfa8ff' }
+  meadow: { ink: '#2f5f8f', haze: '#dff3ee', mist: 0.06, cloud: 0.55, mood: 'seeds', glow: '#ffcf7a', layers: ['#5cb868', '#77c862', '#94d463', '#b3dd6c'] },
+  orchard: { ink: '#8a3f7c', haze: '#ffe9ef', mist: 0.05, cloud: 0.45, mood: 'petals', glow: '#ffc48f', layers: ['#86cc7a', '#b4d88a', '#f2c6cf', '#f7b0c6'] },
+  beach: { ink: '#1f6f86', haze: '#e6f8fb', mist: 0.02, cloud: 0.35, mood: 'spray', glow: '#ffd08a', layers: ['#f1dba2', '#dcdc98', '#b6d98b', '#94cf88'] },
+  forest: { ink: '#23506b', haze: '#d2ead8', mist: 0.42, cloud: 0.7, mood: 'spores', glow: '#ffb86b', layers: ['#2f7d5f', '#3d905b', '#54a15a', '#76b05c'] },
+  harbor: { ink: '#2b3f8c', haze: '#e3eefb', mist: 0.08, cloud: 0.45, mood: 'lanterns', glow: '#ffb45c', layers: ['#559f94', '#6cb291', '#8cc28c', '#b7cf90'] },
+  snow: { ink: '#4a64b8', haze: '#eef4ff', mist: 0.22, cloud: 0.4, mood: 'snow', glow: '#ffd9a0', layers: ['#c3d7f4', '#d6e5fa', '#e8f1fd', '#fbfdff'] },
+  mesa: { ink: '#8c3a5a', haze: '#ffe3c9', mist: 0.03, cloud: 0.3, mood: 'embers', glow: '#ff9f5a', layers: ['#c25d42', '#d97a49', '#e99855', '#f2b768'] },
+  crystal: { ink: '#4b3aa8', haze: '#e9e1ff', mist: 0.16, cloud: 0.35, mood: 'stardust', glow: '#bfa8ff', layers: ['#786bcb', '#9282dc', '#ad98e8', '#cbb0f0'] }
 };
+
+/** Inland distance (metres from the sand line) where the second, third and fourth paper layer begin. */
+export const LAYER_EDGES: readonly [number, number, number] = [2.6, 6, 10.5];
+
+/** Winter's own sheets, blue in the hollows and white on top. */
+const SNOW_PAPER = ['#c9d9ef', '#dbe7f6', '#eaf2fb', '#fafcff'];
+
+/** The island's four land layers; under winter snow they pale but keep their steps, so the contours still read. */
+export function landLayers(biome: Biome, snowy: boolean): string[] {
+  const winter = snowy && biome !== 'snow';
+  return ATMOSPHERES[biome].layers.map((c, i) => (winter ? lerpHex(c, SNOW_PAPER[i], 0.72) : c));
+}
 
 /* ---------------- colour helpers (sRGB hex → linear) ---------------- */
 
@@ -77,6 +94,8 @@ export interface Grade {
   mist: number;
   cloud: number;
   vignette: number;
+  /** Engraver's hatching inside the shade (0 on the low tier and indoors). */
+  hatch: number;
 }
 
 /** Inks of the hour: what the island's own ink is pulled toward at dawn, dusk and night. */
@@ -121,7 +140,8 @@ export function gradeFor(atmo: Atmosphere, light: LightingState, opts: { dusk?: 
       haze: 0,
       mist: 0,
       cloud: 0,
-      vignette: 0.5 * detail
+      vignette: 0.5 * detail,
+      hatch: 0
     };
   }
   return {
@@ -134,7 +154,8 @@ export function gradeFor(atmo: Atmosphere, light: LightingState, opts: { dusk?: 
     haze: (0.3 + tw * 0.2 + deep * 0.12) * (0.4 + 0.6 * detail),
     mist: (atmo.mist + tw * 0.2 + deep * 0.06) * detail,
     cloud: atmo.cloud * (1 - deep * 0.55) * detail,
-    vignette: (0.34 + deep * 0.22) * detail
+    vignette: (0.34 + deep * 0.22) * detail,
+    hatch: (0.2 - deep * 0.06) * detail
   };
 }
 

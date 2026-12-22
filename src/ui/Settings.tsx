@@ -18,6 +18,7 @@ import type { Settings } from '../core/types';
 import { Button, Panel } from '../core/ui/kit';
 import { StorageNotice } from '../core/ui/StorageNotice';
 import { useUI } from '../core/ui-store';
+import { CelebrationIntensityControl } from '../juice';
 import { noteExported, useComfort } from './comfort';
 import { Icon } from './icons';
 import { checkMorning, syncBadge } from './reminders';
@@ -294,6 +295,11 @@ export function SettingsPanel() {
           </div>
         ))}
       </Section>
+
+      {/* Brings its own heading (a fieldset legend, set in the section-title style). */}
+      <section className="st-section">
+        <CelebrationIntensityControl />
+      </section>
 
       <Section title="Controls">
         <div className="st-row">

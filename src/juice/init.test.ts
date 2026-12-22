@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { bus } from '../core/events';
 import type { CompletionRecord, Task } from '../core/types';
 import { resetCelebrations, useCelebration } from './celebration/store';
@@ -21,6 +21,7 @@ const record = {
 } as CompletionRecord;
 
 afterEach(() => {
+  vi.restoreAllMocks();
   __resetJuiceForTests();
   resetCelebrations();
   __resetStageForTests();
@@ -74,13 +75,20 @@ describe('initJuice', () => {
     expect(card.moments.map((m) => m.kind)).toEqual(['firstToday']);
   });
 
-  it('undo reverses a celebration exactly: card, particles, payout and the counter', async () => {
+  // Each piece's flight time is random (±8 %). The extremes are pinned, and the undo comes at a moment defined by the
+  // effects themselves (some pieces have landed, some are in the air), never at a fixed time that a slow draw misses.
+  it.each([
+    ['fastest flights', 0],
+    ['slowest flights', 0.999],
+    ['random flights', null]
+  ])('undo reverses a celebration exactly: card, particles, payout and the counter (%s)', async (_, roll) => {
+    if (roll !== null) vi.spyOn(Math, 'random').mockReturnValue(roll);
     initJuice();
     registerHudCounter('coins', hudPill('hud-coins', 10), 100);
     bus.emit('task:completed', { task: { id: 't1' } as Task, record });
     setHudCounterValue('coins', 150);
     await Promise.resolve();
-    for (let t = 0; t < 0.9; t += 1 / 30) __stepStageForTests(1 / 30);
+    for (let t = 0; t < 2 && hudCounterShown('coins') === 100; t += 1 / 30) __stepStageForTests(1 / 30);
     const mid = hudCounterShown('coins') ?? 0;
     expect(mid).toBeGreaterThan(100);
     expect(mid).toBeLessThan(150);

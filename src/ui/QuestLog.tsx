@@ -1,6 +1,7 @@
 /** The Quest Log panel: your real to-do list, organized into tabs. */
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { bus } from '../core/events';
+import { lazyComponent } from '../core/lazy';
 import { relativeDayLabel } from '../core/time';
 import { TASK_CATEGORIES, type CompletionRecord, type Task } from '../core/types';
 import { Button, CoinIcon, Panel, StarIcon, Tabs } from '../core/ui/kit';
@@ -27,13 +28,14 @@ import {
   type TaskSort
 } from '../quests';
 import { BonusQuestSummary } from '../villagers';
-import { GoalsView } from './Goals';
 import { CATEGORY_LABEL, pluralize, useToday } from './hooks';
 import { formatExact } from './hudFormat';
 import { CATEGORY_ICON, Icon } from './icons';
 import { animate, SPRING_SOFT, useFlip, useIncrementalList } from './motion';
 import { typingHandlers, useUILocal, useUIPrefs, type CategoryFilter, type QuestLogTab } from './store';
 import { TaskRow } from './TaskRow';
+
+const GoalsView = lazyComponent(() => import('./Goals').then((m) => m.GoalsView));
 
 const TAB_LABEL: Record<QuestLogTab, string> = { today: 'Today', anytime: 'Anytime', upcoming: 'Upcoming', all: 'All', goals: 'Goals', done: 'Done' };
 
@@ -201,7 +203,7 @@ export function QuestLogPanel() {
               type="search"
               data-testid="questlog-search"
               className="ti-input ql-search__input"
-              placeholder="Search quests"
+              placeholder="Search"
               value={searchText}
               maxLength={SEARCH_MAX}
               autoComplete="off"

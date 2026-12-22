@@ -5,7 +5,7 @@ import { useUI } from '../core/ui-store';
 import { useWorld } from '../world';
 import { itemById } from './content-source';
 import { ghostMount, useDecor } from './decor-store';
-import { HOME_DOOR_STYLES, HOME_EXTERIOR_READY, HOME_FLOORS, HOME_ROOF_STYLES, HOME_WALLS, type HomeColorStyle } from './home';
+import { HOME_DOOR_STYLES, HOME_FLOORS, HOME_ROOF_STYLES, HOME_WALLS, type HomeColorStyle } from './home';
 import { ItemIcon } from './ItemIcon';
 import { surfaceAt, useProgress } from './store';
 import { pieceInfo } from './mount';
@@ -81,12 +81,8 @@ function HomeStylePicker() {
           />
         ))}
       </div>
-      {HOME_EXTERIOR_READY && (
-        <>
-          <ExteriorRow label="Roof" styles={HOME_ROOF_STYLES} value={roof} onPick={(i) => setHomeStyle({ roof: i })} />
-          <ExteriorRow label="Door" styles={HOME_DOOR_STYLES} value={door} onPick={(i) => setHomeStyle({ door: i })} />
-        </>
-      )}
+      <ExteriorRow label="Roof" styles={HOME_ROOF_STYLES} value={roof} onPick={(i) => setHomeStyle({ roof: i })} />
+      <ExteriorRow label="Door" styles={HOME_DOOR_STYLES} value={door} onPick={(i) => setHomeStyle({ door: i })} />
     </div>
   );
 }

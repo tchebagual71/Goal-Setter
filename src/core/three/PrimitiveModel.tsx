@@ -9,7 +9,12 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { ModelSpec, Primitive } from '../types';
 import { toonMaterial } from './toon';
 
+/**
+ * Source shapes, only ever copied into merged models and never drawn themselves (so nothing to dispose on the GPU).
+ * Most sizes are used by one model: emptied when full, rather than keeping every shape of the catalogue for good.
+ */
 const geoCache = new Map<string, THREE.BufferGeometry>();
+const GEO_CACHE_MAX = 256;
 
 export function primitiveGeometry(p: Primitive): THREE.BufferGeometry {
   const key = `${p.shape}:${p.size.join(',')}`;
@@ -49,6 +54,7 @@ export function primitiveGeometry(p: Primitive): THREE.BufferGeometry {
     default:
       g = new THREE.BoxGeometry(1, 1, 1);
   }
+  if (geoCache.size >= GEO_CACHE_MAX) geoCache.clear();
   geoCache.set(key, g);
   return g;
 }

@@ -9,15 +9,25 @@
  *  - when the HUD adopts `useHudCounter` (fx/hudCounter.ts): juice also writes the number, so it stays at
  *    the old value while the pieces are in the air and climbs as they land.
  *
+ * Where a piece lands is always somewhere the player can see. On a phone with a panel open, the Undo toast and
+ * the celebration card lie over the HUD; the pieces then land on the totals of the card instead (which count
+ * up at the same time), and the hidden HUD counter still ends on the exact number.
+ *
  * Undo: `reversePayout` stops a payout in flight, lets the counters fall back and sends a few faint pieces
  * drifting back out of the HUD. No sound of its own, no confetti: quiet, exact, never a punishment.
  */
 import { getSettings } from '../../core/settings';
 import { playSting } from '../audio/stings';
 import { flyerCount } from '../ladder/ladder';
-import { cancelTag, flyerTo, ghostsFrom, glowAt, setArrivalHandler, sparkleAt, SLOT_COINS, SLOT_STARS, SLOT_XP, type Slot } from './stage';
+import { cancelTag, flyerTo, ghostsFrom, glowAt, moveWaitingFlyers, openCardWindow, retargetFlyers, setArrivalHandler, sparkleAt, SLOT_COINS, SLOT_STARS, SLOT_XP, type Slot } from './stage';
 
 const SELECTORS = ['[data-testid="hud-coins"]', '[data-testid="hud-stars"]', '[data-testid="hud-level"]'] as const;
+/** The same three amounts on the celebration card. */
+const CARD_SELECTORS = ['.cel-root .cel-total--coin svg', '.cel-root .cel-total--star svg', '.cel-root .cel-total--xp .cel-xp-badge'] as const;
+/** When a payout checks what lies over the HUD: once the card and toast are up, and again once they have settled. */
+const COVER_CHECKS_MS = [130, 430] as const;
+/** Pieces that have not landed after this long never will (no canvas, a stalled tab): the counters stop waiting. */
+export const PAYOUT_GIVE_UP_MS = 4000;
 const SLOT_NAMES = ['coins', 'stars', 'xp'] as const;
 export type CounterKind = 'coins' | 'stars';
 
@@ -26,6 +36,9 @@ interface Payout {
   amounts: [number, number, number];
   flyers: [number, number, number];
   arrived: [number, number, number];
+  /** The card's icon each slot lands on while the HUD is covered (null: it lands on the HUD). */
+  onCard: [HTMLElement | null, HTMLElement | null, HTMLElement | null];
+  from: PayoutRequest['from'];
 }
 
 interface Counter {
@@ -95,9 +108,51 @@ function locate(slot: number): boolean {
   return (targetOk[slot] = true);
 }
 
-function bump(slot: number, dip: boolean): void {
+function inside(el: Element | null, px: number, py: number): boolean {
+  if (!el) return false;
+  const r = el.getBoundingClientRect();
+  return r.width > 0 && r.height > 0 && px >= r.left && px <= r.right && py >= r.top && py <= r.bottom;
+}
+
+/** True when the toast stack or a celebration card lies over the (located) HUD counter. */
+function covered(slot: number): boolean {
+  const stack = document.querySelector('.ui-toasts');
+  if (stack && stack.childElementCount > 0 && inside(stack, targetX[slot], targetY[slot])) return true;
+  return inside(document.querySelector('.cel-root .cel-card'), targetX[slot], targetY[slot]);
+}
+
+/** Point the scratch target of a slot at the card's own total when the HUD is covered. Returns that element. */
+function redirect(slot: number): HTMLElement | null {
+  if (!targetOk[slot] || !covered(slot)) return null;
+  const el = document.querySelector<HTMLElement>(CARD_SELECTORS[slot]);
+  const r = el?.getBoundingClientRect();
+  if (!el || !r || r.width === 0) return null;
+  targetX[slot] = r.left + r.width / 2;
+  targetY[slot] = r.top + r.height / 2;
+  return el;
+}
+
+/** Look again at what a running payout flies to. */
+function checkCover(tagId: number): void {
+  const p = payouts.get(tagId);
+  if (!p) return;
+  const from = p.from?.();
+  if (from) moveWaitingFlyers(tagId, from.x, from.y);
+  let onCard = false;
+  for (let slot = 0; slot < 3; slot++) {
+    if (p.flyers[slot] === 0 || p.arrived[slot] >= p.flyers[slot] || !locate(slot)) continue;
+    p.onCard[slot] = redirect(slot);
+    retargetFlyers(tagId, slot as Slot, targetX[slot], targetY[slot]);
+    if (p.onCard[slot]) onCard = true;
+  }
+  if (!onCard) return;
+  const r = document.querySelector('.cel-root .cel-card')?.getBoundingClientRect();
+  if (r && r.width > 0) openCardWindow(r.left, r.top, r.width, r.height);
+}
+
+function bump(slot: number, dip: boolean, onCard: HTMLElement | null = null): void {
   // the glyph hops when the HUD marks one; otherwise the whole pill does
-  const el = icons[slot] ?? targets[slot];
+  const el = onCard ?? icons[slot] ?? targets[slot];
   if (!el || !el.isConnected || typeof el.animate !== 'function') return;
   if (getSettings().reducedMotion) return;
   const now = clock();
@@ -170,6 +225,9 @@ function render(slot: number): void {
   if (!c) return;
   const held = pending(slot);
   if (held > 0) {
+    // Already counting past what these pieces hold back (their card waited behind another one, and the reward was
+    // counted meanwhile): let it finish rather than freeze just short of the total.
+    if (c.raf && c.shown > c.value - held) return;
     stopCount(c);
     // never count backwards while pieces are landing
     write(c, Math.max(Math.min(c.shown, c.value), c.value - held));
@@ -228,7 +286,7 @@ function onArrive(slot: Slot, tagId: number, atX: number, atY: number): void {
     lastTick[slot] = now;
     playSting(slot === SLOT_COINS ? 'coinTick' : slot === SLOT_STARS ? 'starTick' : 'xpTick', { step: index, volume: slot === SLOT_COINS ? 0.7 : 0.75 });
   }
-  bump(slot, false);
+  bump(slot, false, p.onCard[slot]);
   render(slot);
   if (p.arrived[slot] >= p.flyers[slot] && slot !== SLOT_XP) sparkleAt(atX, atY - 4, 2);
   if (p.arrived[0] >= p.flyers[0] && p.arrived[1] >= p.flyers[1] && p.arrived[2] >= p.flyers[2]) {
@@ -248,6 +306,8 @@ export interface PayoutRequest {
   xp: number;
   /** Most pieces per counter (Layers.flyers). 0 = nothing flies; the counters tick up gently instead. */
   maxFlyers: number;
+  /** Where the pieces leave from, asked again once the card they come out of is on screen. */
+  from?: () => { x: number; y: number };
   /** Seconds in the air (Layers.flight). */
   flight: number;
   /** Seconds before the first piece leaves (after the impact beat). */
@@ -277,12 +337,26 @@ export function startPayout(req: PayoutRequest): number {
     // Calm version: no flight. A slow glow where the reward lands, one soft tick each, and the count-up.
     for (let slot = 0; slot < 2; slot++) {
       if (amounts[slot] <= 0 || !locate(slot)) continue;
-      glowAt(targetX[slot], targetY[slot], { radius: 34, alpha: 0.3, life: 1.1, delay: slot * 0.36 });
       playSting(slot === SLOT_COINS ? 'coinTick' : 'starTick', { step: 0, volume: 0.6, delay: 0.12 + slot * 0.2 });
+    }
+    // (the glows wait for the impact's own glow to pass the flash guard, and for the card to be up)
+    for (let slot = 0; slot < 2; slot++) {
+      if (amounts[slot] <= 0) continue;
+      setTimeout(() => {
+        if (typeof document === 'undefined' || (req.recordId && tagByRecord.get(req.recordId) !== tagId) || !locate(slot)) return;
+        redirect(slot);
+        glowAt(targetX[slot], targetY[slot], { radius: 34, alpha: 0.3, life: 1.1, tag: tagId });
+      }, 380 + slot * 380);
     }
   }
   if (flyers[0] + flyers[1] + flyers[2] > 0) {
-    payouts.set(tagId, { tag: tagId, amounts, flyers, arrived: [0, 0, 0] });
+    payouts.set(tagId, { tag: tagId, amounts, flyers, arrived: [0, 0, 0], onCard: [null, null, null], from: req.from });
+    for (const ms of COVER_CHECKS_MS) setTimeout(checkCover, ms, tagId);
+    setTimeout(() => {
+      if (!payouts.delete(tagId)) return;
+      render(SLOT_COINS);
+      render(SLOT_STARS);
+    }, PAYOUT_GIVE_UP_MS + (delay + req.flight) * 1000);
     render(SLOT_COINS);
     render(SLOT_STARS);
   }
@@ -308,7 +382,7 @@ export function reversePayout(recordId: string, reward: { coins: number; stars: 
     const amount = slot === SLOT_COINS ? reward.coins : reward.stars;
     if (amount <= 0 || !locate(slot)) continue;
     bump(slot, true);
-    if (!reduced) ghostsFrom(slot as Slot, targetX[slot], targetY[slot] + 8, Math.min(3, amount), targetX[slot] + 10, targetY[slot] + 90);
+    if (!reduced && !covered(slot)) ghostsFrom(slot as Slot, targetX[slot], targetY[slot] + 8, Math.min(3, amount), targetX[slot] + 10, targetY[slot] + 90);
   }
 }
 

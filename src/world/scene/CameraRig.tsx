@@ -3,6 +3,7 @@ import { useFrame, useThree } from '@react-three/fiber';
 import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { bus } from '../../core/events';
+import { onAppPause } from '../../core/platform';
 import { inputState } from '../../core/input';
 import { getSettings } from '../../core/settings';
 import { frameActivity } from '../../core/three/FrameGovernor';
@@ -87,9 +88,6 @@ export function CameraRig() {
       if (pinch.gesture) markPinch();
       pinch.reset();
     };
-    const onVisibility = () => {
-      if (document.visibilityState !== 'visible') onReset();
-    };
     // Safari's own pinch gesture events (page zoom) — never wanted over the world.
     const onGesture = (e: Event) => e.preventDefault();
     // A long-press on the world (holding a tap-to-walk, resting a thumb) must not pop the browser's context
@@ -108,7 +106,7 @@ export function CameraRig() {
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onUp);
     window.addEventListener('blur', onReset);
-    document.addEventListener('visibilitychange', onVisibility);
+    const offPause = onAppPause(onReset);
     return () => {
       el.style.touchAction = prevTouchAction;
       el.style.setProperty('-webkit-touch-callout', prevCallout);
@@ -122,7 +120,7 @@ export function CameraRig() {
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
       window.removeEventListener('blur', onReset);
-      document.removeEventListener('visibilitychange', onVisibility);
+      offPause();
     };
   }, [gl]);
 

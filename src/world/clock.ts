@@ -1,5 +1,6 @@
 /** Game clock access: `getClock()` (fresh) and `useGameClock()` (re-renders at most every 30 s). */
 import { create } from 'zustand';
+import { isAppActive, onAppPause, onAppResume } from '../core/platform';
 import { getSettings, useSettings } from '../core/settings';
 import { clockAt, now } from '../core/time';
 import type { GameClock } from '../core/types';
@@ -28,7 +29,21 @@ export function startClock(): void {
   if (started) return;
   started = true;
   if (typeof window !== 'undefined') {
-    setInterval(() => refreshClock(), 5_000);
+    // Ticks only while the app is on screen; coming back catches up at once.
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const run = () => {
+      clearInterval(timer);
+      timer = setInterval(() => refreshClock(), 5_000);
+    };
+    if (isAppActive()) run();
+    onAppPause(() => {
+      clearInterval(timer);
+      timer = undefined;
+    });
+    onAppResume(() => {
+      refreshClock(true);
+      run();
+    });
     window.addEventListener('focus', () => refreshClock());
   }
   useSettings.subscribe((s, prev) => {

@@ -693,7 +693,7 @@ export function checkCatalogMilestones(silent = false): void {
       const item = itemById(m.itemId);
       if (!item) continue;
       grant({ coins: 0, stars: 0, xp: 0, items: [m.itemId] }, 'catalog', { silent });
-      if (!silent) useUI.getState().toast({ text: `Catalog milestone: ${m.count} discoveries! You received ${item.name}.`, tone: 'reward', ttlMs: 5000 });
+      if (!silent) useUI.getState().toast({ text: `Catalog milestone: ${m.count} discoveries! You received ${item.name}.`, tone: 'reward', ttlMs: 5000, notice: true });
     }
   } finally {
     checkingMilestones = false;
@@ -707,7 +707,7 @@ export function checkFurnishSets(silent = false): void {
     if (!p.complete || claimed.includes(p.set.id)) continue;
     set({ setsClaimed: [...claimed, p.set.id] });
     grant({ coins: p.reward, stars: 0, xp: 0, items: [] }, 'catalog', { silent });
-    if (!silent) useUI.getState().toast({ text: `${p.set.name} set complete! Here are ${p.reward} coins for your next cozy idea.`, tone: 'reward', ttlMs: 6000 });
+    if (!silent) useUI.getState().toast({ text: `${p.set.name} set complete! Here are ${p.reward} coins for your next cozy idea.`, tone: 'reward', ttlMs: 6000, notice: true });
   }
 }
 
@@ -1352,11 +1352,10 @@ export function resetProgress(): void {
 
 registerSlice<PersistedProgress>({
   key: 'progression',
-  version: 2,
-  // v1 → v2: the companion (./companion.ts). Landmarks already built count toward it.
-  migrations: [{ from: 1, up: migrateCompanionV1 }],
+  // Still 1: the companion only adds a field, and a higher number would make the previous release refuse the save.
+  version: 1,
   serialize: serializeProgress,
-  hydrate: (data) => set(hydrateProgress(data)),
+  hydrate: (data) => set(hydrateProgress(migrateCompanionV1(data) as typeof data)),
   reset: resetProgress,
   validate: (d) => isObj(d)
 });

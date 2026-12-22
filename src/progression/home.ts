@@ -178,12 +178,6 @@ export const HOME_DOOR_STYLES: readonly HomeColorStyle[] = [
   { id: 'walnut', name: 'Walnut', color: '#9a6f50' }
 ];
 
-/**
- * The cottage mesh lives in src/world and still derives its roof and door from the interior wall index. Turn this
- * on once `HomePlot` reads `homeExterior()`; until then the picker stays hidden so no control does nothing.
- */
-export const HOME_EXTERIOR_READY = true;
-
 export function clampStyleIndex(n: unknown, count: number): number {
   return typeof n === 'number' && Number.isInteger(n) && n >= 0 && n < count ? n : 0;
 }

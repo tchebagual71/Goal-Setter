@@ -3,6 +3,7 @@ import { useEffect, useRef } from 'react';
 import { getVillager } from '../content';
 import { bus } from '../core/events';
 import { inputState, setJoystick, shapeStick } from '../core/input';
+import { onAppPause } from '../core/platform';
 import type { SpotKind, Task } from '../core/types';
 import { useUI } from '../core/ui-store';
 import { isForToday, useQuests } from '../quests';
@@ -307,9 +308,6 @@ export function Joystick() {
       e.stopPropagation();
       e.preventDefault();
     };
-    const onVisibility = () => {
-      if (document.visibilityState !== 'visible') reset();
-    };
 
     window.addEventListener('pointerdown', onDown, true);
     window.addEventListener('pointermove', onMove);
@@ -317,7 +315,7 @@ export function Joystick() {
     window.addEventListener('pointercancel', onUp);
     window.addEventListener('click', onClick, true);
     window.addEventListener('blur', reset);
-    document.addEventListener('visibilitychange', onVisibility);
+    const offPause = onAppPause(reset);
     return () => {
       window.removeEventListener('pointerdown', onDown, true);
       window.removeEventListener('pointermove', onMove);
@@ -325,7 +323,7 @@ export function Joystick() {
       window.removeEventListener('pointercancel', onUp);
       window.removeEventListener('click', onClick, true);
       window.removeEventListener('blur', reset);
-      document.removeEventListener('visibilitychange', onVisibility);
+      offPause();
       active.current = null;
       pending.current = null;
       setJoystick(0, 0);
@@ -342,13 +340,24 @@ export function Joystick() {
   );
 }
 
+/**
+ * The one toast shown while a sheet leaves room for only one: the newest, except that a plain message never
+ * hides a way back (Undo, Put back) that is still on offer. A warning always comes first.
+ */
+export function frontToastId(toasts: readonly { id: string; tone: string; action?: unknown }[]): string | undefined {
+  const last = toasts[toasts.length - 1];
+  if (!last || last.action || last.tone === 'warn') return last?.id;
+  return ([...toasts].reverse().find((t) => t.action) ?? last).id;
+}
+
 export function Toasts() {
   const toasts = useUI((s) => s.toasts);
   const dismiss = useUI((s) => s.dismissToast);
+  const front = frontToastId(toasts);
   return (
     <div className="ui-toasts" aria-live="polite" aria-atomic="false" role="status">
       {toasts.map((t) => (
-        <div key={t.id} className={`ui-toast ui-toast--${t.tone}`}>
+        <div key={t.id} className={`ui-toast ui-toast--${t.tone}`} data-front={t.id === front ? '' : undefined}>
           <span className="ui-toast__icon" aria-hidden="true">
             <Icon name={t.tone === 'reward' ? 'sparkle' : t.tone === 'success' ? 'check' : t.tone === 'warn' ? 'heart' : 'chat'} size={18} />
           </span>

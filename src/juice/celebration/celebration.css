@@ -190,6 +190,10 @@
   font-weight: 800;
   font-size: 14px;
   text-align: left;
+  opacity: 0;
+}
+.cel-line.is-in {
+  opacity: 1;
   animation: cel-line-in 300ms cubic-bezier(0.2, 1.4, 0.4, 1) both;
 }
 .cel-line__label {
@@ -275,6 +279,16 @@
 .cel-giftbox {
   animation: cel-wobble 940ms ease-in both;
   transform-origin: 50% 90%;
+  line-height: 0;
+}
+/* The closed box is as tall as what comes out of it, so the card does not jump when it opens. */
+.cel-giftbox svg {
+  width: 70px;
+  height: 70px;
+}
+.cel-root[data-docked='true'] .cel-giftbox svg {
+  width: 62px;
+  height: 62px;
 }
 /* Closed: the box keeps its secret. No rarity colour until it opens. */
 .cel-drop.is-closed {
@@ -629,7 +643,8 @@ body:has(.cel-root[data-docked='true']) .cel-backdrop {
   align-items: flex-start;
 }
 .cel-root[data-modal='false']:not([data-docked='true']) {
-  padding-top: calc(78px + var(--safe-top));
+  padding-top: max(calc(78px + var(--safe-top)), var(--cel-dock-top, 0px));
+  transition: padding-top 200ms ease-out;
 }
 .cel-root[data-modal='false'] .cel-stage {
   width: min(360px, 100%);

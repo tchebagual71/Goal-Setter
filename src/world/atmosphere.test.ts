@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CONTENT } from '../content';
 import type { Biome, Season } from '../core/types';
-import { ATMOSPHERES, gradeFor, hexToLinear, inkMultiplier, luminance, moodFor, twilight } from './atmosphere';
+import { ATMOSPHERES, gradeFor, hexToLinear, inkMultiplier, landLayers, LAYER_EDGES, luminance, moodFor, twilight } from './atmosphere';
 import { lightingAt } from './lighting';
 
 const BIOMES = Object.keys(ATMOSPHERES) as Biome[];
@@ -19,6 +19,37 @@ describe('island atmospheres', () => {
     for (const b of BIOMES) {
       const c = hexToLinear(ATMOSPHERES[b].ink);
       expect(Math.max(...c) - Math.min(...c), b).toBeGreaterThan(0.12);
+    }
+  });
+});
+
+describe('paper layers', () => {
+  const dist = (a: string, b: string) => {
+    const x = hexToLinear(a);
+    const y = hexToLinear(b);
+    return Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]);
+  };
+
+  it('gets lighter from the shore to the crown, except where sand is the shore', () => {
+    for (const b of BIOMES) {
+      const l = landLayers(b, false).map((c) => luminance(hexToLinear(c)));
+      for (let i = 1; i < 4; i++) if (b !== 'beach' && b !== 'orchard') expect(l[i], `${b} ${i}`).toBeGreaterThan(l[i - 1]);
+    }
+    expect([...LAYER_EDGES].sort((a, b) => a - b)).toEqual([...LAYER_EDGES]);
+  });
+
+  it('gives no two islands the same land, and every step can be seen, in snow too', () => {
+    for (const b of BIOMES) {
+      for (const o of BIOMES) {
+        if (o === b) continue;
+        const a = landLayers(b, false);
+        const c = landLayers(o, false);
+        expect(Math.max(...a.map((v, i) => dist(v, c[i]))), `${b} vs ${o}`).toBeGreaterThan(0.12);
+      }
+      for (const snowy of [false, true]) {
+        const l = landLayers(b, snowy);
+        for (let i = 1; i < 4; i++) expect(dist(l[i], l[i - 1]), `${b} ${snowy} ${i}`).toBeGreaterThan(0.03);
+      }
     }
   });
 });
@@ -55,7 +86,7 @@ describe('grade of the hour', () => {
         expect(g.inkLo, `${b} ${h}`).toBeGreaterThan(0);
         expect(g.inkHi, `${b} ${h}`).toBeGreaterThan(g.inkLo);
         expect(g.inkAmount).toBeGreaterThan(0.5);
-        for (const v of [g.haze, g.mist, g.cloud, g.vignette, g.rim]) {
+        for (const v of [g.haze, g.mist, g.cloud, g.vignette, g.rim, g.hatch]) {
           expect(v).toBeGreaterThanOrEqual(0);
           expect(v).toBeLessThanOrEqual(1);
         }

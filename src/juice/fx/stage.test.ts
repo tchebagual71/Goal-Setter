@@ -4,7 +4,7 @@ import { FakeAudioContext, installFakeAudio } from '../testing/fakeAudio';
 import { __resetEngineForTests, unlockAudio } from '../audio/engine';
 import { __resetStingsForTests } from '../audio/stings';
 import { createFlashGuard, clampLocalGlow, clampScreenFlash, LOCAL_GLOW_MAX_ALPHA, MAX_FLASHES_PER_SECOND, SCREEN_FLASH_MAX_ALPHA, SCREEN_GAP_MS } from './flashGuard';
-import { __resetPayoutForTests, activePayouts, hudCounterShown, registerHudCounter, reversePayout, setHudCounterValue, startPayout, tagForRecord } from './payout';
+import { __resetPayoutForTests, activePayouts, hudCounterShown, PAYOUT_GIVE_UP_MS, registerHudCounter, reversePayout, setHudCounterValue, startPayout, tagForRecord } from './payout';
 import { IndexPool } from './pool';
 import { __resetStageForTests, __stepStageForTests, aliveWithTag, BURST_MAX, cancelTag, confettiAlive, confettiAt, flyerTo, glowAt, screenBloom, SLOT_COINS, STAGE_CAPACITY, stageRunning } from './stage';
 
@@ -213,6 +213,77 @@ describe('payout and its undo', () => {
     expect(hudCounterShown('coins')).toBe(30);
   });
 
+  it('lands on the totals of the card when a toast lies over the HUD, and the counter still ends exact', () => {
+    vi.useFakeTimers();
+    try {
+      const { coins } = hud();
+      registerHudCounter('coins', coins, 0);
+      const box = (left: number, top: number, w: number, h: number) => () => ({ left, top, right: left + w, bottom: top + h, width: w, height: h, x: left, y: top, toJSON: () => ({}) });
+      const toasts = document.createElement('div');
+      toasts.className = 'ui-toasts';
+      toasts.innerHTML = '<div></div>';
+      toasts.getBoundingClientRect = box(0, 0, 390, 60);
+      const card = document.createElement('div');
+      card.className = 'cel-root';
+      card.innerHTML = '<div class="cel-card"><span class="cel-total--coin"><svg></svg></span></div>';
+      const icon = card.querySelector('svg')!;
+      icon.getBoundingClientRect = box(150, 200, 26, 26);
+      const hops: string[] = [];
+      icon.animate = (() => (hops.push('card'), { cancel() {}, play() {} })) as unknown as typeof icon.animate;
+      document.body.append(toasts, card);
+
+      startPayout({ recordId: 'c1', x: 200, y: 600, coins: 20, stars: 0, xp: 0, maxFlyers: 6, flight: 0.5 });
+      setHudCounterValue('coins', 20);
+      settle(0.2);
+      vi.advanceTimersByTime(450);
+      settle(3);
+      expect(hops.length).toBeGreaterThan(0);
+      expect(hudCounterShown('coins')).toBe(20);
+      expect(activePayouts()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a payout whose pieces can never land does not hold the counter for ever', () => {
+    vi.useFakeTimers();
+    try {
+      const { coins } = hud();
+      registerHudCounter('coins', coins, 0);
+      startPayout({ recordId: 'g1', x: 200, y: 600, coins: 20, stars: 0, xp: 0, maxFlyers: 6, flight: 0.5 });
+      setHudCounterValue('coins', 20);
+      expect(hudCounterShown('coins')).toBe(0);
+      vi.advanceTimersByTime(PAYOUT_GIVE_UP_MS + 1000);
+      expect(hudCounterShown('coins')).toBe(20);
+      expect(activePayouts()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a counter that was already counting on its own finishes when a late payout starts, instead of freezing', () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb));
+    vi.stubGlobal('cancelAnimationFrame', () => {
+      frames.length = 0;
+    });
+    try {
+      const { coins } = hud();
+      registerHudCounter('coins', coins, 100);
+      setHudCounterValue('coins', 200);
+      const t0 = performance.now();
+      frames.pop()?.(t0 + 300);
+      const midway = hudCounterShown('coins') ?? 0;
+      expect(midway).toBeGreaterThan(100);
+      expect(midway).toBeLessThan(200);
+      startPayout({ recordId: null, x: 200, y: 600, coins: 100, stars: 0, xp: 0, maxFlyers: 6, flight: 0.5 });
+      for (let i = 0; i < 5 && hudCounterShown('coins') !== 200; i++) frames.pop()?.(t0 + 1000);
+      expect(hudCounterShown('coins')).toBe(200);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('under reduced motion nothing flies: the number is simply counted up', () => {
     const { coins } = hud();
     registerHudCounter('coins', coins, 5);
@@ -234,6 +305,37 @@ describe('payout and its undo', () => {
       expect(FakeAudioContext.instances[0].created.osc ?? 0).toBeGreaterThan(before);
     } finally {
       uninstall();
+    }
+  });
+});
+
+describe('slow devices', () => {
+  it('keeps real time at 4 frames per second: a 0.62 s flyer lands within four frames', async () => {
+    vi.resetModules();
+    const g = new Proxy({}, { get: (_, key) => (key === 'createRadialGradient' ? () => ({ addColorStop: () => {} }) : () => {}), set: () => true });
+    const getContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(g as never);
+    let next: FrameRequestCallback | null = null;
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      next = cb;
+      return 1;
+    });
+    try {
+      const stage = await import('./stage');
+      let landed = 0;
+      stage.setArrivalHandler(() => landed++);
+      stage.flyerTo(stage.SLOT_COINS, 200, 400, 40, 40);
+      let frames = 0;
+      for (let t = 1000; landed === 0 && frames < 20; t += 250) {
+        const cb = next as FrameRequestCallback | null;
+        next = null;
+        cb?.(t);
+        frames++;
+      }
+      expect(landed).toBe(1);
+      expect(frames).toBeLessThanOrEqual(4);
+    } finally {
+      getContext.mockRestore();
+      vi.unstubAllGlobals();
     }
   });
 });

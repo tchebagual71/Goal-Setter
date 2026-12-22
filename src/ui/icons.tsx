@@ -9,6 +9,7 @@ import type { Season, TaskCategory } from '../core/types';
 
 export type IconName =
   | 'plus'
+  | 'grip'
   | 'list'
   | 'menu'
   | 'check'
@@ -305,6 +306,16 @@ const PATHS: Record<IconName, ReactNode> = {
   ),
   sort: <path {...S} d="M7.5 5v14M4 15.5L7.5 19l3.5-3.5M16.5 19V5M13 8.5L16.5 5 20 8.5" />,
   filter: <path {...S} d="M4 7h16M7 12h10M10 17h4" />,
+  grip: (
+    <g fill="currentColor">
+      <circle cx="8.5" cy="6" r="2" />
+      <circle cx="15.5" cy="6" r="2" />
+      <circle cx="8.5" cy="12" r="2" />
+      <circle cx="15.5" cy="12" r="2" />
+      <circle cx="8.5" cy="18" r="2" />
+      <circle cx="15.5" cy="18" r="2" />
+    </g>
+  ),
   more: (
     <g fill="currentColor">
       <circle cx="5" cy="12" r="2.1" />

@@ -1,5 +1,5 @@
 /** Migrations, journal precedence, full storage and backup limits. */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   __resetSaveSystemForTests,
   buildSaveFile,
@@ -18,6 +18,7 @@ import {
   syncFromDisk,
   type SaveNotice
 } from './save';
+import { __resetNativePlatformForTests, installNativePlatform } from './platform';
 import { pack } from './save-codec';
 import type { SaveFile } from './types';
 
@@ -409,5 +410,40 @@ describe('storage limits', () => {
     estimate.mockRejectedValue(new Error('no'));
     expect(await getStorageStatus()).toBeNull();
     vi.unstubAllGlobals();
+  });
+});
+
+describe('the copy a native shell keeps outside the web view', () => {
+  const shell = (copy: string | null | Error) =>
+    installNativePlatform({ readSaveMirror: () => (copy instanceof Error ? Promise.reject(copy) : Promise.resolve(copy)) });
+  afterEach(() => __resetNativePlatformForTests());
+
+  it('brings the island back when the web storage is empty, and says so', async () => {
+    shell(JSON.stringify(v3('from the copy')));
+    expect(await loadGame()).toEqual({ fresh: false });
+    expect(todo.items).toEqual(['from the copy']);
+    expect(notices.map((n) => n.kind)).toEqual(['recovered']);
+    expect((await get('main')) as Stored).toMatchObject({ slices: { quests: { data: { items: ['from the copy'] } } } });
+  });
+
+  it('never outranks a save that is there', async () => {
+    await put('main', v3('the save', { rev: 2 }));
+    shell(JSON.stringify(v3('a later copy', { savedAt: T0 + 1000 })));
+    await loadGame();
+    expect(todo.items).toEqual(['the save']);
+  });
+
+  it('a missing, damaged or unreadable copy is a new game, not an error', async () => {
+    for (const copy of [null, '{broken', new Error('no file')]) {
+      __resetSaveSystemForTests();
+      await store('readwrite', (s) => s.clear());
+      shell(copy);
+      expect(await loadGame()).toEqual({ fresh: true });
+    }
+  });
+
+  it('a copy from a newer version is left alone', async () => {
+    shell(JSON.stringify(save(9, { items: ['tomorrow'] })));
+    await expect(loadGame()).rejects.toMatchObject({ reason: 'newer-version' });
   });
 });

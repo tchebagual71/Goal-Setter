@@ -4,6 +4,7 @@ vi.mock('../world', () => ({ heightAt: () => 0, useWorld: { getState: () => ({ l
 vi.mock('../content', () => ({ getItem: () => undefined, STARTER_OUTFIT_IDS: {} }));
 vi.mock('../progression', () => ({ ownsItem: () => false }));
 
+import { onPlayerEmote, playEmote, useEmoteWheel } from './emotes';
 import { choosePlayerAnim, SIT_AFTER_S } from './PlayerAvatar';
 
 describe('player animation choice', () => {
@@ -21,5 +22,25 @@ describe('player animation choice', () => {
   it('sits down after a long idle', () => {
     expect(choosePlayerAnim(SIT_AFTER_S + 1, false, false, null, 0)).toBe('sit');
     expect(choosePlayerAnim(SIT_AFTER_S + 1, true, false, null, 0)).toBe('walk');
+  });
+  it('an emote plays until the first step', () => {
+    const sit = { anim: 'sit' as const, intensity: 1, until: Infinity };
+    expect(choosePlayerAnim(500, false, false, sit, 499)).toBe('sit');
+    expect(choosePlayerAnim(500, true, false, sit, 499)).toBe('walk');
+    expect(choosePlayerAnim(1, true, true, { ...sit, anim: 'dance' }, 0)).toBe('run');
+  });
+});
+
+describe('emote wheel', () => {
+  it('playing an emote tells every listener once and closes the wheel', () => {
+    const heard: string[] = [];
+    const off = onPlayerEmote((k) => heard.push(k));
+    useEmoteWheel.getState().setOpen(true);
+    playEmote('dance');
+    expect(heard).toEqual(['dance']);
+    expect(useEmoteWheel.getState().open).toBe(false);
+    off();
+    playEmote('bow');
+    expect(heard).toEqual(['dance']);
   });
 });

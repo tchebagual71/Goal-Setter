@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import type { IslandData } from '../gen/island';
 import { smoothstep } from '../gen/noise';
-import { baseHeight, innerAt, SEA_FLOOR, segDist, waterlineAt } from '../gen/shape';
+import { baseHeight, innerAt, LAND_Y, SEA_FLOOR, segDist, waterlineAt } from '../gen/shape';
 import { splitByField, type Field, type Tri } from './edgeSplit';
 
 const STEP = 1.15;
@@ -21,8 +21,11 @@ export const GROUND_PATH = 2;
 export const GROUND_PLAZA = 3;
 export const GROUND_ROCK = 4;
 export const GROUND_SEABED = 5;
-/** `aField` distances are clamped to ± this many metres. */
+/** `aField` distances are clamped to ± this many metres (the inland side of the sand line to `INLAND_REACH`). */
 const FIELD_REACH = 3;
+const INLAND_REACH = 14;
+
+const OFF_PATH: [number, number] = [9, 0];
 
 const c = new THREE.Color();
 const tmp = new THREE.Color();
@@ -74,7 +77,10 @@ export function buildTerrain(data: IslandData, snowy: boolean): THREE.BufferGeom
 
   const pos: number[] = [];
   const col: number[] = [];
-  /** Per vertex: what the face is (GROUND_*), and signed metres to the sand line, path edge and plaza rim. */
+  /**
+   * Per vertex: what the face is (GROUND_*), and (signed metres inland of the sand line, signed metres to the
+   * path edge, metres across the nearest path from its centre line, metres along it).
+   */
   const mat: number[] = [];
   const field: number[] = [];
   const deepLimit = SEA_FLOOR + 0.05;
@@ -89,16 +95,47 @@ export function buildTerrain(data: IslandData, snowy: boolean): THREE.BufferGeom
     return best - (PATH_HALF_WIDTH + (patch(x * 2, z * 2) - 0.5) * 0.4);
   };
   // Beach sand: beyond the inner shore line AND below the grass line (so cliffs stay grassy up to their edge).
-  const shoreField: Field = (x, z) => Math.max(innerAt(data, Math.atan2(z, x)) - 0.4 - Math.hypot(x, z), baseHeight(data, x, z) - BEACH_TOP);
+  // The height only decides near the shore: farther inland than the tallest ground is high, the distance wins.
+  const tallest = LAND_Y + 0.2 + data.plateaus.reduce((m, p) => Math.max(m, p.h), 0) - BEACH_TOP;
+  const shoreField: Field = (x, z) => {
+    const inland = innerAt(data, Math.atan2(z, x)) - 0.4 - Math.hypot(x, z);
+    return inland > tallest ? inland : Math.max(inland, baseHeight(data, x, z) - BEACH_TOP);
+  };
   const pond = data.pond;
   const fields: Field[] = [shoreField, (x, z) => plazaDist(x, z) - PLAZA_R, ...PLAZA_RINGS.map((r): Field => (x, z) => plazaDist(x, z) - r), pathField];
   if (pond) fields.push((x, z) => Math.hypot(x - pond.x, z - pond.z) - pond.r - 0.7);
   /** Sand of the beach or of the pond rim (negative inside), clamped: the shader only needs it near the edge. */
   const sandField = (x: number, z: number): number => {
     const f = pond ? Math.min(shoreField(x, z), Math.hypot(x - pond.x, z - pond.z) - pond.r - 0.7) : shoreField(x, z);
-    return Math.max(-FIELD_REACH, Math.min(FIELD_REACH, f));
+    return Math.max(-FIELD_REACH, Math.min(INLAND_REACH, f));
+  };
+  /** Position on the nearest path: signed metres across and metres along (from its plaza end). */
+  const pathAt = (x: number, z: number, cx: number, cz: number): [number, number] => {
+    // The segment is chosen by the face's centroid, so all three corners measure the same path.
+    let best = data.paths[0];
+    for (const p of data.paths) if (segDist(p, cx, cz) < segDist(best, cx, cz)) best = p;
+    if (!best) return [9, 0];
+    const len = Math.hypot(best.bx - best.ax, best.bz - best.az) || 1;
+    const ux = (best.bx - best.ax) / len;
+    const uz = (best.bz - best.az) / len;
+    return [(z - best.az) * ux - (x - best.ax) * uz, (x - best.ax) * ux + (z - best.az) * uz];
   };
   const clampField = (v: number): number => Math.max(-FIELD_REACH, Math.min(FIELD_REACH, v));
+  // The two fields at the grid's own vertices, worked out once (each vertex belongs to about six faces).
+  const sandAtVertex = new Float32Array(side * side).fill(NaN);
+  const pathAtVertex = new Float32Array(side * side).fill(NaN);
+  const pushVertexFields = (k: number, uncut: boolean, x: number, z: number): void => {
+    if (!uncut) {
+      field.push(sandField(x, z), clampField(pathField(x, z)));
+      return;
+    }
+    if (Number.isNaN(sandAtVertex[k])) {
+      sandAtVertex[k] = sandField(x, z);
+      pathAtVertex[k] = clampField(pathField(x, z));
+    }
+    field.push(sandAtVertex[k], pathAtVertex[k]);
+  };
+  const corners = [0, 0, 0];
   /** Farther than this from a boundary (at the centroid) a face cannot touch it. */
   const REACH = 2.6;
 
@@ -113,7 +150,13 @@ export function buildTerrain(data: IslandData, snowy: boolean): THREE.BufferGeom
     const h = (ya + yb + yd) / 3;
     const slope = (Math.max(ya, yb, yd) - Math.min(ya, yb, yd)) / STEP;
     let parts: Tri[] = [[vx[a], ya, vz[a], vx[b], yb, vz[b], vx[d], yd, vz[d]]];
-    for (const f of fields) if (Math.abs(f(fx, fz)) < REACH) parts = splitByField(parts, f);
+    // Sea bed and rock are painted from height alone: no cuts and no distances (they are most of the mesh).
+    const plain = h < -0.04 || slope > 0.62;
+    if (!plain) for (const f of fields) if (Math.abs(f(fx, fz)) < REACH) parts = splitByField(parts, f);
+    const uncut = parts.length === 1;
+    corners[0] = a;
+    corners[1] = b;
+    corners[2] = d;
     for (const t of parts) {
       const cx = (t[0] + t[3] + t[6]) / 3;
       const cz = (t[2] + t[5] + t[8]) / 3;
@@ -151,7 +194,15 @@ export function buildTerrain(data: IslandData, snowy: boolean): THREE.BufferGeom
       for (let k = 0; k < 9; k++) pos.push(t[k]);
       col.push(c.r, c.g, c.b, c.r, c.g, c.b, c.r, c.g, c.b);
       mat.push(m, m, m);
-      for (let k = 0; k < 9; k += 3) field.push(sandField(t[k], t[k + 2]), clampField(pathField(t[k], t[k + 2])), clampField(plazaDist(t[k], t[k + 2]) - PLAZA_R));
+      if (plain) for (let k = 0; k < 12; k++) field.push(9);
+      else {
+        for (let k = 0; k < 3; k++) {
+          const x = t[k * 3];
+          const z = t[k * 3 + 2];
+          pushVertexFields(corners[k], uncut, x, z);
+          field.push(...(m === GROUND_PATH ? pathAt(x, z, cx, cz) : OFF_PATH));
+        }
+      }
     }
   };
 
@@ -174,7 +225,7 @@ export function buildTerrain(data: IslandData, snowy: boolean): THREE.BufferGeom
   g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
   g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(col), 3));
   g.setAttribute('aMat', new THREE.BufferAttribute(new Float32Array(mat), 1));
-  g.setAttribute('aField', new THREE.BufferAttribute(new Float32Array(field), 3));
+  g.setAttribute('aField', new THREE.BufferAttribute(new Float32Array(field), 4));
   g.computeVertexNormals();
   g.computeBoundingSphere();
   return g;

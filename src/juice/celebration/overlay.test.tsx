@@ -177,6 +177,63 @@ describe('CelebrationOverlay', () => {
     }
   });
 
+  it('settles under the toasts, measures again when they change, and reads no layout in between', async () => {
+    const stack = document.createElement('div');
+    stack.className = 'ui-toasts';
+    const place = (bottom: number) => {
+      stack.getBoundingClientRect = () => ({ left: 0, top: 20, right: 300, bottom, width: 300, height: bottom - 20, x: 0, y: 20, toJSON: () => ({}) });
+    };
+    place(100);
+    stack.append(document.createElement('div'));
+    document.body.append(stack);
+    const matchMedia = window.matchMedia;
+    window.matchMedia = ((query: string) => ({ matches: false, media: query, addEventListener: () => {}, removeEventListener: () => {} })) as never;
+    try {
+      render(<CelebrationOverlay />);
+      await act(async () => {
+        pushCelebration({ type: 'task', record });
+        await Promise.resolve();
+      });
+      const top = () => screen.getByTestId('celebration').style.getPropertyValue('--cel-dock-top');
+      expect(top()).toBe('108px');
+      const read = vi.spyOn(stack, 'getBoundingClientRect');
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 450));
+      });
+      expect(read).not.toHaveBeenCalled();
+      read.mockRestore();
+      place(160);
+      await act(async () => {
+        stack.append(document.createElement('div'));
+        await Promise.resolve();
+      });
+      expect(top()).toBe('168px');
+    } finally {
+      window.matchMedia = matchMedia;
+      stack.remove();
+    }
+  });
+
+  it('a big card never takes focus from a field someone is typing in', async () => {
+    render(<CelebrationOverlay />);
+    const field = document.createElement('input');
+    document.body.append(field);
+    field.focus();
+    await act(async () => {
+      pushCelebration({ type: 'levelUp', level: 2, reward: { coins: 50, stars: 0, xp: 0, items: [] } });
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('celebration').getAttribute('data-modal')).toBe('true');
+    expect(document.activeElement).toBe(field);
+    // Enter still belongs to the field (it adds the task)
+    fireEvent.keyDown(field, { key: 'Enter' });
+    expect(useCelebration.getState().current?.kind).toBe('levelUp');
+    fireEvent.keyDown(field, { key: 'Escape' });
+    expect(useCelebration.getState().current).toBeNull();
+    expect(document.activeElement).toBe(field);
+    field.remove();
+  });
+
   it('a drop holds its breath before it opens, and is simply there under reduced motion', async () => {
     vi.useFakeTimers();
     render(<CelebrationOverlay />);

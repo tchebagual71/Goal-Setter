@@ -1,5 +1,5 @@
 import { Profiler } from 'react';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { bus } from '../core/events';
 import { useSettings } from '../core/settings';
@@ -530,7 +530,7 @@ describe('goals: ready to build', () => {
     expect(screen.queryByTestId('goal-ready')).toBeNull();
   });
 
-  it('the quest log Goals tab is flagged and a toast points at a goal that became ready elsewhere', () => {
+  it('the quest log Goals tab is flagged and a toast points at a goal that became ready elsewhere', async () => {
     const done = makeTask({ title: 'Last step', status: 'done', completedAt: 5, goalId: 'g1' });
     stubQuests([done]);
     useQuests.setState({ goals: [makeGoal()] });
@@ -539,12 +539,16 @@ describe('goals: ready to build', () => {
     render(<QuestLogPanel />);
     expect(screen.getByTestId('questlog-goals-ready').textContent).toBe('1 goal ready to build');
     act(() => bus.emit('task:completed', { task: done, record: makeRecord(done) }));
-    const toast = useUI.getState().toasts.find((x) => x.action?.label === 'Open');
-    expect(toast?.text).toBe('Every step of “Herb garden” is done. Ready to build?');
+    // A notice: it waits a tick to see whether a big celebration card is coming.
+    const toast = await waitFor(() => {
+      const t = useUI.getState().toasts.find((x) => x.action?.label === 'Open');
+      expect(t?.text).toBe('Every step of “Herb garden” is done. Ready to build?');
+      return t;
+    });
     act(() => toast?.action?.run());
     expect(useUI.getState().panel).toBe('questLog');
     expect(useUIPrefs.getState().questLogTab).toBe('goals');
-    expect(screen.getByTestId('goal-build')).toBeTruthy();
+    expect(await screen.findByTestId('goal-build')).toBeTruthy(); // the goals list is its own chunk
     // Already looking at the goals: no second nudge.
     useUI.setState({ toasts: [] });
     act(() => bus.emit('task:completed', { task: done, record: makeRecord(done) }));

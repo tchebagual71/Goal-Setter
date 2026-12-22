@@ -72,6 +72,22 @@ layout, floating joystick).
 If your environment ships its own Chromium, set `PW_CHROMIUM_PATH` to that binary. While iterating, `npx playwright test -c e2e/local.config.ts` serves a private build (`E2E_DIST`) on its own port (`E2E_PORT`, 4199
 by default).
 
+`e2e/save-safety.spec.ts` covers what must never lose an island: the save worker under the production policy, a worker
+that cannot start, a page closed right after a change, two tabs.
+
+### Performance and bundle
+
+```bash
+npm run build && npm run perf   # quick pass over everything that is counted; fails when a budget is broken
+npm run perf:full               # every island and panel at three CPU speeds, medians of three (about ten minutes)
+npm run perf:soak               # five minutes of travel and panels, looking for leaks
+npm run bundle-report           # what a first visit downloads, by package and module (bundle-report/)
+npm run cycles                  # fails on a new import cycle
+```
+
+Results land in `perf-results/` as JSON and as a table. How to read them, and when to renew the baseline:
+[docs/PERF.md](docs/PERF.md).
+
 ### Test mode (`?e2e`)
 
 The suite drives production builds through `window.__tidy`, which is installed only when the address contains `?e2e`.
@@ -84,7 +100,8 @@ mode". The flag is read from the URL at each load and never stored; without it t
 `.github/workflows/ci.yml` runs on every pull request and on `main`: `npm ci`, types, lint, unit tests and the build,
 then the Playwright suite (Chromium with software WebGL) in six parallel jobs, three per project, against that same
 build. A failed test is retried once; if a job still fails, its HTML report is attached to the run for a week. There
-are no secrets and no deploy step (Vercel deploys from the repository by itself).
+are no secrets and no deploy step (Vercel deploys from the repository by itself). Import cycles are checked and a bundle
+report is attached to each run. A performance job runs beside the playtests; it informs and never blocks.
 
 ## Deploying
 
@@ -168,6 +185,12 @@ goes on retrying, and tells you once, with a button to export a copy.
 
 ### Save internals (`src/core/save.ts`)
 
+While you play, a change is sent as a small patch to a Web Worker (`save-worker.ts`, `save-writer.ts`,
+`save-delta.ts`), which keeps its own copy of the save and does the serializing and the IndexedDB write off the main
+thread. The page writes by itself, whole, whenever that cannot be relied on: when the app leaves the screen, on
+import, restore and reset, and when the worker is missing, blocked, silent or behind. Every write checks the
+revision on disk inside its own transaction, so neither path can overwrite a newer save from another tab.
+
 | Where | What |
 |-------|------|
 | IndexedDB `tidy-isles`, store `saves`, key `main` | the live save: plain JSON-safe data, with a revision (`rev`) and the tab that wrote it (`writer`) |
@@ -191,6 +214,8 @@ goes on retrying, and tells you once, with a button to export a copy.
 ```
 docs/GDD.md          game design document
 docs/CONTRACTS.md    module contracts: shared types, store shapes, events, folder ownership
+docs/PERF.md         performance harness, budgets, baseline
+docs/IOS.md          plan for the iPhone app (Capacitor)
 src/core/            shared types, event bus, save system, time, input, settings, UI kit, App/boot
 src/quests/          tasks, goals, recurrence, reward math, streaks
 src/world/           island generation, camera, movement, collisions, day/night, seasons, travel, tool spots
@@ -200,8 +225,8 @@ src/progression/     wallet, levels, Star Tree unlocks, shop, catalog, inventory
 src/ui/              HUD, quick-add, quest log, task editor, goals, travel map, settings, stats, onboarding, touch controls
 src/juice/           synthesized SFX, generative music, babble voices, haptics, confetti, celebrations
 src/content/         typed data: islands, villagers, items, landmarks, dialogue, quest templates
-e2e/                 Playwright playtests
-scripts/gen-icons.mjs  procedural PWA icon generator (`npm run icons`)
+e2e/                 Playwright playtests; e2e/perf/ is the performance harness
+scripts/             icon generator, static server with the production headers, build and import checks, bundle report
 ```
 
 ## Tech

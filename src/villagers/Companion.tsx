@@ -6,6 +6,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
+import { onPlayerEmote } from '../avatar';
 import { bus } from '../core/events';
 import { getSettings } from '../core/settings';
 import { blobGeometry, noRaycast, shadowMaterial } from '../core/three/decals';
@@ -14,9 +15,8 @@ import { heightAt, isWalkable, playerRuntime, useWorld } from '../world';
 import { companionGeometry, floats } from './model/companion';
 import { bodyMaterial } from './model/rig';
 
-/** Where the companion likes to be: a step behind the player's left shoulder. */
-const BACK = 0.75;
-const SIDE = 0.5;
+/** Where the companion likes to be: a step behind the player's left shoulder, then other spots around them. */
+const PLACES: readonly (readonly [back: number, side: number])[] = [[0.75, 0.5], [0.75, -0.5], [0, 0.8], [0, -0.8], [-0.7, 0.45], [-0.7, -0.45]];
 const SNAP_DISTANCE = 9;
 /** Drawn a little larger than modelled, so it reads at the far zoom. */
 const SIZE = 1.2;
@@ -34,12 +34,18 @@ export function Companion() {
   const shadow = useRef<THREE.Mesh>(null);
   const live = useRef({ x: 0, z: 0, placed: false, facing: 0, phase: 0, joy: 0, t: 0, speed: 0 });
 
-  // A finished task: a spin and a big hop.
+  // A finished task: a spin and a big hop. It also joins in when the player cheers or dances.
   useEffect(() => {
-    const off = bus.on('task:completed', () => {
+    const joy = () => {
       live.current.joy = 1;
-    });
-    return off;
+    };
+    const offs = [
+      bus.on('task:completed', joy),
+      onPlayerEmote((kind) => {
+        if (kind === 'cheer' || kind === 'dance') joy();
+      })
+    ];
+    return () => offs.forEach((off) => off());
   }, []);
   useEffect(() => {
     live.current.placed = false;
@@ -58,11 +64,16 @@ export function Companion() {
     l.t += dt;
     const reduced = getSettings().reducedMotion;
     const f = playerRuntime.facing;
-    let tx = playerRuntime.x - Math.sin(f) * BACK - Math.cos(f) * SIDE;
-    let tz = playerRuntime.z - Math.cos(f) * BACK + Math.sin(f) * SIDE;
-    if (!indoors && !isWalkable(island, tx, tz)) {
-      tx = playerRuntime.x;
-      tz = playerRuntime.z;
+    // The first free place around the player, so it never ends up standing inside them.
+    let tx = playerRuntime.x;
+    let tz = playerRuntime.z;
+    for (const [back, side] of PLACES) {
+      const px = playerRuntime.x - Math.sin(f) * back - Math.cos(f) * side;
+      const pz = playerRuntime.z - Math.cos(f) * back + Math.sin(f) * side;
+      if (!indoors && !isWalkable(island, px, pz)) continue;
+      tx = px;
+      tz = pz;
+      break;
     }
     const dx = tx - l.x;
     const dz = tz - l.z;

@@ -3,6 +3,7 @@ import { useFrame } from '@react-three/fiber';
 import { useRef, type RefObject } from 'react';
 import * as THREE from 'three';
 import { SWAY_PATCH, toonMaterial, toonUniforms, type ToonShaderPatch } from '../../core/three/toon';
+import { LAYER_EDGES } from '../atmosphere';
 import { worldRuntime } from '../store';
 
 export const vertexColorMat = () => toonMaterial('#ffffff', { vertexColors: true });
@@ -107,6 +108,11 @@ const WATER_PATCH: ToonShaderPatch = {
         float sLineW = 0.07 / sqrt(max(sD, 1.0));
         float sLine = (1.0 - smoothstep(sLineW, sLineW * 1.8, fract(sU))) * step(1.0, sU) * step(sU, 5.6) * (0.62 - sBand * 0.07);
         sCol = mix(sCol, vec3(1.0), sLine);
+        // Rhumb lines: the web of bearings every sea chart is ruled with, out from the island in 16 directions.
+        float sR = length(sw);
+        float sAng = atan(sw.y, sw.x) * 2.5464791;
+        float sRh = abs(fract(sAng) - 0.5) * sR * 0.3926991;
+        sCol = mix(sCol, vec3(1.0), (1.0 - smoothstep(0.03, 0.075, sRh)) * smoothstep(4.0, 8.0, vShore) * 0.34 * uSeaFx.x);
         // Ponds and anything landward of the waterline: one calm, clear tone.
         float sSea = step(-0.6, vShore);
         sCol = mix(mix(uSeaShallow, uSeaMid, 0.35), sCol, sSea);
@@ -158,13 +164,23 @@ export const groundUniforms = {
   uGround: { value: new THREE.Vector4(1, 0, 0, 0) },
   uGroundPlaza: { value: new THREE.Vector4(0, 0, 4.3, 0) },
   uGroundSand: { value: new THREE.Color('#f7e2b0') },
-  uGroundDeep: { value: new THREE.Color('#3f93b3') }
+  uGroundDeep: { value: new THREE.Color('#3f93b3') },
+  /** The four sheets of paper the land is stacked from, shore to crown (atmosphere.ts `landLayers`). */
+  uGroundLayers: { value: [new THREE.Color(), new THREE.Color(), new THREE.Color(), new THREE.Color()] },
+  /** Colour of the compass rose's north point. */
+  uGroundAccent: { value: new THREE.Color('#e8735a') },
+  /** How much of the compass rose is inked in: the island's growth level, 0..5 (5 = gilded). */
+  uGroundRose: { value: 0 }
 };
 
 /**
  * The painted ground. The mesh carries flat vertex colours plus two attributes: `aMat` (what a face is: 0 grass,
- * 1 sand, 2 path, 3 plaza, 4 rock, 5 sea bed) and `aField` (signed metres to the sand line, the path edge and
- * the plaza rim; negative inside; the plaza itself is measured exactly from a uniform). From those the shader paints, per pixel:
+ * 1 sand, 2 path, 3 plaza, 4 rock, 5 sea bed) and `aField` (metres inland of the sand line, signed metres to the
+ * path edge, metres across and along the path; the plaza is measured exactly from a uniform). From those the
+ * shader paints, per pixel:
+ *  - contour layers: the land is four stacked sheets, stepping up in tone from the shore to the crown;
+ *  - the dotted course of a chart down the middle of every path, and a compass rose on the plaza whose points
+ *    are inked in as the island grows;
  *  - cut-paper edges: where one ground layer meets another, an ink line, a soft shadow on the lower layer and a
  *    lit lip on the upper one;
  *  - large painted tone shapes and chart tick marks on grass, stipple on sand, strata on rock, ring lines on
@@ -181,11 +197,13 @@ const GROUND_PATCH: ToonShaderPatch = {
         '#include <common>',
         `#include <common>
         attribute float aMat;
-        attribute vec3 aField;
+        attribute vec4 aField;
         varying float vMat;
-        varying vec3 vField;`
+        varying vec4 vField;`
       )
-      .replace('#include <begin_vertex>', `#include <begin_vertex>\n        vMat = aMat;\n        vField = aField;`);
+      .replace('#include <begin_vertex>', `#include <begin_vertex>\n        vMat = aMat;\n        vField = aField;`)
+      // Paper lies flat: soften the facet normals of everything but rock, or low light breaks it into triangles.
+      .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>\n        if (aMat < 3.5 || aMat > 4.5) objectNormal = normalize(mix(objectNormal, vec3(0.0, 1.0, 0.0), 0.82));`);
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
@@ -195,8 +213,11 @@ const GROUND_PATCH: ToonShaderPatch = {
         uniform vec4 uGroundPlaza;
         uniform vec3 uGroundSand;
         uniform vec3 uGroundDeep;
+        uniform vec3 uGroundLayers[4];
+        uniform vec3 uGroundAccent;
+        uniform float uGroundRose;
         varying float vMat;
-        varying vec3 vField;
+        varying vec4 vField;
         ${HASH_GLSL}
         // One ground layer meeting another at field value 0 (f < 0 on the lower layer).
         vec3 tdLayerEdge(vec3 c, float f, float shadowW, float shadowK) {
@@ -220,8 +241,14 @@ const GROUND_PATCH: ToonShaderPatch = {
             vec2 p = gw * 0.21;
             p += 0.9 * sin(p.yx * 1.3 + vec2(0.7, 2.9));
             float n1 = sin(p.x) * sin(p.y);
+            float inland = vField.x + 0.55 * sin(gw.x * 0.43 + gw.y * 0.21 + 0.8) + 0.45 * sin(gw.y * 0.52 - gw.x * 0.27 + 2.1);
+            vec3 edge = inland - vec3(${LAYER_EDGES.map((e) => e.toFixed(2)).join(', ')});
+            gc = edge.x < 0.0 ? uGroundLayers[0] : edge.y < 0.0 ? uGroundLayers[1] : edge.z < 0.0 ? uGroundLayers[2] : uGroundLayers[3];
+            gc = tdLayerEdge(gc, edge.x, 0.42, 0.17);
+            gc = tdLayerEdge(gc, edge.y, 0.42, 0.17);
+            gc = tdLayerEdge(gc, edge.z, 0.42, 0.17);
             float n2 = sin(gw.x * 0.57 + 1.0) * sin(gw.y * 0.63 + 4.0) + 0.5 * sin(gw.x * 1.3 - gw.y * 1.1);
-            gc *= 1.0 + gSnow * (0.06 * smoothstep(0.16, 0.2, n1) - 0.065 * smoothstep(0.28, 0.32, -n1) + 0.04 * smoothstep(0.62, 0.66, n2));
+            gc *= 1.0 + gSnow * (0.03 * smoothstep(0.16, 0.2, n1) - 0.035 * smoothstep(0.28, 0.32, -n1) + 0.03 * smoothstep(0.62, 0.66, n2));
             if (gDetail > 0.01) {
               vec2 tp = gw / 0.9;
               float th = tdHash(floor(tp));
@@ -240,12 +267,39 @@ const GROUND_PATCH: ToonShaderPatch = {
               float dotK = (1.0 - smoothstep(0.05, 0.085, length(df))) * step(vMat < 1.5 ? 0.55 : 0.78, dh);
               gc *= 1.0 - 0.13 * dotK * gDetail * gSnow;
             }
-            if (vMat > 1.5) gc *= 1.0 + 0.05 * smoothstep(0.1, 0.6, -vField.y);
+            if (vMat > 1.5) {
+              gc *= 1.0 + 0.05 * smoothstep(0.1, 0.6, -vField.y);
+              // The plotted course: a line of ink dots down the middle, as a route is pricked out on a chart.
+              float dot2 = length(vec2(vField.z, (fract(vField.w / 0.62) - 0.5) * 0.62));
+              gc = mix(gc, gc * vec3(0.56, 0.42, 0.42), (1.0 - smoothstep(0.075, 0.105, dot2)) * 0.8);
+            }
           } else if (vMat < 3.5) {
-            // Plaza: an ink line on every paving ring.
+            // Plaza: a compass rose. Four long points and four short, split into a light and an inked half; a
+            // point is only an outline until the island has grown enough to ink it in, and gold at the last level.
+            vec2 pv = gw - uGroundPlaza.xy;
             float pr = gPlaza + uGroundPlaza.z;
-            float ring = min(min(abs(pr - 1.3), abs(pr - 2.6)), abs(pr - 3.9));
-            gc *= 1.0 - 0.16 * (1.0 - smoothstep(0.02, 0.055, ring));
+            float ring = min(abs(pr - 1.3), abs(pr - 3.72));
+            gc *= 1.0 - 0.3 * (1.0 - smoothstep(0.02, 0.055, ring));
+            float pa = atan(pv.x, -pv.y);
+            float oct = floor(pa / 0.7853982 + 0.5);
+            float la = pa - oct * 0.7853982;
+            vec2 lp = vec2(cos(la), sin(la)) * pr;
+            float shortPt = mod(oct + 8.0, 2.0);
+            float tip = shortPt > 0.5 ? 2.9 : 3.68;
+            float inPt = (tip - lp.x) * (shortPt > 0.5 ? 0.3 : 0.27) - abs(lp.y);
+            // Points are inked in opposite pairs: N-S, E-W, then the two diagonals.
+            float pairIdx = mod(oct + 8.0, 4.0);
+            float inkAt = pairIdx < 0.5 ? 1.0 : pairIdx > 1.5 && pairIdx < 2.5 ? 2.0 : pairIdx < 1.5 ? 3.0 : 4.0;
+            float inked = step(inkAt - 0.5, uGroundRose);
+            vec3 inkC = gc * uTdInk * 0.55;
+            if (abs(oct) < 0.5) inkC = uGroundAccent;
+            else if (uGroundRose > 4.5) inkC = vec3(0.86, 0.55, 0.12);
+            float onPt = smoothstep(0.0, 0.03, inPt) * step(1.33, pr);
+            gc = mix(gc, lp.y > 0.0 ? inkC : gc * 1.1, onPt * inked * 0.85);
+            gc *= 1.0 - 0.42 * (1.0 - smoothstep(0.02, 0.05, abs(inPt))) * step(1.33, pr) * step(pr, 3.72);
+            // The rim is a chart border: alternating dark and light divisions.
+            if (pr > 3.72 && pr < 4.0) gc = mix(gc, gc * uTdInk * 0.62, 0.7 * step(0.5, fract(pa * 32.0 / 6.2831853)));
+            gc *= 1.0 - 0.25 * (1.0 - smoothstep(0.02, 0.05, abs(pr - 4.0)));
           } else if (vMat < 4.5) {
             // Rock: strata, like stacked paper.
             float st = fract(gy * 2.1 + sin(gw.x * 0.7 + gw.y * 0.9) * 0.12);
@@ -253,8 +307,9 @@ const GROUND_PATCH: ToonShaderPatch = {
           }
           // Layer edges: grass over sand, path cut into grass, plaza set into grass.
           if (vMat < 3.5) {
-            gc = tdLayerEdge(gc, vField.x, 0.5, 0.15);
-            gc = tdLayerEdge(gc, vField.y, 0.26, 0.11);
+            // A path runs over the sand line and ends at the plaza's rim, so it hides one edge and never marks the other.
+            if (vMat < 1.5) gc = tdLayerEdge(gc, vField.x, 0.5, 0.15);
+            if (vMat < 2.5) gc = tdLayerEdge(gc, vField.y, 0.26, 0.11);
             gc = tdLayerEdge(gc, -gPlaza, 0.3, 0.1);
           }
           // Waterline: wet band, two old tide lines, a moving lace of foam, stepped sea bed.
@@ -287,8 +342,21 @@ export const warmGlowMat = (level: number) => toonMaterial('#ffffff', { vertexCo
 /** Cool crystal glow, tinted per instance. */
 export const crystalMat = (level: number) => toonMaterial('#ffffff', { emissive: '#a99cff', emissiveIntensity: 0.12 + LEVELS[level] * 0.45 });
 
+/** Sway, with the glow kept to the petals: stems and leaves (the darker vertex tones) stay unlit. */
+const BLOOM_PATCH: ToonShaderPatch = {
+  key: 'bloom',
+  apply(shader) {
+    SWAY_PATCH.apply(shader);
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <emissivemap_fragment>',
+      `#include <emissivemap_fragment>
+        totalEmissiveRadiance *= vColor.rgb * smoothstep(0.45, 0.75, max(vColor.r, max(vColor.g, vColor.b)));`
+    );
+  }
+};
+
 /** Star blooms: swaying, and softly lit from within once night falls. */
-export const bloomMat = (level: number) => toonMaterial('#ffffff', { vertexColors: true, emissive: '#ffd98a', emissiveIntensity: [0, 0.1, 0.22, 0.34][level], shader: SWAY_PATCH });
+export const bloomMat = (level: number) => toonMaterial('#ffffff', { vertexColors: true, emissive: '#fff0cc', emissiveIntensity: [0, 0.16, 0.34, 0.5][level], shader: BLOOM_PATCH });
 
 export function nightLevel(night: number): number {
   return night < 0.15 ? 0 : night < 0.4 ? 1 : night < 0.7 ? 2 : 3;

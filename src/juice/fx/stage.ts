@@ -11,6 +11,7 @@
  *  - every particle carries a tag, so the effects of one completion can be taken back when it is undone.
  */
 import { getSettings } from '../../core/settings';
+import { costEnd, costStart } from './cost';
 import { clampLocalGlow, clampScreenFlash, flashGuard, LOCAL_GLOW_MAX_SHARE } from './flashGuard';
 import { IndexPool } from './pool';
 
@@ -19,6 +20,12 @@ export const CONFETTI_COLORS = ['#ffb38a', '#f7a8c4', '#ffd166', '#8fd3c7', '#a7
 export const STAGE_CAPACITY = 360;
 /** Largest single confetti request. */
 export const BURST_MAX = 160;
+
+/**
+ * Longest step of one frame. Effects keep real time down to 4 fps (a payout that ran in slow motion would still be
+ * landing when its Undo toast leaves); only a longer stall, such as a hidden tab, is skipped over.
+ */
+const MAX_STEP_S = 0.25;
 
 const RECT = 0;
 const CIRCLE = 1;
@@ -74,6 +81,18 @@ let last = 0;
 let dpr = 1;
 let viewW = 0;
 let viewH = 0;
+
+/**
+ * The window over the card: while payout pieces land on a celebration card (fx/payout.ts, `redirect`), a second
+ * small canvas the size of that card, above it, draws those pieces and nothing else. Confetti stays behind.
+ */
+let overCanvas: HTMLCanvasElement | null = null;
+let over2d: CanvasRenderingContext2D | null = null;
+let overOn = false;
+let overX = 0;
+let overY = 0;
+let overW = 0;
+let overH = 0;
 
 // the screen bloom is a single shared value, not a particle
 let bloomPeak = 0;
@@ -180,6 +199,14 @@ function buildGlow(): HTMLCanvasElement | null {
   return c;
 }
 
+/**
+ * The effects live beside the game's own layers, inside #root: the screen pop animates a transform on it, which
+ * makes it a stacking context of its own, and a canvas outside would jump in front of the card while it runs.
+ */
+function layerHost(): HTMLElement {
+  return document.getElementById('root') ?? document.body;
+}
+
 function ensureCanvas(): boolean {
   if (canvas && ctx2d) return true;
   if (canvasUnavailable || typeof document === 'undefined' || !document.body) return false;
@@ -199,7 +226,7 @@ function ensureCanvas(): boolean {
   c.className = 'cel-confetti';
   c.setAttribute('aria-hidden', 'true');
   Object.assign(c.style, { position: 'fixed', inset: '0', width: '100%', height: '100%', pointerEvents: 'none', zIndex: '85' });
-  document.body.appendChild(c);
+  layerHost().appendChild(c);
   canvas = c;
   ctx2d = g;
   resize();
@@ -241,6 +268,43 @@ function sprite(g: CanvasRenderingContext2D, col: number, row: number, cx: numbe
   g.drawImage(atlas, col * CELL, row * CELL, CELL, CELL, -s / 2, -s / 2, s, s);
 }
 
+/** Let payout pieces show on top of a card that covers this rectangle (viewport px), until none are flying. */
+export function openCardWindow(left: number, top: number, width: number, height: number): void {
+  if (!ctx2d || typeof document === 'undefined') return;
+  if (!overCanvas) {
+    const c = document.createElement('canvas');
+    const g = c.getContext('2d');
+    if (!g) return;
+    c.className = 'cel-over';
+    c.setAttribute('aria-hidden', 'true');
+    // above the card (86), below onboarding (90)
+    Object.assign(c.style, { position: 'fixed', left: '0', top: '0', pointerEvents: 'none', zIndex: '87' });
+    layerHost().appendChild(c);
+    overCanvas = c;
+    over2d = g;
+  }
+  const w = Math.ceil(width);
+  const h = Math.ceil(height);
+  if (overOn && overX === left && overY === top && overW === w && overH === h) return;
+  overX = left;
+  overY = top;
+  overW = w;
+  overH = h;
+  overCanvas.width = Math.round(w * dpr);
+  overCanvas.height = Math.round(h * dpr);
+  overCanvas.style.width = `${w}px`;
+  overCanvas.style.height = `${h}px`;
+  overCanvas.style.transform = `translate(${left}px, ${top}px)`;
+  overCanvas.style.display = 'block';
+  overOn = true;
+}
+
+function closeCardWindow(): void {
+  if (!overOn) return;
+  overOn = false;
+  if (overCanvas) overCanvas.style.display = 'none';
+}
+
 /** Position of a flyer at progress k: a short pop outwards, a breath, then an accelerating swoop to the target. */
 function flyerAt(i: number, k: number): void {
   const out = k < 0.28 ? k / 0.28 : 1;
@@ -259,6 +323,9 @@ function flyerAt(i: number, k: number): void {
   x[i] = hx + (tx[i] - hx) * e + bow;
   y[i] = hy + (ty[i] - hy) * e - Math.abs(bow) * 0.35;
 }
+
+/** Flyers drawn in the current frame (the card window closes when there are none left). */
+let flying = 0;
 
 /** Advance everything by dt seconds and, when a context is given, draw it. */
 function advance(dt: number, g: CanvasRenderingContext2D | null): void {
@@ -350,7 +417,11 @@ function advance(dt: number, g: CanvasRenderingContext2D | null): void {
           sprite(g, col, 2, px[i] + (px[i] - x[i]) * 1.4, py[i] + (py[i] - y[i]) * 1.4, s * 0.8, 0, 1);
         }
         g.globalAlpha = 1;
-        sprite(g, col, 2, x[i], y[i], s, color[i] === SLOT_STARS ? rot[i] + u * 5 : 0, color[i] === SLOT_COINS ? Math.max(0.35, Math.abs(Math.cos(phase[i] + u * 9))) : 1);
+        const angle = color[i] === SLOT_STARS ? rot[i] + u * 5 : 0;
+        const squash = color[i] === SLOT_COINS ? Math.max(0.35, Math.abs(Math.cos(phase[i] + u * 9))) : 1;
+        sprite(g, col, 2, x[i], y[i], s, angle, squash);
+        flying++;
+        if (overOn && over2d && x[i] > overX - s && x[i] < overX + overW + s && y[i] > overY - s && y[i] < overY + overH + s) sprite(over2d, col, 2, x[i] - overX, y[i] - overY, s, angle, squash);
         break;
       }
       case MOTE: {
@@ -390,13 +461,20 @@ function advance(dt: number, g: CanvasRenderingContext2D | null): void {
 function frame(t: number): void {
   raf = 0;
   if (!ctx2d || !canvas) return;
-  const dt = Math.min(0.05, last ? (t - last) / 1000 : 0.016);
+  const began = costStart();
+  const dt = Math.min(MAX_STEP_S, last ? (t - last) / 1000 : 0.016);
   last = t;
   const g = ctx2d;
   g.setTransform(1, 0, 0, 1, 0, 0);
   g.globalAlpha = 1;
   g.clearRect(0, 0, canvas.width, canvas.height);
+  if (overOn && over2d && overCanvas) {
+    over2d.setTransform(1, 0, 0, 1, 0, 0);
+    over2d.clearRect(0, 0, overCanvas.width, overCanvas.height);
+  }
+  flying = 0;
   advance(dt, g);
+  if (flying === 0) closeCardWindow();
   g.globalAlpha = 1;
   if (pool.count > 0 || bloomDur > 0) {
     raf = requestAnimationFrame(frame);
@@ -405,6 +483,7 @@ function frame(t: number): void {
     g.clearRect(0, 0, canvas.width, canvas.height);
     last = 0;
   }
+  costEnd('stage', began);
 }
 
 function kick(): void {
@@ -597,6 +676,28 @@ export function flyerTo(slot: Slot, x0: number, y0: number, targetX: number, tar
   return true;
 }
 
+/** Shift where a payout's waiting pieces will leave from (the card they come out of has only just appeared). */
+export function moveWaitingFlyers(tagId: number, x0: number, y0: number): void {
+  for (let n = 0; n < pool.count; n++) {
+    const i = pool.active[n];
+    if (kind[i] !== FLYER || tag[i] !== tagId || life[i] >= 0) continue;
+    bx[i] += x0 - ax[i];
+    by[i] += y0 - ay[i];
+    ax[i] = x[i] = px[i] = x0;
+    ay[i] = y[i] = py[i] = y0;
+  }
+}
+
+/** Send the flyers of one payout that are still on their way to a new spot (what they were flying to got covered). */
+export function retargetFlyers(tagId: number, slot: Slot, targetX: number, targetY: number): void {
+  for (let n = 0; n < pool.count; n++) {
+    const i = pool.active[n];
+    if (kind[i] !== FLYER || tag[i] !== tagId || color[i] !== slot) continue;
+    tx[i] = targetX;
+    ty[i] = targetY;
+  }
+}
+
 /** Anticipation: a few motes drawn in towards a pressed control, as if the reward were gathering under the thumb. */
 export function gatherAt(px0: number, py0: number, count = 6, radius = 30): void {
   if (getSettings().reducedMotion) return;
@@ -670,6 +771,7 @@ export function cancelTag(tagId: number, out: [number, number, number] = [0, 0, 
 /** Drop everything at once (save reset). */
 export function clearStage(): void {
   pool.clear();
+  closeCardWindow();
   bloomDur = 0;
   kick();
 }

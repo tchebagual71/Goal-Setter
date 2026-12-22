@@ -229,7 +229,8 @@ export const collar = (mat: WearableMat, w = 0.075): WearablePart => box(w, 0.04
 
 /** Options for a part on both feet. */
 export const FEET: Opt = { at: 'legL', sym: true };
-export const foot = (mat: WearableMat, s: V3 = [0.95, 0.62, 1.32]): WearablePart => part('sphere', [0.07, 12, 10], mat, [0, -0.232, 0.022], { ...FEET, s });
+/** Rounded shoe upper; tall ones sit higher so they never show through the sole. */
+export const foot = (mat: WearableMat, s: V3 = [0.95, 0.62, 1.32]): WearablePart => part('sphere', [0.07, 12, 10], mat, [0, Math.max(-0.232, -0.266 + 0.07 * s[1]), 0.022], { ...FEET, s });
 export const sole = (mat: WearableMat, h = 0.02): WearablePart => tube(0.074, 0.074, h, mat, [0, -0.272 + h / 2, 0.022], { ...FEET, s: [0.98, 1, 1.36] }, 12);
 export const shaft = (rTop: number, rBottom: number, h: number, mat: WearableMat): WearablePart => tube(rTop, rBottom, h, mat, [0, -0.235 + h / 2, 0], FEET, 12);
 
@@ -244,7 +245,12 @@ export const wrapHood = (mat: WearableMat): WearablePart[] => [
 /** Rolled edge around the face opening of `wrapHood`. */
 export const hoodEdge = (mat: WearableMat, t = 0.02): WearablePart => ring(0.212, t, mat, [0, 0, 0.15]);
 /** Rolled hem where a head wrap meets the brow and nape; `y` is its height at the middle of the head, `lean` how much higher the front is. */
-export const wrapHem = (mat: WearableMat, y: number, lean = 0.33): WearablePart => ring(0.249, 0.02, mat, [0, y, 0], { r: [Q - lean, 0, 0] });
+export const wrapHem = (mat: WearableMat, y: number, lean = 0.33): WearablePart => ring(0.254, 0.021, mat, [0, y, 0], { r: [Q - lean, 0, 0] });
+/** Arms of a pair of glasses, hugging the head from the frame's outer edge back to the ears. */
+export const temples = (mat: WearableMat, y = -0.015): WearablePart => ring(0.2615, 0.0062, mat, [0, y, 0], { at: 'head', r: [Q, 0, -0.05], sym: true }, 1.05);
+/** Flat strap around the back of the head from one side of the eyewear to the other; `gap` is the half angle left open in front. */
+export const headStrap = (mat: WearableMat, y: number, R = 0.258, gap = 0.52, t = 0.007): WearablePart =>
+  ring(R, t, mat, [0, y, 0], { at: 'head', r: [Q, 0, Q + gap], s: [1, 1, 2] }, Math.PI * 2 - gap * 2);
 /** Diagonal strap from the right shoulder to the left hip. */
 export const strap = (mat: WearableMat, t = 0.012): WearablePart => ring(0.2, t, mat, [0, 0.42, 0], { r: [-Q, 0.75, 0], s: [1.03, 0.86, 1] });
 

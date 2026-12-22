@@ -3,7 +3,8 @@
  * every 25★ past the end of the Star Tree). Never sold, dropped or gifted. OWNER: progression (content entries).
  */
 import type { ItemDef, OutfitPattern, OutfitSlot, Rarity } from '../../core/types';
-import { bench, bx, cn, cp, cy, dd, ic, legs, model, pottedPlant, rb, sofa, sp, table, tr } from '../models';
+import { bench, pottedPlant, sofa, table } from '../builders';
+import { bx, cn, cp, cy, dd, ic, legs, model, rb, sp, tr } from '../models';
 import { placeable, type PlaceableArgs } from './make';
 
 /** Lifetime stars at which the set starts to appear (the last fixed Star Tree node). */

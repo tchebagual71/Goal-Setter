@@ -1,7 +1,7 @@
 /**
  * Shared UI kit. OWNER: lead (src/core). All panels use these so the game has one consistent look.
  */
-import { useEffect, useId, useRef, type ButtonHTMLAttributes, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react';
 import { bus, type SfxName } from '../events';
 import { inputState } from '../input';
 import { useUI } from '../ui-store';
@@ -74,7 +74,7 @@ export interface PanelProps {
    * 'all' = Add task + Quest log, 'add' = Add task only, 'none' = no shortcuts.
    */
   shortcuts?: 'all' | 'add' | 'none';
-  /** Make the scrolling body a tab stop (for panels with no focusable content, so keyboard users can scroll). */
+  /** Make the scrolling body a tab stop. Happens by itself while a panel has no focusable content, so keyboard users can always scroll. */
   bodyFocusable?: boolean;
 }
 
@@ -93,6 +93,7 @@ const panelStack: symbol[] = [];
  */
 const KB_MIN = 80;
 const KB_SETTLE_MS = 700;
+const KB_FIRST_MS = 60;
 const KB_MEMORY_KEY = 'tidy:kb-height';
 let kbUsers = 0;
 let kbRaf = 0;
@@ -117,7 +118,10 @@ function rememberedKeyboard(): number {
   return kbRemembered;
 }
 
+let kbApplied = 0;
 function applyKbInset(px: number): void {
+  if (px === kbApplied) return;
+  kbApplied = px;
   const root = document.documentElement;
   root.style.setProperty('--kb-inset', `${px}px`);
   if (px > 0) root.dataset.kb = '1';
@@ -157,17 +161,25 @@ function isTextEntry(el: EventTarget | null): boolean {
   return el.isContentEditable;
 }
 
-function onKbFocusIn(e: FocusEvent): void {
-  if (!isTextEntry(e.target) || !(e.target as HTMLElement).closest('.ti-backdrop')) return;
-  if (!keyboardOverlaysPage() || document.documentElement.dataset.kb) return;
+/** Apply the remembered height for a text field in a sheet that just took focus. True when a guess was applied. */
+function predictKb(el: EventTarget | null): boolean {
+  if (!isTextEntry(el) || !(el as HTMLElement).closest('.ti-backdrop')) return false;
+  if (!keyboardOverlaysPage() || document.documentElement.dataset.kb) return false;
   const guess = rememberedKeyboard();
-  if (guess <= 0) return;
+  if (guess <= 0) return false;
   applyKbInset(guess);
   clearTimeout(kbTimer);
   kbTimer = setTimeout(measureKbInset, KB_SETTLE_MS);
+  return true;
 }
 
-function onKbFocusOut(): void {
+function onKbFocusIn(e: FocusEvent): void {
+  predictKb(e.target);
+}
+
+function onKbFocusOut(e: FocusEvent): void {
+  // Only leaving a text field can put the keyboard away.
+  if (!isTextEntry(e.target)) return;
   clearTimeout(kbTimer);
   kbTimer = setTimeout(measureKbInset, 350);
 }
@@ -180,7 +192,13 @@ function watchKeyboard(): () => void {
     vv.addEventListener('scroll', scheduleKbMeasure);
     document.addEventListener('focusin', onKbFocusIn);
     document.addEventListener('focusout', onKbFocusOut);
-    measureKbInset();
+    // Measuring forces a layout of the sheet that is just opening, so it happens only when a text field already
+    // has focus (no keyboard otherwise), and after the sheet's first paint, when the layout is there to be read.
+    // An auto-focused field took focus before the listeners above existed: predict for it here.
+    if (isTextEntry(document.activeElement) && !predictKb(document.activeElement)) {
+      clearTimeout(kbTimer);
+      kbTimer = setTimeout(measureKbInset, KB_FIRST_MS);
+    }
   }
   return () => {
     if (--kbUsers === 0) {
@@ -249,7 +267,13 @@ function useSheetDrag(panelRef: RefObject<HTMLDivElement | null>, close: () => v
       }
       el.style.transform = `translateY(${el.offsetHeight}px)`;
       const a = el.animate([{ transform: `translateY(${dy}px)` }, { transform: `translateY(${el.offsetHeight}px)` }], { duration: 170, easing: 'cubic-bezier(0.5, 0, 0.9, 0.4)' });
-      a.onfinish = a.oncancel = () => closeRef.current();
+      a.onfinish = a.oncancel = () => {
+        closeRef.current();
+        // A panel may decline to close (or show something else in the same sheet): never leave it off screen.
+        requestAnimationFrame(() => {
+          if (el.isConnected) el.style.transform = '';
+        });
+      };
     } else if (dy !== 0 && !motionReduced() && typeof el.animate === 'function') {
       el.animate([{ transform: `translateY(${dy}px)` }, { transform: 'translateY(0)' }], { duration: 260, easing: 'cubic-bezier(0.2, 1.2, 0.4, 1)' });
     }
@@ -271,10 +295,10 @@ function useSheetDrag(panelRef: RefObject<HTMLDivElement | null>, close: () => v
         if (dy < SHEET_DRAG_SLOP) return;
         d.active = true;
         try {
-        e.currentTarget.setPointerCapture?.(e.pointerId);
-      } catch {
-        /* the pointer is already gone: the gesture just ends without capture */
-      }
+          e.currentTarget.setPointerCapture?.(e.pointerId);
+        } catch {
+          /* the pointer is already gone: the gesture just ends without capture */
+        }
         el.style.transition = 'none';
       }
       const dt = e.timeStamp - d.lastT;
@@ -304,12 +328,38 @@ function useSheetDrag(panelRef: RefObject<HTMLDivElement | null>, close: () => v
   };
 }
 
+const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/** True while `ref`'s content has nothing the keyboard can reach (a page of text, or only disabled buttons). */
+function useNothingFocusable(ref: RefObject<HTMLElement | null>): boolean {
+  const [none, setNone] = useState(false);
+  // Before the first paint: a keyboard is never one frame ahead of its tab stop.
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const look = () => setNone(el.querySelector(FOCUSABLE) === null);
+    look();
+    if (typeof MutationObserver === 'undefined') return;
+    const mo = new MutationObserver(look);
+    mo.observe(el, { subtree: true, childList: true, attributes: true, attributeFilter: ['disabled'] });
+    return () => mo.disconnect();
+  }, [ref]);
+  return none;
+}
+
 /** Modal bottom sheet (centered dialog on wide screens) with focus trap and Escape-to-close. */
 export function Panel({ title, children, footer, onClose, headerExtra, className = '', testId, shortcuts = 'all', bodyFocusable = false }: PanelProps) {
   const closePanel = useUI((s) => s.closePanel);
   const close = onClose ?? closePanel;
   const ref = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const bodyIsStop = useNothingFocusable(bodyRef) || bodyFocusable;
   const titleId = useId();
+  // Read through a ref: a caller's inline `onClose` must not re-run the focus effect below on every render.
+  const closeRef = useRef(close);
+  useEffect(() => {
+    closeRef.current = close;
+  });
   const sheetDrag = useSheetDrag(ref, close);
 
   useEffect(() => watchKeyboard(), []);
@@ -325,7 +375,7 @@ export function Panel({ title, children, footer, onClose, headerExtra, className
       if (panelStack[panelStack.length - 1] !== token) return;
       if (e.key === 'Escape') {
         e.stopPropagation();
-        close();
+        closeRef.current();
       } else if (e.key === 'Tab' && el) {
         const items = [...el.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])')];
         if (items.length === 0) return;
@@ -350,7 +400,7 @@ export function Panel({ title, children, footer, onClose, headerExtra, className
       const a = document.activeElement as HTMLElement | null;
       inputState.typing = !!a && (a.isContentEditable || a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT');
     };
-  }, [close]);
+  }, []);
 
   return (
     <div
@@ -389,7 +439,7 @@ export function Panel({ title, children, footer, onClose, headerExtra, className
             </svg>
           </IconButton>
         </div>
-        <div className="ti-panel__body" {...(bodyFocusable ? { tabIndex: 0, role: 'region', 'aria-labelledby': titleId } : {})}>
+        <div ref={bodyRef} className="ti-panel__body" {...(bodyIsStop ? { tabIndex: 0, role: 'region', 'aria-labelledby': titleId } : {})}>
           {children}
         </div>
         {footer && <div className="ti-panel__foot">{footer}</div>}
@@ -406,8 +456,19 @@ export interface TabsProps<T extends string> {
 }
 
 export function Tabs<T extends string>({ tabs, value, onChange, label }: TabsProps<T>) {
+  const listRef = useRef<HTMLDivElement>(null);
+  // A tab picked at the edge of a scrolling row comes fully into view, with a peek at its neighbours.
+  useEffect(() => {
+    const list = listRef.current;
+    const on = list?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (!list || !on || list.scrollWidth <= list.clientWidth) return;
+    const l = list.getBoundingClientRect();
+    const t = on.getBoundingClientRect();
+    list.scrollTo?.({ left: list.scrollLeft + t.left + t.width / 2 - (l.left + l.width / 2), behavior: motionReduced() ? 'auto' : 'smooth' });
+  }, [value]);
   return (
     <div
+      ref={listRef}
       className="ti-tabs"
       role="tablist"
       aria-label={label}
@@ -424,8 +485,7 @@ export function Tabs<T extends string>({ tabs, value, onChange, label }: TabsPro
         bus.emit('ui:sfx', { name: 'tap' });
         onChange(tabs[n].id);
         const btns = e.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]');
-        btns[n]?.focus();
-        btns[n]?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+        btns[n]?.focus({ preventScroll: true });
       }}
     >
       {tabs.map((t) => (

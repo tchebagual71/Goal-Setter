@@ -1,6 +1,6 @@
-/** DOM item icon: an SVG front projection of the item's primitive model, the avatar's own picture of a garment or a tool glyph. */
+/** DOM item icon: a picture of the item's own model (an SVG front projection until it is drawn), the avatar's own picture of a garment or a tool glyph. */
 import { memo, useId, type ReactNode } from 'react';
-import { ItemThumb } from '../avatar';
+import { ItemThumb, ModelThumb } from '../avatar';
 import type { ItemDef, ItemId, ModelSpec, OutfitPattern, Primitive, ToolKind } from '../core/types';
 import { itemById, toolKindOfItem } from './content-source';
 import { modelBounds, primitiveHalfExtents } from './mount';
@@ -361,6 +361,11 @@ export function ToolSvg({ kind, color, size }: { kind: ToolKind; color: string; 
 /* public component                                                    */
 /* ------------------------------------------------------------------ */
 
+/** The real model, photographed; its flat outline stands in until the picture is ready or without WebGL. */
+export function ModelIcon({ spec, size }: { spec: ModelSpec; size: number }) {
+  return <ModelThumb model={spec} size={size} fallback={<ModelSvg spec={spec} size={size} />} />;
+}
+
 export interface ItemIconProps {
   itemId: ItemId;
   size?: number;
@@ -380,7 +385,7 @@ export const ItemIcon = memo(function ItemIcon({ itemId, size = 48, silhouette =
     const kind = item.tool?.kind ?? toolKindOfItem(item.id) ?? 'net';
     body = <ToolSvg kind={kind} color={item.iconColor} size={size} />;
   } else if (item.model && item.model.parts.length > 0) {
-    body = <ModelSvg spec={item.model} size={size} />;
+    body = <ModelIcon spec={item.model} size={size} />;
   } else {
     body = <span className="pg-icon-fallback" style={{ width: size * 0.7, height: size * 0.7, background: item.iconColor }} />;
   }

@@ -97,7 +97,7 @@ const builders: Record<PropType, () => PropParts> = {
       f.add(T.taper(0.7), TRUNK, [0, 0.55, 0], [0.3, 1.1, 0.3]);
       canopyBalls(t, c, 1.6, 0.92);
       const fruits: [number, number, number][] = [[0.7, 1.5, 0.35], [-0.55, 1.4, 0.5], [0.2, 1.25, 0.85], [-0.75, 1.65, -0.2], [0.55, 1.9, -0.55], [0.0, 2.1, 0.7]];
-      fruits.forEach((p, i) => f.add(T.smoothBall(), i % 2 ? '#ff7b6b' : '#ffb347', p, [0.24, 0.24, 0.24]));
+      fruits.forEach((p, i) => f.add(T.ball(), i % 2 ? '#ff7b6b' : '#ffb347', p, [0.24, 0.24, 0.24]));
     }),
   // Cypress: the harbour's tall green flame.
   cypress: () =>
@@ -132,9 +132,9 @@ const builders: Record<PropType, () => PropParts> = {
         const a = (i / 6) * Math.PI * 2 + 0.4;
         const r = i % 2 ? 0.55 : 0.75;
         const y = 1.3 + Math.sqrt(Math.max(0, 1 - (r / 1.0) ** 2)) * 0.62;
-        f.add(T.smoothBall(), '#fffaf0', [Math.cos(a) * r, y, Math.sin(a) * r], [0.26, 0.12, 0.26]);
+        f.add(T.ball(), '#fffaf0', [Math.cos(a) * r, y, Math.sin(a) * r], [0.26, 0.12, 0.26]);
       }
-      f.add(T.smoothBall(), '#fffaf0', [0, 1.92, 0], [0.32, 0.12, 0.32]);
+      f.add(T.ball(), '#fffaf0', [0, 1.92, 0], [0.32, 0.12, 0.32]);
     }),
   cactus: () =>
     parts((f, t) => {
@@ -146,8 +146,8 @@ const builders: Record<PropType, () => PropParts> = {
       t.add(T.cyl(8), W, [-0.3, 0.55, 0], [0.2, 0.36, 0.2], { rot: [0, 0, Math.PI / 2] });
       t.add(T.cyl(8), W, [-0.47, 0.75, 0], [0.22, 0.45, 0.22]);
       t.add(T.smoothBall(), W, [-0.47, 0.98, 0], [0.22, 0.22, 0.22]);
-      f.add(T.smoothBall(), '#ff8fab', [0, 1.86, 0], [0.24, 0.14, 0.24]);
-      f.add(T.smoothBall(), '#ffd166', [0.5, 1.42, 0], [0.14, 0.1, 0.14]);
+      f.add(T.ball(), '#ff8fab', [0, 1.86, 0], [0.24, 0.14, 0.24]);
+      f.add(T.ball(), '#ffd166', [0.5, 1.42, 0], [0.14, 0.1, 0.14]);
     }),
   crystal: () =>
     parts((f, t) => {
@@ -177,7 +177,7 @@ const builders: Record<PropType, () => PropParts> = {
       t.add(T.ball(), W, [0.42, 0.35, 0.15], [0.75, 0.65, 0.75], { ao: 0.3 });
       t.add(T.ball(), W, [-0.36, 0.35, -0.1], [0.8, 0.7, 0.8], { ao: 0.3 });
       const berries: [number, number, number][] = [[0.3, 0.7, 0.35], [-0.2, 0.75, 0.38], [0.55, 0.5, -0.15], [-0.5, 0.55, 0.2], [0.05, 0.85, -0.3], [0.65, 0.35, 0.3]];
-      berries.forEach((p) => f.add(T.smoothBall(), '#e85d75', p, [0.13, 0.13, 0.13]));
+      berries.forEach((p) => f.add(T.ball(), '#e85d75', p, [0.13, 0.13, 0.13]));
       c.add(T.halfBall(), SNOW, [0, 0.76, 0], [0.8, 0.28, 0.8]);
     }),
   rock: () =>
@@ -276,7 +276,7 @@ const builders: Record<PropType, () => PropParts> = {
       f.add(T.cyl(5), '#f4efe6', [0, 0.95, 0], [0.06, 1.9, 0.06], { rot: [0, 0, 0.1] });
       t.add(T.cone(4), W, [-0.09, 1.84, 0], [2.1, 0.5, 2.1], { rot: [0, 0, 0.1] });
       f.add(T.cone(4), '#fffaf0', [-0.09, 1.86, 0], [2.06, 0.5, 2.06], { rot: [0, Math.PI / 4, 0.1], order: 'ZYX' });
-      f.add(T.smoothBall(), '#fffaf0', [-0.12, 2.12, 0], [0.12, 0.12, 0.12]);
+      f.add(T.ball(), '#fffaf0', [-0.12, 2.12, 0], [0.12, 0.12, 0.12]);
       t.add(T.box(), W, [0.35, 0.03, 0.25], [0.7, 0.03, 1.3], { rot: [0, 0.3, 0] });
     }),
   // Dandelion clock: a seed head on a stalk (the meadow's drifting seeds come from these).
@@ -291,7 +291,7 @@ const builders: Record<PropType, () => PropParts> = {
   // colour, stem and leaves in a deep tone of the same hue.
   starbloom: () =>
     parts((_f, t) => {
-      const DEEP = '#55654f';
+      const DEEP = '#93a886';
       t.add(T.cyl(4), DEEP, [0, 0.14, 0], [0.035, 0.28, 0.035]);
       t.add(T.frond(0.3, 2), DEEP, [0, 0.04, 0], [0.11, 0.2, 0.2], { rot: [-0.5, 0.6, 0], order: 'YXZ' });
       t.add(T.frond(0.3, 2), DEEP, [0, 0.04, 0], [0.11, 0.2, 0.18], { rot: [-0.5, 3.6, 0], order: 'YXZ' });

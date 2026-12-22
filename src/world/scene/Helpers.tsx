@@ -2,11 +2,13 @@
 import { useFrame, useThree } from '@react-three/fiber';
 import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
+import { onAppPause, onAppResume } from '../../core/platform';
 import { getSettings, useSettings } from '../../core/settings';
 import { frameGovernor } from '../../core/three/FrameGovernor';
 import { toonMaterial } from '../../core/three/toon';
 import { getIslandData } from '../gen/island';
 import { terrainHeight } from '../gen/shape';
+import { qualityState, resetWindow, stepQuality, type QualityState } from '../quality';
 import { useWorld, worldRuntime } from '../store';
 
 const blobGeo = new THREE.CircleGeometry(0.5, 20).rotateX(-Math.PI / 2);
@@ -37,68 +39,44 @@ export function TapMarker() {
 }
 
 /**
- * Adaptive quality: with quality 'auto', lowers DPR (toward 1) and particle counts when frames are slow (> 20 ms),
- * and raises them back when comfortable.
+ * Applies the quality setting: fixed tiers for low and high; 'auto' follows the measured frame rate (quality.ts):
+ * resolution (toward DPR 1) and particles first, then the shader extras.
  */
 export function AdaptiveQuality() {
   const setDpr = useThree((s) => s.setDpr);
   const quality = useSettings((s) => s.settings.quality);
-  const st = useRef({ acc: 0, frames: 0, dpr: 1, max: 1.75, good: 0 });
+  const st = useRef<QualityState | null>(null);
 
   useEffect(() => {
-    const device = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-    const s = st.current;
-    if (quality === 'low') {
-      s.dpr = Math.min(device, 0.85);
-      worldRuntime.particleScale = 0.45;
-    } else if (quality === 'high') {
-      s.dpr = Math.min(device, 2);
-      worldRuntime.particleScale = 1;
-    } else {
-      s.max = Math.min(device, 1.75);
-      s.dpr = s.max;
-      worldRuntime.particleScale = 1;
+    const device = window.devicePixelRatio || 1;
+    worldRuntime.extras = quality !== 'low';
+    worldRuntime.particleScale = quality === 'low' ? 0.45 : 1;
+    st.current = null;
+    if (quality !== 'auto') {
+      setDpr(quality === 'low' ? Math.min(device, 0.85) : Math.min(device, 2));
+      return;
     }
-    s.acc = 0;
-    s.frames = 0;
-    s.good = 0;
+    const s = qualityState(Math.min(device, 1.75));
+    st.current = s;
     setDpr(s.dpr);
+    // Time away is not a frame rate.
+    const reset = () => resetWindow(s);
+    const offPause = onAppPause(reset);
+    const offResume = onAppResume(reset);
+    return () => {
+      offPause();
+      offResume();
+    };
   }, [quality, setDpr]);
 
   useFrame((_, dt) => {
-    if (quality !== 'auto') return;
     const s = st.current;
-    if (frameGovernor.throttled) {
-      // Deliberately reduced frame rate behind a panel: not a performance signal.
-      s.acc = 0;
-      s.frames = 0;
-      return;
-    }
-    s.acc += dt;
-    s.frames++;
-    if (s.acc < 2) return;
-    const avg = s.acc / s.frames;
-    s.acc = 0;
-    s.frames = 0;
-    if (avg > 0.1) return; // tab was hidden or paused
-    if (avg > 0.02) {
-      s.good = 0;
-      worldRuntime.particleScale = Math.max(0.4, worldRuntime.particleScale - 0.2);
-      if (s.dpr > 1) {
-        s.dpr = Math.max(1, s.dpr - 0.25);
-        setDpr(s.dpr);
-      }
-    } else if (avg < 0.0145) {
-      s.good++;
-      if (s.good >= 3) {
-        s.good = 0;
-        worldRuntime.particleScale = Math.min(1, worldRuntime.particleScale + 0.2);
-        if (s.dpr < s.max) {
-          s.dpr = Math.min(s.max, s.dpr + 0.25);
-          setDpr(s.dpr);
-        }
-      }
-    }
+    if (!s) return;
+    const dpr = s.dpr;
+    if (!stepQuality(s, dt, frameGovernor.throttled)) return;
+    worldRuntime.particleScale = s.particles;
+    worldRuntime.extras = s.extras;
+    if (s.dpr !== dpr) setDpr(s.dpr);
   });
   return null;
 }

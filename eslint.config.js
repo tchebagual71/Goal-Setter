@@ -53,43 +53,6 @@ const moduleBoundaries = {
   }
 };
 
-/**
- * Known violations, by file, so that CI can gate on everything else. Only ever remove lines: a file that has been
- * fixed leaves this list, and new code never joins it.
- */
-const BASELINE = [
-  {
-    // `useMemo(() => readsTheStores(id), [id, coins, claimed])`: the extra dependencies are there on purpose, as "look
-    // again when these change". Clearer: pass the values in, or select the result from the store.
-    rule: 'react-hooks/exhaustive-deps',
-    files: [
-      'src/progression/PlacedDecor.tsx',
-      'src/progression/ShopPanel.tsx',
-      'src/seasons/scene/SeasonsScene.tsx',
-      'src/seasons/ui/CalendarTab.tsx',
-      'src/villagers/Villagers.tsx'
-    ]
-  },
-  {
-    // A starting value that every path overwrites. Harmless; drop the initializer.
-    rule: 'no-useless-assignment',
-    files: ['src/juice/celebration/CelebrationOverlay.tsx', 'src/juice/fx/confetti.ts', 'src/progression/store.ts']
-  },
-  {
-    // Deep imports of src/content/items. Export what is needed from src/content/index.ts, import that, and delete this.
-    rule: 'tidy/module-boundaries',
-    files: [
-      'src/avatar/rig.ts',
-      'src/avatar/wear.ts',
-      'src/progression/browse.tsx',
-      'src/progression/home.ts',
-      'src/progression/mount.ts',
-      'src/progression/sets.ts',
-      'src/progression/store.ts'
-    ]
-  }
-];
-
 export default tseslint.config(
   { ignores: ['dist', 'dev-dist', 'node_modules', 'playwright-report', 'test-results', 'perf-results', '.vercel'] },
   js.configs.recommended,
@@ -143,5 +106,4 @@ export default tseslint.config(
       'no-empty-pattern': 'off'
     }
   },
-  ...BASELINE.map(({ rule, files }) => ({ files, rules: { [rule]: 'off' } }))
 );

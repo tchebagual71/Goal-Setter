@@ -21,10 +21,10 @@
 import { COMPACTORS } from './compact';
 import { E2E_SELF_CHECKS, scoped } from './e2e';
 import { bus } from './events';
-import { canMirrorSave, exportTextFile, mirrorSave, onAppPause, onAppResume, requestPersistentStorage, storageEstimate } from './platform';
+import { canMirrorSave, exportTextFile, mirrorSave, onAppPause, onAppResume, readSaveMirror, requestPersistentStorage, storageEstimate } from './platform';
 import { gunzip, gzip, isPacked, pack, unpack } from './save-codec';
 import { canonicalJson, diff } from './save-delta';
-import type { WriteReply, WriteRequest } from './save-worker';
+import type { WriteReply, WriteRequest } from './save-writer';
 import { SAVE_VERSION, type SaveFile } from './types';
 
 /** One step of a slice's migration path: turns data stored by version `from` into the shape of version `from + 1`. */
@@ -417,7 +417,9 @@ async function putMainChecked(file: SaveFile): Promise<WriteResult> {
     req.onsuccess = () => {
       const cur = req.result as StoredSave | undefined;
       const curRev = cur && typeof cur.rev === 'number' ? cur.rev : 0;
-      if (cur && isSaveFile(cur) && curRev > knownRev) {
+      // Newer, but written by this tab: a worker write whose answer never arrived (it was given up on, or the page
+      // slept). It is an earlier snapshot of the same state, so it is continued, not adopted.
+      if (cur && isSaveFile(cur) && curRev > knownRev && cur.writer !== TAB_ID) {
         done({ ok: false, current: cur });
         return;
       }
@@ -453,10 +455,12 @@ const clock = () => (typeof performance !== 'undefined' ? performance.now() : Da
  * a quarter of a second on a slow phone, 150 ms after every completed task. So while the game is visible the write
  * is done by src/core/save-worker.ts, which keeps the previous snapshot and is sent a patch (save-delta.ts).
  *
- * The patch relies on stores never changing an object in place. Three things keep that from ever costing data:
- *  - a write made while the page is hidden (every pagehide / tab switch / app switch) goes the long way, whole;
- *  - in test mode (`?e2e`, so in the whole Playwright suite) and in development every patch is proven: the worker's copy must equal the snapshot, or the
- *    write falls back and the mismatch is logged as an error (which fails the e2e suite);
+ * The patch relies on stores never changing an object in place. Four things keep that from ever costing data:
+ *  - a write made while the page is hidden or closing, or for an import, reset or restore, goes the long way, whole;
+ *  - whenever the game leaves the screen after patched writes, the save is stored once more, whole (`settleSave`), so
+ *    a change a patch could have missed survives as well;
+ *  - in test mode (`?e2e`, so in the whole Playwright suite) and in development every patch is proven: the worker's
+ *    copy must equal the snapshot, or the write falls back and the mismatch is logged as an error (which fails the suite);
  *  - any failure or doubt (no Worker, a timeout, an error) falls back to the direct write for that save.
  */
 const VERIFY_PATCHES = E2E_SELF_CHECKS || import.meta.env.DEV;
@@ -467,6 +471,8 @@ let workerOff = false;
 let workerFailures = 0;
 /** The snapshot the worker's copy equals; null when it has none (or may be out of step). */
 let sent: SaveFile | null = null;
+/** True while the record on disk was last written from a patch, not from a whole snapshot. */
+let patchedOnDisk = false;
 let requestId = 0;
 const waiting = new Map<number, (reply: WriteReply | null) => void>();
 
@@ -495,7 +501,8 @@ function getWorker(): Worker | null {
       waiting.delete(e.data.id);
       settle?.(e.data);
     };
-    w.onerror = () => {
+    // Blocked by a policy, not found after a deploy, or crashed: whoever waits writes directly instead.
+    w.onerror = w.onmessageerror = () => {
       if (worker === w) dropWorker();
     };
     worker = w;
@@ -503,6 +510,24 @@ function getWorker(): Worker | null {
     workerOff = true;
   }
   return worker;
+}
+
+/**
+ * Give the worker its first whole snapshot while the splash is still up. Copying it is the one expensive message, and
+ * without this it would be sent with the first save: usually the first task completed that day, under its celebration.
+ */
+function primeWorker(): void {
+  if (typeof document === 'undefined' || document.visibilityState !== 'visible') return;
+  const w = getWorker();
+  if (!w) return;
+  const file = buildSaveFile();
+  try {
+    w.postMessage({ id: ++requestId, db: DB_NAME, store: STORE, key: KEY, tab: TAB_ID, knownRev, full: file, prime: true } satisfies WriteRequest);
+    sent = file;
+  } catch {
+    // Something in the snapshot cannot be copied: the first save finds out and says so.
+    sent = null;
+  }
 }
 
 /** Null when the worker did not take the write: the caller then writes directly. Throws only for full storage. */
@@ -541,16 +566,21 @@ async function putMainInWorker(file: SaveFile): Promise<WriteResult | null> {
     saveStats.viaWorker++;
     workerFailures = 0;
     knownRev = reply.rev;
+    patchedOnDisk = base !== null;
     return { ok: true, rev: reply.rev };
   }
-  if (reply?.kind === 'behind' && isSaveFile(reply.current)) return { ok: false, current: reply.current as StoredSave };
+  if (reply?.kind === 'behind' && isSaveFile(reply.current)) {
+    const current = reply.current as StoredSave;
+    // Our own unacknowledged write: the direct write knows how to continue it.
+    return current.writer === TAB_ID ? null : { ok: false, current };
+  }
   sent = null;
   if (reply?.kind === 'failed' && reply.name === 'QuotaExceededError') throw new DOMException(reply.message, 'QuotaExceededError');
   if (reply?.kind === 'mismatch') {
     console.error('[save] a store changed saved data in place: the patched copy differs from the snapshot. Written whole instead.');
     return null;
   }
-  console.warn('[save] the save worker did not write', reply ?? 'in time');
+  console.warn('[save] the save worker did not write', reply ?? '(it did not start, or did not answer in time)');
   if (!reply) dropWorker();
   if (++workerFailures >= 2) {
     workerOff = true;
@@ -560,8 +590,34 @@ async function putMainInWorker(file: SaveFile): Promise<WriteResult | null> {
 }
 
 /** The live save, through the worker when that is possible, otherwise directly. */
-async function putMain(file: SaveFile): Promise<WriteResult> {
-  return (await putMainInWorker(file)) ?? putMainChecked(file);
+async function putMain(file: SaveFile, whole: boolean): Promise<WriteResult> {
+  const viaWorker = whole ? null : await putMainInWorker(file);
+  if (viaWorker) return viaWorker;
+  const res = await putMainChecked(file);
+  if (res.ok) patchedOnDisk = false;
+  return res;
+}
+
+/**
+ * Store the state once more, whole, over this tab's own last write. Same revision, nobody is told: for every other
+ * tab nothing has happened. If another tab has written since, its save stays.
+ */
+async function settleSave(): Promise<void> {
+  if (!loaded || frozen || !patchedOnDisk) return;
+  const file = buildSaveFile();
+  await withStore<void>('readwrite', (store, _done, fail) => {
+    const req = store.get(KEY);
+    req.onsuccess = () => {
+      const cur = req.result as StoredSave | undefined;
+      if (!cur || cur.rev !== knownRev || cur.writer !== TAB_ID) return;
+      try {
+        store.put({ ...file, rev: knownRev, writer: TAB_ID } satisfies StoredSave, KEY);
+      } catch (err) {
+        fail(err);
+      }
+    };
+  });
+  patchedOnDisk = false;
 }
 
 function notifyOtherTabs(): void {
@@ -618,7 +674,9 @@ export async function syncFromDisk(): Promise<boolean> {
   try {
     const cur = await idbGet<StoredSave>(KEY);
     const rev = cur && typeof cur.rev === 'number' ? cur.rev : 0;
-    if (cur && isSaveFile(cur) && rev > knownRev) {
+    // This tab's own write whose answer is still on its way from the worker is not news: adopting it would throw away
+    // what the player did since.
+    if (cur && isSaveFile(cur) && rev > knownRev && cur.writer !== TAB_ID) {
       adoptFromDisk(cur);
       return !frozen;
     }
@@ -691,6 +749,15 @@ function readLocal(key: string): StoredSave | undefined {
   }
 }
 
+function parseSave(json: string | null): StoredSave | undefined {
+  try {
+    const file: unknown = json ? JSON.parse(json) : undefined;
+    return isSaveFile(file) ? file : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /* ---------------- public lifecycle ---------------- */
 
 let lastWrite: Promise<void> = Promise.resolve();
@@ -703,19 +770,19 @@ function isQuotaError(err: unknown): boolean {
   return err instanceof Error || err instanceof DOMException ? err.name === 'QuotaExceededError' : false;
 }
 
-async function writeMain(): Promise<void> {
+async function writeMain(whole: boolean): Promise<void> {
   if (frozen) return;
   const t0 = clock();
   const file = buildSaveFile();
   costMs = clock() - t0;
   let res: WriteResult;
   try {
-    res = await putMain(file);
+    res = await putMain(file, whole);
   } catch (err) {
     if (!isQuotaError(err)) throw err;
     // The live save matters more than old copies of it.
     await makeRoom();
-    res = await putMain(file);
+    res = await putMain(file, whole);
   }
   failedWrites = 0;
   toldAboutFailure = false;
@@ -723,7 +790,8 @@ async function writeMain(): Promise<void> {
   saveStats.lastMainThreadMs = costMs;
   saveStats.maxMainThreadMs = Math.max(saveStats.maxMainThreadMs, costMs);
   if (res.ok) {
-    if (!dirty) clearJournal();
+    // Not while another write is queued: the journal may hold changes that only that one will store.
+    if (!dirty && writesInFlight <= 1) clearJournal();
     notifyOtherTabs();
     bus.emit('save:written', { at: file.savedAt });
   } else {
@@ -738,6 +806,8 @@ function onWriteFailed(err: unknown): void {
   writeJournal();
   failedWrites++;
   const full = isQuotaError(err);
+  // Retry on a new connection: this one may be what is broken (Safari loses it in the background).
+  if (!full) closeDb();
   // A single hiccup is retried quietly. Full storage will not fix itself, so say so straight away; once.
   if (!toldAboutFailure && (full || failedWrites > 1)) {
     toldAboutFailure = true;
@@ -766,7 +836,12 @@ function onWriteFailed(err: unknown): void {
   }
 }
 
-export async function saveNow(): Promise<void> {
+export function saveNow(): Promise<void> {
+  return queueWrite(false);
+}
+
+/** `whole`: write everything directly, without the worker (the page is closing, or the state was replaced). */
+async function queueWrite(whole: boolean): Promise<void> {
   if (!loaded || frozen) return;
   if (saveTimer) {
     clearTimeout(saveTimer);
@@ -775,7 +850,7 @@ export async function saveNow(): Promise<void> {
   dirty = false;
   writesInFlight++;
   lastWrite = lastWrite
-    .then(writeMain)
+    .then(() => writeMain(whole))
     .catch(onWriteFailed)
     .finally(() => {
       writesInFlight = Math.max(0, writesInFlight - 1);
@@ -823,7 +898,7 @@ async function quarantine(raw: unknown): Promise<boolean> {
 
 interface Source {
   file: StoredSave;
-  from: 'main' | 'journal' | 'legacy' | 'backup';
+  from: 'main' | 'journal' | 'legacy' | 'backup' | 'mirror';
 }
 
 /**
@@ -882,6 +957,9 @@ export async function loadGame(): Promise<{ fresh: boolean }> {
     const newest = (await listBackups())[0];
     const backup = newest ? await readBackup(newest.id) : undefined;
     if (backup) others.push({ file: backup, from: 'backup' });
+    // The iPhone app only: the system cleared the web view's storage, and the copy in the app's own folder is left.
+    const mirror = parseSave(await readSaveMirror());
+    if (mirror) others.push({ file: mirror, from: 'mirror' });
   }
   const source = chooseSource(main, journal, others);
 
@@ -914,8 +992,8 @@ export async function loadGame(): Promise<{ fresh: boolean }> {
         action: null
       });
     }
-    if (from === 'backup') {
-      notify({ kind: 'recovered', message: 'Your save was damaged, so your island was brought back from its latest backup.', action: null });
+    if (from === 'backup' || from === 'mirror') {
+      notify({ kind: 'recovered', message: from === 'mirror' ? 'Your island was brought back from the copy this app keeps.' : 'Your save was damaged, so your island was brought back from its latest backup.', action: null });
     }
     if (from !== 'journal') await retireLocal(JOURNAL_KEY, journal, file);
     else ownsJournal = true;
@@ -927,7 +1005,8 @@ export async function loadGame(): Promise<{ fresh: boolean }> {
   void requestPersistentStorage();
   const fresh = !source;
   bus.emit('save:loaded', { fresh });
-  if (source?.from !== 'main') await saveNow();
+  if (source?.from !== 'main') await queueWrite(true);
+  primeWorker();
   return { fresh };
 }
 
@@ -1192,7 +1271,7 @@ export async function importSaveJson(json: string): Promise<void> {
   applyAllOrNothing(incoming);
   // Listeners may fix up state (free unlocks, obstacles); emit first so the written save includes it.
   bus.emit('save:imported', {});
-  await saveNow();
+  await queueWrite(true);
 }
 
 /** Wipe everything and start a fresh game (previous save kept as a backup; without one, nothing is wiped). */
@@ -1204,7 +1283,7 @@ export async function resetGame(): Promise<void> {
   resetAllSlices();
   // Listeners grant the fresh-game starter items; emit first so the written save already contains them.
   bus.emit('save:reset', {});
-  await saveNow();
+  await queueWrite(true);
 }
 
 /**
@@ -1224,7 +1303,7 @@ export async function restoreBackup(id?: string): Promise<boolean> {
     return false;
   }
   bus.emit('save:imported', {});
-  await saveNow();
+  await queueWrite(true);
   return true;
 }
 
@@ -1255,6 +1334,7 @@ export function __resetSaveSystemForTests(): void {
   dropWorker();
   workerOff = false;
   workerFailures = 0;
+  patchedOnDisk = false;
 }
 
 if (typeof window !== 'undefined') {
@@ -1263,12 +1343,14 @@ if (typeof window !== 'undefined') {
     if (dirty || saveTimer || writesInFlight > 0) {
       // Synchronous journal first: an async IndexedDB write may not commit before the page dies.
       writeJournal();
-      void saveNow();
+      void queueWrite(true);
     }
   };
   // Leaving the screen in any way (tab hidden, phone locked, app switched, page closed): src/core/platform.ts.
   onAppPause(() => {
     flush();
+    // Behind any write that is still running; does nothing if that one was whole.
+    if (patchedOnDisk || writesInFlight > 0) lastWrite = lastWrite.then(settleSave).catch((err) => console.warn('[save] settling failed', err));
     // The native app keeps a second copy outside the web view's storage (docs/IOS.md). Nothing to do on the web.
     if (loaded && !frozen && mirrorStale && canMirrorSave()) {
       mirrorStale = false;

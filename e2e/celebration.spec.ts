@@ -54,9 +54,17 @@ test('a task celebration never blocks the next add or the next check-off', async
   // a big task: a bigger card, and the next tap still opens the add sheet while it is showing
   await taskRow(page, c).getByTestId('task-check').click();
   await expect(card).toHaveAttribute('data-kind', 'bigTask');
-  await page.getByRole('button', { name: 'Add a task' }).first().click();
+  // (exactly one tap: the first level-up may follow the task card, and its card passes the tap on)
+  const add = await page.getByTestId('questlog-panel').getByRole('button', { name: 'Add a task' }).first().boundingBox();
+  if (!add) throw new Error('The quest log has no add button');
+  await page.mouse.click(add.x + add.width / 2, add.y + add.height / 2);
   await expect(page.getByTestId('quickadd-input')).toBeVisible();
-  await closeQuickAdd(page);
+  // whatever big card follows, the words being typed stay in the field
+  await page.getByTestId('quickadd-input').pressSequentially('Buy milk', { delay: 60 });
+  await page.evaluate(() => (window.__tidy as { bus: { emit: (e: string, p: unknown) => void } }).bus.emit('level:up', { level: 9, reward: { coins: 0, stars: 0, xp: 0, items: [] } }));
+  await expect(page.locator('[data-testid="celebration"][data-modal="true"]')).toBeVisible();
+  await page.keyboard.type(' and eggs', { delay: 60 });
+  await expect(page.getByTestId('quickadd-input')).toHaveValue('Buy milk and eggs');
   await dismissCelebrations(page);
 });
 
@@ -88,6 +96,24 @@ test('the payout lands in the HUD exactly, and undo takes it back exactly', asyn
   // complete again and undo while the celebration is still playing
   await page.getByTestId('next-up-check').click();
   await expect.poll(() => taskStatus(page, id)).toBe('done');
+  // while the card is up it settles clear of the Undo toast, however many toasts are stacked with it
+  const undoShown = await page.evaluate(
+    () =>
+      new Promise<string>((resolve) => {
+        const until = performance.now() + 10_000;
+        let seen = false;
+        const look = () => {
+          const btn = document.querySelector('[data-testid="toast-undo"]')?.getBoundingClientRect();
+          const card = document.querySelector('.cel-card')?.getBoundingClientRect();
+          if (card) seen = true;
+          if (btn && card && (card.top >= btn.bottom || card.bottom <= btn.top)) return resolve('clear');
+          if ((seen && !card) || performance.now() > until) return resolve('covered');
+          requestAnimationFrame(look);
+        };
+        look();
+      })
+  );
+  expect(undoShown).toBe('clear');
   await undo(page);
   await expect.poll(() => taskStatus(page, id)).toBe('open');
   expect(await coins(page)).toBe(0);
@@ -104,6 +130,7 @@ test('the payout lands in the HUD exactly, and undo takes it back exactly', asyn
 });
 
 test('celebration intensity and reduced motion scale the spectacle, and the choice is saved', async ({ page }) => {
+  test.slow(); // four whole celebrations, each watched until its last particle is gone, and a reload
   await freshGame(page);
   // sampled inside the page, so a slow test runner cannot miss the peak
   await page.evaluate(() => {

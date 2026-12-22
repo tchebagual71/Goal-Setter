@@ -27,8 +27,17 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run lint
+      # Fails on a new import cycle; the known ones are listed in scripts/known-cycles.json.
+      - run: npm run cycles
       - run: npm test
       - run: npm run build
+      - run: npm run bundle-report
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bundle-report
+          path: bundle-report
+          if-no-files-found: error
+          retention-days: 30
       - uses: actions/upload-artifact@v7
         with:
           name: dist
@@ -68,3 +77,38 @@ jobs:
             playwright-report
             test-results
           retention-days: 7
+
+  perf:
+    name: Performance budgets (informative)
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    # Never blocks a merge. Counts are judged against e2e/perf/baseline.json, timings are only listed: a shared runner
+    # with software WebGL is too noisy for them (docs/PERF.md).
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
+      - run: npm run perf
+      # The leak hunt takes longer, so only on main.
+      - run: npm run perf:soak
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+        env:
+          PERF_OUT: perf-results/soak
+      - run: cat perf-results/perf.md >> "$GITHUB_STEP_SUMMARY"
+        if: ${{ !cancelled() }}
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: perf-results
+          path: perf-results
+          retention-days: 90

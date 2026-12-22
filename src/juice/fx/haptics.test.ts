@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useSettings } from '../../core/settings';
+import { __resetNativePlatformForTests, installNativePlatform } from '../../core/platform';
 import type { Settings } from '../../core/types';
 import { __resetHapticsForTests, haptic, HAPTIC_PATTERNS, hapticsEnabled, LIGHT_HAPTIC_GAP_MS, type HapticPattern } from './haptics';
 
@@ -40,6 +41,29 @@ describe('haptic patterns', () => {
       const vibrate = installVibrate();
       haptic(name);
       expect(vibrate).toHaveBeenCalledExactlyOnceWith(HAPTIC_PATTERNS[name]);
+    }
+  });
+});
+
+describe('in a native shell', () => {
+  it('plays the system haptic by name, with the same settings and throttle as the web', () => {
+    // an iPhone web view: no navigator.vibrate at all
+    Object.defineProperty(navigator, 'vibrate', { value: undefined, configurable: true, writable: true });
+    const native = vi.fn(() => true);
+    installNativePlatform({ haptic: native });
+    try {
+      haptic('success');
+      expect(native.mock.calls).toEqual([['success']]);
+      __resetHapticsForTests();
+      haptic('tick');
+      haptic('tick');
+      expect(native).toHaveBeenCalledTimes(2);
+      useSettings.getState().update({ haptics: false });
+      __resetHapticsForTests();
+      haptic('big');
+      expect(native).toHaveBeenCalledTimes(2);
+    } finally {
+      __resetNativePlatformForTests();
     }
   });
 });

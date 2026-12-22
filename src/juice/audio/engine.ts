@@ -8,6 +8,8 @@
  * Bus gains follow the settings store live. Everything no-ops safely when Web Audio is unavailable
  * (jsdom, very old browsers) or before the first user gesture.
  */
+import { onAppPause, onAppResume } from '../../core/platform';
+import { appHidden, bindAppState, noteAppUsed } from './appState';
 import { useSettings } from '../../core/settings';
 import type { Settings } from '../../core/types';
 import { BUS_COMPRESSOR, DC_BLOCK_HZ, LIMITER, MIX, softClipCurve } from './mix';
@@ -136,24 +138,20 @@ function create(): AudioEngine | null {
 function bindVisibility(): void {
   if (visibilityBound || typeof document === 'undefined') return;
   visibilityBound = true;
-  document.addEventListener('visibilitychange', () => {
+  bindAppState();
+  onAppPause(() => {
     if (!engine) return;
-    if (document.hidden) {
-      // our own suspend is not a stall
-      stalledSince = null;
-      void engine.ctx.suspend().catch(() => undefined);
-    } else if (unlocked) {
-      void engine.ctx.resume().catch(() => undefined);
-    }
+    // our own suspend is not a stall
+    stalledSince = null;
+    void engine.ctx.suspend().catch(() => undefined);
+  });
+  onAppResume(() => {
+    if (engine && unlocked) void engine.ctx.resume().catch(() => undefined);
   });
 }
 
-function pageHidden(): boolean {
-  return typeof document !== 'undefined' && document.hidden;
-}
-
 function tryResume(): void {
-  if (!engine || !unlocked || pageHidden()) return;
+  if (!engine || !unlocked || appHidden()) return;
   if ((engine.ctx.state as string) === 'running' || (engine.ctx.state as string) === 'closed') return;
   void engine.ctx.resume().catch(() => undefined);
 }
@@ -170,15 +168,13 @@ function bindStateWatch(ctx: AudioContext): void {
       stalledSince = null;
       return;
     }
-    if (unlocked && !pageHidden()) {
+    if (unlocked && !appHidden()) {
       if (stalledSince === null) stalledSince = performance.now();
       tryResume();
     }
   });
-  if (typeof window !== 'undefined') {
-    window.addEventListener('pageshow', tryResume);
-    window.addEventListener('focus', tryResume);
-  }
+  // (coming back to the app is covered by onAppResume; focus also returns after a call or a system sheet)
+  if (typeof window !== 'undefined') window.addEventListener('focus', tryResume);
 }
 
 /** iOS: a silent buffer started inside a gesture is what actually opens the output. */
@@ -197,10 +193,11 @@ function nudge(e: AudioEngine): void {
 export function unlockAudio(): void {
   const e = create();
   if (!e) return;
+  noteAppUsed();
   const firstTime = !unlocked;
   unlocked = true;
   const wasStalled = stalledSince !== null;
-  if (e.ctx.state !== 'running' && !pageHidden()) {
+  if (e.ctx.state !== 'running' && !appHidden()) {
     void e.ctx.resume().catch(() => undefined);
   }
   // The first gesture, and any gesture that finds the context stalled, repeats the nudge.
@@ -224,7 +221,7 @@ export function getEngine(): AudioEngine | null {
   if (!engine || !unlocked) return null;
   const state = engine.ctx.state as string;
   if (state === 'closed') return null;
-  if (state !== 'running' && typeof document !== 'undefined' && document.hidden) return null;
+  if (state !== 'running' && appHidden()) return null;
   // Stalled for a while (an interruption): drop the sound instead of letting a backlog burst out on resume.
   // A context that is merely starting up after the first gesture is not stalled and plays as soon as it runs.
   if (state !== 'running' && stalledSince !== null && performance.now() - stalledSince > STALL_DROP_MS) {

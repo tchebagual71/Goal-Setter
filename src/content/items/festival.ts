@@ -4,7 +4,8 @@
  * traveling visitors. OWNER: seasons (content entries).
  */
 import type { ItemCategory, ItemDef, OutfitPattern, OutfitSlot, Rarity } from '../../core/types';
-import { bench, bx, cn, cp, cy, dd, ic, model, paperLantern, pottedPlant, rb, rug, sofa, sp, tr, wallPanel } from '../models';
+import { bench, paperLantern, pottedPlant, rug, sofa, wallPanel } from '../builders';
+import { bx, cn, cp, cy, dd, ic, model, rb, sp, tr } from '../models';
 import { placeable, type PlaceableArgs } from './make';
 
 type Args = Omit<PlaceableArgs, 'price' | 'stars' | 'sources'>;
